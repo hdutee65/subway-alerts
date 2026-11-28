@@ -1,0 +1,33 @@
+"""Settings read from environment variables (see .env.example)."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+
+
+def _list(value: str) -> list[str]:
+    return [v.strip() for v in value.split(",") if v.strip()]
+
+
+@dataclass(frozen=True)
+class Settings:
+    database_url: str = field(default_factory=lambda: os.getenv("DATABASE_URL", "sqlite:///./subway_alerts.db"))
+    # Origins allowed to call the API from a browser (the GitHub Pages site, the Vite dev server).
+    cors_origins: list[str] = field(
+        default_factory=lambda: _list(os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"))
+    )
+    # Web push (VAPID) keys. Generate with `python scripts/generate_vapid.py`.
+    vapid_public_key: str = field(default_factory=lambda: os.getenv("VAPID_PUBLIC_KEY", ""))
+    vapid_private_key: str = field(default_factory=lambda: os.getenv("VAPID_PRIVATE_KEY", ""))
+    vapid_subject: str = field(default_factory=lambda: os.getenv("VAPID_SUBJECT", "mailto:admin@example.com"))
+    # Run the poller inside the web process. Turn off when an external cron hits /internal/poll.
+    run_poller: bool = field(default_factory=lambda: os.getenv("RUN_POLLER", "true").lower() == "true")
+    poll_seconds: int = field(default_factory=lambda: int(os.getenv("POLL_SECONDS", "60")))
+    # Shared secret for POST /internal/poll. Empty disables the endpoint.
+    poll_token: str = field(default_factory=lambda: os.getenv("POLL_TOKEN", ""))
+    # Requests per minute per client IP for the public API.
+    rate_limit_per_minute: int = field(default_factory=lambda: int(os.getenv("RATE_LIMIT_PER_MINUTE", "60")))
+    # Only trust X-Forwarded-For when running behind a known proxy (Render, Fly).
+    trust_proxy: bool = field(default_factory=lambda: os.getenv("TRUST_PROXY", "false").lower() == "true")
+    max_commutes_per_device: int = 10

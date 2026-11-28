@@ -1,0 +1,88 @@
+"""Download MTA real-time feeds, with a short in-memory cache.
+
+The subway feeds on api-endpoint.mta.info are free and currently need no API key.
+Trip feeds are split by line group, so we only download the groups we need.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from dataclasses import dataclass
+
+import httpx
+
+from app.mta.alerts import Alert, parse_alerts
+from app.mta.trips import TripFeed, merge, parse_trip_feed
+
+log = logging.getLogger(__name__)
+
+BASE = "https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/"
+ALERTS_URL = BASE + "camsys%2Fsubway-alerts.json"
+
+# Which trip feed carries each route.
+FEED_FOR_ROUTE: dict[str, str] = {
+    **dict.fromkeys(["1", "2", "3", "4", "5", "6", "7", "GS"], "nyct%2Fgtfs"),
+    **dict.fromkeys(["A", "C", "E", "H", "FS"], "nyct%2Fgtfs-ace"),
+    **dict.fromkeys(["B", "D", "F", "M"], "nyct%2Fgtfs-bdfm"),
+    "G": "nyct%2Fgtfs-g",
+    **dict.fromkeys(["J", "Z"], "nyct%2Fgtfs-jz"),
+    **dict.fromkeys(["N", "Q", "R", "W"], "nyct%2Fgtfs-nqrw"),
+    "L": "nyct%2Fgtfs-l",
+    "SI": "nyct%2Fgtfs-si",
+}
+
+
+@dataclass
+class _Cached:
+    fetched_at: float
+    value: object
+
+
+class MtaClient:
+    """Fetches and parses feeds. Results are cached for `ttl` seconds so that many users
+    looking at the same line, plus the poller, cost one upstream request."""
+
+    def __init__(self, http: httpx.AsyncClient, ttl: float = 30.0) -> None:
+        self._http = http
+        self._ttl = ttl
+        self._cache: dict[str, _Cached] = {}
+        self._locks: dict[str, asyncio.Lock] = {}
+
+    async def _get(self, url: str) -> bytes:
+        resp = await self._http.get(url, timeout=15.0)
+        resp.raise_for_status()
+        return resp.content
+
+    async def _cached(self, key: str, url: str, parse):  # type: ignore[no-untyped-def]
+        lock = self._locks.setdefault(key, asyncio.Lock())
+        async with lock:  # one in-flight download per feed, others wait for its result
+            hit = self._cache.get(key)
+            if hit and time.monotonic() - hit.fetched_at < self._ttl:
+                return hit.value
+            value = parse(await self._get(url))
+            self._cache[key] = _Cached(time.monotonic(), value)
+            return value
+
+    async def alerts(self) -> tuple[int, list[Alert]]:
+        result: tuple[int, list[Alert]] = await self._cached("alerts", ALERTS_URL, parse_alerts)
+        return result
+
+    async def trips(self, routes: set[str]) -> TripFeed:
+        """Arrivals for the given routes. A feed that fails is logged and skipped so one bad
+        line group does not hide the others."""
+        feeds = sorted({FEED_FOR_ROUTE[r] for r in routes if r in FEED_FOR_ROUTE})
+        results = await asyncio.gather(
+            *(self._cached(f, BASE + f, parse_trip_feed) for f in feeds), return_exceptions=True
+        )
+        ok: list[TripFeed] = []
+        failed_feeds: set[str] = set()
+        for name, res in zip(feeds, results, strict=True):
+            if isinstance(res, BaseException):
+                log.warning("trip feed %s failed: %s", name, res)
+                failed_feeds.add(name)
+            else:
+                ok.append(res)
+        unavailable = {r for r in routes if FEED_FOR_ROUTE.get(r) in failed_feeds or r not in FEED_FOR_ROUTE}
+        return merge(ok, unavailable)

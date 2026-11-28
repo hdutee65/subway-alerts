@@ -1,0 +1,256 @@
+"""End-to-end API tests. The MTA is replaced by an httpx MockTransport serving recorded
+feeds, and Web Push by a fake that records what would have been sent."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app.config import Settings
+from app.main import create_app
+from app.push import PushMessage, SubscriptionLike
+from tests.conftest import ALERTS_TS, FIXTURES, at
+
+
+class FakePusher:
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, PushMessage]] = []
+        self.gone: set[str] = set()
+
+    def send(self, sub: SubscriptionLike, message: PushMessage) -> bool | None:
+        if sub.endpoint in self.gone:
+            return None
+        self.sent.append((sub.endpoint, message))
+        return True
+
+
+def mta_transport(fail: bool = False) -> httpx.MockTransport:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if fail:
+            return httpx.Response(503)
+        url = str(request.url)
+        if "subway-alerts" in url:
+            return httpx.Response(200, content=(FIXTURES / "subway-alerts.json").read_bytes())
+        if "gtfs-ace" in url:
+            return httpx.Response(200, content=(FIXTURES / "gtfs-ace.pb").read_bytes())
+        if "gtfs-l" in url:
+            return httpx.Response(200, content=(FIXTURES / "gtfs-l.pb").read_bytes())
+        return httpx.Response(500)  # feeds we have no recording for
+
+    return httpx.MockTransport(handler)
+
+
+def make_client(tmp_path: Path, fail: bool = False, **overrides: object) -> tuple[TestClient, FakePusher]:
+    options: dict[str, object] = {
+        "database_url": f"sqlite:///{tmp_path / 'test.db'}",
+        "run_poller": False,
+        "poll_token": "secret-token",
+        "rate_limit_per_minute": 1000,
+        **overrides,
+    }
+    settings = Settings(**options)  # type: ignore[arg-type]
+    pusher = FakePusher()
+    app = create_app(settings, http=httpx.AsyncClient(transport=mta_transport(fail)), pusher=pusher)
+    return TestClient(app), pusher
+
+
+@pytest.fixture
+def api(tmp_path: Path) -> Iterator[tuple[TestClient, FakePusher]]:
+    client, pusher = make_client(tmp_path)
+    with client:
+        yield client, pusher
+
+
+def register(client: TestClient) -> dict[str, str]:
+    token = client.post("/api/devices").json()["token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+COMMUTE = {
+    "name": "Work",
+    "legs": [{"route": "F", "origin": "A41", "destination": "D20"}],
+    "days": [0, 1, 2, 3, 4, 5, 6],
+    "start": "09:00",
+    "end": "10:00",
+    "lead_minutes": 15,
+    "gap_alerts": False,
+}
+SUB = {"endpoint": "https://push.example.com/abc", "keys": {"p256dh": "key", "auth": "auth"}}
+
+
+def test_health_and_stations(api: tuple[TestClient, FakePusher]) -> None:
+    client, _ = api
+    assert client.get("/health").json()["ok"] is True
+    data = client.get("/api/stations").json()
+    assert "F" in data["routes"]
+    assert data["stations"]["A41"]["name"] == "Jay St-MetroTech"
+    assert "A41" in data["route_stations"]["F"]
+
+
+def test_status_board_uses_alerts(api: tuple[TestClient, FakePusher]) -> None:
+    client, _ = api
+    lines = {line["route"]: line for line in client.get("/api/status").json()["lines"]}
+    # The recorded F delay alert is open-ended, so it is still active "now".
+    assert lines["F"]["status"] == "Delays"
+    assert lines["L"]["status"] == "Good service"
+
+
+def test_status_board_reports_upstream_outage(tmp_path: Path) -> None:
+    client, _ = make_client(tmp_path, fail=True)
+    with client:
+        assert client.get("/api/status").status_code == 503
+
+
+def test_commute_crud_and_isolation(api: tuple[TestClient, FakePusher]) -> None:
+    client, _ = api
+    me, other = register(client), register(client)
+    created = client.post("/api/commutes", json=COMMUTE, headers=me)
+    assert created.status_code == 201
+    body = created.json()
+    assert body["legs"][0]["origin_name"] == "Jay St-MetroTech"
+    assert body["legs"][0]["direction"] == "N"
+    cid = body["id"]
+
+    assert [c["id"] for c in client.get("/api/commutes", headers=me).json()] == [cid]
+    assert client.get("/api/commutes", headers=other).json() == []
+    assert client.delete(f"/api/commutes/{cid}", headers=other).status_code == 404
+
+    updated = client.put(f"/api/commutes/{cid}", json={**COMMUTE, "name": "Office"}, headers=me)
+    assert updated.json()["name"] == "Office"
+    assert client.delete(f"/api/commutes/{cid}", headers=me).status_code == 204
+    assert client.get("/api/commutes", headers=me).json() == []
+
+
+def test_auth_required(api: tuple[TestClient, FakePusher]) -> None:
+    client, _ = api
+    assert client.get("/api/commutes").status_code == 401
+    assert client.get("/api/commutes", headers={"Authorization": "Bearer nope"}).status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"start": "08:30", "end": "07:30"}, "end must be after start"),
+        ({"start": "7:30"}, "HH:MM"),
+        ({"days": [7]}, "days must be"),
+        ({"legs": [{"route": "A", "origin": "H11", "destination": "A65"}]}, "does not run between"),
+        ({"legs": [{"route": "ZZ", "origin": "A41", "destination": "D20"}]}, "Unknown route"),
+    ],
+)
+def test_commute_validation(api: tuple[TestClient, FakePusher], change: dict[str, object], message: str) -> None:
+    client, _ = api
+    resp = client.post("/api/commutes", json={**COMMUTE, **change}, headers=register(client))
+    assert resp.status_code == 422
+    assert message in resp.text
+
+
+def test_live_view(api: tuple[TestClient, FakePusher]) -> None:
+    client, _ = api
+    me = register(client)
+    leg = {"route": "A", "origin": "A41", "destination": "A32"}
+    cid = client.post("/api/commutes", json={**COMMUTE, "legs": [leg]}, headers=me).json()["id"]
+    live = client.get(f"/api/commutes/{cid}/live", headers=me).json()
+    assert live["legs"][0]["origin_name"] == "Jay St-MetroTech"
+    assert live["legs"][0]["feed_ok"] is True  # the recording's arrivals are in the past by now
+
+
+def test_poll_sends_once_per_alert(api: tuple[TestClient, FakePusher]) -> None:
+    client, pusher = api
+    me = register(client)
+    client.post("/api/commutes", json=COMMUTE, headers=me)
+    assert client.post("/api/push/subscribe", json=SUB, headers=me).status_code == 204
+
+    poller = client.app.state.poller  # type: ignore[attr-defined]
+    now = at(ALERTS_TS)  # Saturday 09:31 in New York, inside the 09:00-10:00 window
+    first = client.portal.call(poller.run_once, now)  # type: ignore[union-attr]
+    assert (first.active_commutes, first.sent) == (1, 1)
+    endpoint, msg = pusher.sent[0]
+    assert endpoint == SUB["endpoint"]
+    assert msg.title == "F train: Delays" and msg.body.startswith("Work: Uptown [F]")
+
+    second = client.portal.call(poller.run_once, now)  # type: ignore[union-attr]
+    assert second.sent == 0  # deduplicated
+    assert len(pusher.sent) == 1
+
+    history = client.get("/api/notifications", headers=me).json()
+    assert [(n["kind"], n["delivered"]) for n in history] == [("alert", 1)]
+
+
+def test_poll_skips_mta_when_nobody_is_commuting(api: tuple[TestClient, FakePusher]) -> None:
+    client, _ = api
+    me = register(client)
+    client.post("/api/commutes", json={**COMMUTE, "start": "18:00", "end": "19:00"}, headers=me)
+    result = client.portal.call(client.app.state.poller.run_once, at(ALERTS_TS))  # type: ignore[attr-defined,union-attr]
+    assert result.active_commutes == 0 and result.matches == 0
+
+
+def test_gap_alert_when_feed_has_no_trains(api: tuple[TestClient, FakePusher]) -> None:
+    client, pusher = api
+    me = register(client)
+    # The L recording is from 09:41; at 10:40 every predicted train has already left.
+    leg = {"route": "L", "origin": "L08", "destination": "L03"}
+    client.post(
+        "/api/commutes",
+        json={**COMMUTE, "legs": [leg], "start": "10:30", "end": "11:30", "gap_alerts": True},
+        headers=me,
+    )
+    client.post("/api/push/subscribe", json=SUB, headers=me)
+    result = client.portal.call(client.app.state.poller.run_once, at(ALERTS_TS + 3600 + 600))  # type: ignore[attr-defined,union-attr]
+    assert result.sent == 1
+    assert "long wait at Bedford Av" in pusher.sent[0][1].title
+
+
+def test_missing_feed_never_reports_no_trains(api: tuple[TestClient, FakePusher]) -> None:
+    client, pusher = api
+    me = register(client)
+    client.post("/api/commutes", json={**COMMUTE, "gap_alerts": True}, headers=me)  # F feed is not recorded
+    client.post("/api/push/subscribe", json=SUB, headers=me)
+    result = client.portal.call(client.app.state.poller.run_once, at(ALERTS_TS))  # type: ignore[attr-defined,union-attr]
+    assert result.sent == 1  # only the real F delay alert, no "no trains" push
+    assert pusher.sent[0][1].title == "F train: Delays"
+    assert any("unavailable" in e for e in result.errors)
+
+
+def test_dead_subscriptions_are_removed(api: tuple[TestClient, FakePusher]) -> None:
+    client, pusher = api
+    me = register(client)
+    client.post("/api/push/subscribe", json=SUB, headers=me)
+    pusher.gone.add(SUB["endpoint"])  # type: ignore[arg-type]
+    assert client.post("/api/push/test", headers=me).json() == {"delivered": 0}
+    assert client.post("/api/push/test", headers=me).status_code == 409  # subscription deleted
+
+
+def test_delete_device_removes_everything(api: tuple[TestClient, FakePusher]) -> None:
+    client, _ = api
+    me = register(client)
+    client.post("/api/commutes", json=COMMUTE, headers=me)
+    assert client.delete("/api/devices/me", headers=me).status_code == 204
+    assert client.get("/api/commutes", headers=me).status_code == 401
+
+
+def test_visit_counter_stores_only_totals(api: tuple[TestClient, FakePusher]) -> None:
+    client, _ = api
+    for _ in range(3):
+        assert client.post("/api/visit").status_code == 204
+    assert client.get("/api/stats").json() == {"visits_today": 3, "visits_total": 3, "days_counted": 1}
+
+
+def test_internal_poll_requires_token(api: tuple[TestClient, FakePusher]) -> None:
+    client, _ = api
+    assert client.post("/internal/poll").status_code == 404
+    assert client.post("/internal/poll", headers={"X-Poll-Token": "wrong"}).status_code == 404
+    ok = client.post("/internal/poll", headers={"X-Poll-Token": "secret-token"})
+    assert ok.status_code == 200 and "active_commutes" in ok.json()
+
+
+def test_rate_limit(tmp_path: Path) -> None:
+    client, _ = make_client(tmp_path, rate_limit_per_minute=5)
+    with client:
+        codes = [client.get("/api/meta").status_code for _ in range(7)]
+        assert codes[:5] == [200] * 5
+        assert codes[5] == 429
+        assert client.get("/health").status_code == 200  # health checks are not limited
