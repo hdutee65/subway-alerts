@@ -34,7 +34,7 @@ jobs:
           # Set the API URL under Settings > Secrets and variables > Actions > Variables.
           VITE_API_URL: ${{ vars.API_URL }}
           BASE_PATH: /${{ github.event.repository.name }}/
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: frontend/dist
 
