@@ -254,3 +254,12 @@ def test_rate_limit(tmp_path: Path) -> None:
         assert codes[:5] == [200] * 5
         assert codes[5] == 429
         assert client.get("/health").status_code == 200  # health checks are not limited
+
+
+def test_poll_ignores_devices_without_notifications(api: tuple[TestClient, FakePusher]) -> None:
+    client, _ = api
+    me = register(client)
+    client.post("/api/commutes", json=COMMUTE, headers=me)  # never subscribes to push
+    result = client.portal.call(client.app.state.poller.run_once, at(ALERTS_TS))  # type: ignore[attr-defined,union-attr]
+    assert (result.active_commutes, result.matches) == (1, 0)
+    assert client.get("/api/notifications", headers=me).json() == []

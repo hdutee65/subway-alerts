@@ -1,0 +1,1 @@
+{"id":2,"name":"Work","legs":[{"route":"F","origin":"A41","destination":"D20","origin_name":"Jay St-MetroTech","destination_name":"W 4 St-Wash Sq","direction":"N","stops":7}],"days":[0,1,2,3,4,5],"start":"09:30","end":"11:30","lead_minutes":15,"gap_alerts":true,"enabled":true}

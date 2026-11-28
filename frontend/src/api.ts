@@ -1,0 +1,214 @@
+// Typed client for the FastAPI backend. Types mirror backend/app/schemas.py.
+
+export interface Leg {
+  route: string;
+  origin: string;
+  destination: string;
+}
+
+export interface LegOut extends Leg {
+  origin_name: string;
+  destination_name: string;
+  direction: "N" | "S" | "?";
+  stops: number;
+}
+
+export interface CommuteIn {
+  name: string;
+  legs: Leg[];
+  days: number[]; // 0 = Monday ... 6 = Sunday
+  start: string; // "07:30"
+  end: string;
+  lead_minutes: number;
+  gap_alerts: boolean;
+  enabled: boolean;
+}
+
+export interface Commute extends Omit<CommuteIn, "legs"> {
+  id: number;
+  legs: LegOut[];
+}
+
+export interface AlertOut {
+  id: string;
+  type: string;
+  severity: number; // 0 info, 1 planned, 2 delays, 3 suspended
+  header: string;
+  description: string;
+  routes: string[];
+  active_now: boolean;
+  periods: [number, number | null][];
+}
+
+export interface LineStatus {
+  route: string;
+  status: string;
+  severity: number;
+  alerts: AlertOut[];
+}
+
+export interface StatusResponse {
+  feed_timestamp: number;
+  lines: LineStatus[];
+}
+
+export interface RouteInfo {
+  name: string;
+  color: string;
+  text_color: string;
+  sort: number;
+}
+
+export interface StationsResponse {
+  routes: Record<string, RouteInfo>;
+  stations: Record<string, { name: string; routes: string[] }>;
+  route_stations: Record<string, string[]>;
+}
+
+export interface LegLive {
+  route: string;
+  origin_name: string;
+  direction: string;
+  arrivals: { route: string; minutes: number; time: number }[];
+  feed_ok: boolean;
+  alerts: AlertOut[];
+}
+
+export interface CommuteLive {
+  commute_id: number;
+  watching_now: boolean;
+  legs: LegLive[];
+}
+
+export interface NotificationOut {
+  id: number;
+  commute_id: number;
+  kind: string;
+  title: string;
+  body: string;
+  created_at: string;
+  delivered: number;
+}
+
+export interface Meta {
+  vapid_public_key: string;
+  push_enabled: boolean;
+}
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, "") ?? "";
+const TOKEN_KEY = "subway-alerts:token";
+
+function storageGet(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function storageSet(key: string, value: string | null): void {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {
+    /* private mode: the app still works for this visit */
+  }
+}
+
+/** FastAPI returns `detail` as a string, or a list of validation errors. */
+function errorMessage(body: unknown, fallback: string): string {
+  if (body && typeof body === "object" && "detail" in body) {
+    const detail = (body as { detail: unknown }).detail;
+    if (typeof detail === "string") return detail;
+    if (Array.isArray(detail)) {
+      return detail
+        .map((d: { msg?: string }) => (d.msg ?? "").replace(/^Value error, /, ""))
+        .filter(Boolean)
+        .join(". ");
+    }
+  }
+  return fallback;
+}
+
+async function request<T>(path: string, init: RequestInit = {}, auth = false): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (init.body) headers.set("Content-Type", "application/json");
+  if (auth) headers.set("Authorization", `Bearer ${await deviceToken()}`);
+  const resp = await fetch(BASE + path, { ...init, headers });
+  if (resp.status === 401 && auth) {
+    // The server no longer knows this device (e.g. the database was reset). Start fresh.
+    storageSet(TOKEN_KEY, null);
+  }
+  if (!resp.ok) {
+    let body: unknown = null;
+    try {
+      body = await resp.json();
+    } catch {
+      /* not JSON */
+    }
+    throw new ApiError(resp.status, errorMessage(body, `Request failed (${resp.status})`));
+  }
+  return (resp.status === 204 ? undefined : await resp.json()) as T;
+}
+
+let pendingToken: Promise<string> | null = null;
+
+/** Anonymous device token, created on first use and kept in localStorage. */
+export function deviceToken(): Promise<string> {
+  const saved = storageGet(TOKEN_KEY);
+  if (saved) return Promise.resolve(saved);
+  pendingToken ??= request<{ token: string }>("/api/devices", { method: "POST" })
+    .then(({ token }) => {
+      storageSet(TOKEN_KEY, token);
+      return token;
+    })
+    .finally(() => {
+      pendingToken = null;
+    });
+  return pendingToken;
+}
+
+export const hasDevice = (): boolean => storageGet(TOKEN_KEY) !== null;
+
+const json = (body: unknown): RequestInit => ({ body: JSON.stringify(body) });
+
+export const api = {
+  meta: () => request<Meta>("/api/meta"),
+  status: () => request<StatusResponse>("/api/status"),
+  stations: () => request<StationsResponse>("/api/stations"),
+  commutes: () => request<Commute[]>("/api/commutes", {}, true),
+  createCommute: (c: CommuteIn) => request<Commute>("/api/commutes", { method: "POST", ...json(c) }, true),
+  updateCommute: (id: number, c: CommuteIn) =>
+    request<Commute>(`/api/commutes/${id}`, { method: "PUT", ...json(c) }, true),
+  deleteCommute: (id: number) => request<void>(`/api/commutes/${id}`, { method: "DELETE" }, true),
+  live: (id: number) => request<CommuteLive>(`/api/commutes/${id}/live`, {}, true),
+  notifications: () => request<NotificationOut[]>("/api/notifications", {}, true),
+  subscribe: (sub: PushSubscriptionJSON) =>
+    request<void>("/api/push/subscribe", { method: "POST", ...json(sub) }, true),
+  unsubscribe: (sub: PushSubscriptionJSON) =>
+    request<void>("/api/push/unsubscribe", { method: "POST", ...json(sub) }, true),
+  testPush: () => request<{ delivered: number }>("/api/push/test", { method: "POST" }, true),
+  deleteDevice: async () => {
+    await request<void>("/api/devices/me", { method: "DELETE" }, true);
+    storageSet(TOKEN_KEY, null);
+  },
+  visit: () => request<void>("/api/visit", { method: "POST" }),
+  stats: () => request<{ visits_today: number; visits_total: number; days_counted: number }>("/api/stats"),
+};
+
+/** Count this browser once per day, without cookies or identifiers. */
+export function countVisit(today = new Date().toISOString().slice(0, 10)): void {
+  const key = "subway-alerts:visited";
+  if (storageGet(key) === today) return;
+  storageSet(key, today);
+  api.visit().catch(() => storageSet(key, null));
+}

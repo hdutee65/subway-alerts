@@ -110,6 +110,8 @@ def process(
     by_stop = trips.by_stop()
     with sessions() as session:
         for commute, spec, window in find_active(session, now):
+            if not commute.device.subscriptions:
+                continue  # nowhere to send it; matching again once they turn on notifications
             try:
                 segments = leg_segments(spec, static)
             except SegmentError as exc:

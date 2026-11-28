@@ -1,0 +1,180 @@
+import { api, hasDevice } from "../api";
+import { clear, h, toast } from "../dom";
+import { type PushStatus, disablePush, enablePush, isIosBrowserTab, pushState } from "../push";
+
+const PUSH_TEXT: Record<PushStatus, string> = {
+  subscribed: "Notifications are on for this device.",
+  off: "Notifications are off.",
+  denied: "Notifications are blocked. Allow them for this site in your browser settings, then reload.",
+  unsupported: "This browser doesn't support web notifications.",
+  "server-off": "The server hasn't been set up to send notifications yet.",
+};
+
+export async function renderSettings(root: HTMLElement, signal: AbortSignal): Promise<void> {
+  const pushBox = h("section", { class: "card" });
+  const historyBox = h("section", { class: "card" });
+  const statsLine = h("p", { class: "muted small" });
+
+  const drawPush = async (status?: PushStatus) => {
+    const state = status ?? (await pushState());
+    if (signal.aborted) return;
+    clear(pushBox);
+    pushBox.append(h("h2", {}, "Notifications"), h("p", { "data-testid": "push-status" }, PUSH_TEXT[state]));
+    if (isIosBrowserTab()) {
+      pushBox.append(
+        h(
+          "p",
+          { class: "muted small" },
+          "On iPhone or iPad: tap Share, then “Add to Home Screen”, and open the app from there to turn on notifications.",
+        ),
+      );
+    }
+    if (state === "off") {
+      pushBox.append(
+        h(
+          "button",
+          {
+            class: "btn btn-primary",
+            type: "button",
+            onclick: async () => {
+              try {
+                await drawPush(await enablePush());
+              } catch (err) {
+                toast(err instanceof Error ? err.message : "Couldn't turn on notifications", "error");
+              }
+            },
+          },
+          "Turn on notifications",
+        ),
+      );
+    }
+    if (state === "subscribed") {
+      pushBox.append(
+        h(
+          "div",
+          { class: "card-actions" },
+          h(
+            "button",
+            {
+              class: "btn",
+              type: "button",
+              onclick: async () => {
+                try {
+                  const { delivered } = await api.testPush();
+                  toast(delivered ? "Test sent. It should appear in a few seconds." : "The push service didn't accept it.");
+                } catch (err) {
+                  toast(err instanceof Error ? err.message : "Test failed", "error");
+                }
+              },
+            },
+            "Send a test",
+          ),
+          h(
+            "button",
+            {
+              class: "btn btn-ghost",
+              type: "button",
+              onclick: async () => {
+                await disablePush();
+                await drawPush();
+              },
+            },
+            "Turn off",
+          ),
+        ),
+      );
+    }
+  };
+
+  const drawHistory = async () => {
+    clear(historyBox);
+    historyBox.append(h("h2", {}, "Recent alerts"));
+    if (!hasDevice()) {
+      historyBox.append(h("p", { class: "muted" }, "Nothing yet."));
+      return;
+    }
+    try {
+      const items = await api.notifications();
+      historyBox.append(
+        items.length
+          ? h(
+              "ul",
+              { class: "history" },
+              items.map((n) =>
+                h(
+                  "li",
+                  {},
+                  h("strong", {}, n.title),
+                  h("span", {}, n.body),
+                  h("time", { datetime: n.created_at, class: "muted small" }, new Date(n.created_at).toLocaleString()),
+                ),
+              ),
+            )
+          : h("p", { class: "muted" }, "No alerts sent yet. That's a good thing."),
+      );
+    } catch {
+      historyBox.append(h("p", { class: "muted" }, "Couldn't load alert history."));
+    }
+  };
+
+  root.append(
+    h("header", { class: "view-head" }, h("h1", {}, "Settings")),
+    pushBox,
+    historyBox,
+    h(
+      "section",
+      { class: "card" },
+      h("h2", {}, "Privacy"),
+      h(
+        "p",
+        {},
+        "No account, no email, no tracking. Your commutes are tied to a random key stored in this browser. ",
+        "The visit counter stores one number per day and nothing about who visited.",
+      ),
+      statsLine,
+      hasDevice()
+        ? h(
+            "button",
+            {
+              class: "btn btn-danger",
+              type: "button",
+              onclick: async () => {
+                if (!confirm("Delete your commutes and notification settings from the server? This can't be undone."))
+                  return;
+                await disablePush().catch(() => undefined);
+                await api.deleteDevice();
+                toast("Your data was deleted");
+                clear(root);
+                void renderSettings(root, signal);
+              },
+            },
+            "Delete my data",
+          )
+        : null,
+    ),
+    h(
+      "section",
+      { class: "card" },
+      h("h2", {}, "About"),
+      h(
+        "p",
+        {},
+        "Built on the MTA's free real-time feeds. Not affiliated with or endorsed by the MTA. ",
+        "Alerts can be late or wrong, so check official sources before you travel.",
+      ),
+      h(
+        "p",
+        {},
+        h("a", { href: "https://github.com/hdutee65/subway-alerts", rel: "noopener" }, "Source code on GitHub"),
+      ),
+    ),
+  );
+  await Promise.all([drawPush(), drawHistory()]);
+  api
+    .stats()
+    .then((s) => {
+      const plural = (n: number) => `${n} visit${n === 1 ? "" : "s"}`;
+      statsLine.textContent = `${plural(s.visits_today)} today · ${plural(s.visits_total)} since launch`;
+    })
+    .catch(() => undefined);
+}

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Subway Alerts</title>
+    <meta name="description" content="Pick your NYC subway line, stations and commute times. Get a push notification when the MTA reports delays or service changes that affect you." />
+    <meta name="theme-color" content="#101418" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="icon-192.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta property="og:title" content="Subway Alerts for NYC commuters" />
+    <meta property="og:description" content="Free push alerts when delays or service changes hit your subway commute." />
+  </head>
+  <body>
+    <a class="skip" href="#view">Skip to content</a>
+    <div class="app">
+      <div class="brand"><img src="icon.svg" alt="" width="28" height="28" /> Subway Alerts</div>
+      <main id="view" tabindex="-1"></main>
+    </div>
+    <nav aria-label="Main">
+      <a href="#status"><span aria-hidden="true">●</span>Status</a>
+      <a href="#commutes"><span aria-hidden="true">⇄</span>My commutes</a>
+      <a href="#settings"><span aria-hidden="true">⚙</span>Settings</a>
+    </nav>
+    <div id="toasts" aria-live="polite"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
