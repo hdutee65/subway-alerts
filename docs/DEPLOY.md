@@ -34,7 +34,7 @@ Create a free Postgres project and copy its connection string (`postgresql://...
 
 1. Repo Settings → Pages → Source: **GitHub Actions**.
 2. Settings → Secrets and variables → Actions → **Variables** → add `API_URL` = `https://<your-service>.onrender.com`.
-3. Re-run the "Deploy frontend to GitHub Pages" workflow. The site is at `https://hdutee65.github.io/subway-alerts/`.
+3. Run the "Deploy frontend to GitHub Pages" workflow (Actions tab → Run workflow). It is manual until the API exists; afterwards add a `push` trigger so every change deploys. The site is at `https://hdutee65.github.io/subway-alerts/`.
 4. Make sure `CORS_ORIGINS` on Render includes `https://hdutee65.github.io`.
 
 ## 5. Keeping the poller awake

@@ -1,9 +1,8 @@
 name: Deploy frontend to GitHub Pages
 
+# Manual for now: run it once the API is deployed and the API_URL variable is set
+# (see docs/DEPLOY.md). Then add back a `push: branches: [main]` trigger.
 on:
-  push:
-    branches: [main]
-    paths: ["frontend/**", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
@@ -22,8 +21,8 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -34,7 +33,7 @@ jobs:
           # Set the API URL under Settings > Secrets and variables > Actions > Variables.
           VITE_API_URL: ${{ vars.API_URL }}
           BASE_PATH: /${{ github.event.repository.name }}/
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: frontend/dist
 
@@ -46,4 +45,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
