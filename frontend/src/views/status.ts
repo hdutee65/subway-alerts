@@ -93,7 +93,7 @@ export async function renderStatus(root: HTMLElement, signal: AbortSignal): Prom
             "p",
             { class: "muted" },
             affected ? `${affected} line${affected > 1 ? "s" : ""} with delays or suspensions · ` : "",
-            `Updated ${agoLabel(data.feed_timestamp)}`,
+            `MTA feed updated ${agoLabel(data.feed_timestamp)}`,
           ),
         ),
         h(
