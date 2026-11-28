@@ -66,13 +66,16 @@ def create_app(
     db.create_all()
     pusher = pusher or WebPusher(settings.vapid_private_key, settings.vapid_subject)
 
+    # Built here rather than in the lifespan so the app also works on serverless hosts
+    # (Vercel) that may not run lifespan events.
+    own_http = http is None
+    client_http = http or httpx.AsyncClient(headers={"User-Agent": "subway-alerts (portfolio project)"})
+    mta_client = MtaClient(client_http)
+    poller = Poller(db.sessions, mta_client, static, pusher)
+
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        own_http = http is None
-        client_http = http or httpx.AsyncClient(headers={"User-Agent": "subway-alerts (portfolio project)"})
-        app.state.mta = MtaClient(client_http)
-        app.state.poller = Poller(db.sessions, app.state.mta, static, pusher)
-        task = asyncio.create_task(app.state.poller.loop(settings.poll_seconds)) if settings.run_poller else None
+        task = asyncio.create_task(poller.loop(settings.poll_seconds)) if settings.run_poller else None
         try:
             yield
         finally:
@@ -82,6 +85,8 @@ def create_app(
                 await client_http.aclose()
 
     app = FastAPI(title="NYC Subway Alerts", version="1.0.0", lifespan=lifespan)
+    app.state.mta = mta_client
+    app.state.poller = poller
     app.add_middleware(
         RateLimitMiddleware,
         limiter=TokenBucketLimiter(settings.rate_limit_per_minute),
@@ -173,8 +178,8 @@ def create_app(
     # --- public endpoints ------------------------------------------------------------
 
     @app.get("/health")
-    def health(request: Request) -> dict[str, object]:
-        last = request.app.state.poller.last if hasattr(request.app.state, "poller") else None
+    def health() -> dict[str, object]:
+        last = poller.last
         return {"ok": True, "last_poll": last.at if last else None}
 
     @app.get("/api/meta")
