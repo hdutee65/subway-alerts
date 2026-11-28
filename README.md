@@ -1,0 +1,124 @@
+# Subway Alerts for NYC commuters
+
+[![CI](https://github.com/hdutee65/subway-alerts/actions/workflows/ci.yml/badge.svg)](https://github.com/hdutee65/subway-alerts/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/hdutee65/subway-alerts/actions/workflows/codeql.yml/badge.svg)](https://github.com/hdutee65/subway-alerts/actions/workflows/codeql.yml)
+
+Pick your train, where you get on and off, and when you ride (for example, the F from Jay St to W 4 St, weekdays 8:00–9:00 AM). The app watches the MTA's real-time feeds during that window and sends a push notification if delays, suspensions or service changes hit **your** part of the line.
+
+**Live demo:** _coming soon (link goes here after deployment)_
+
+| Line status | Your commute, live | Commute editor |
+| --- | --- | --- |
+| ![Line status board](docs/screenshots/status-light.png) | ![Commute with next trains](docs/screenshots/commute-dark.png) | ![Editor](docs/screenshots/editor-light.png) |
+
+## Features
+
+- **Live line status** for all 26 subway routes, built from the MTA service-alerts feed.
+- **Commutes with transfers.** Up to 4 legs per trip, any days, any time window, plus a lead time ("start alerting 15 min before").
+- **Precise matching.** An alert only counts if it is on your route, in your direction, and touches a station between your origin and destination. A planned reroute in Coney Island won't ping someone riding from Jay St to W 4 St.
+- **Long-wait detection.** Most trip feeds don't report delays, so the app compares the wait for the next train at your station with the *scheduled* gap between trains at that hour.
+- **Web Push notifications** (free, no SMS, no email account needed). Installable PWA, works offline for the app shell. On iPhone, add it to the Home Screen first.
+- **Private by design.** No accounts, no email, no tracking cookies. A random device key in your browser; only its hash is stored. One button deletes everything.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph MTA["MTA real-time feeds (free, no key)"]
+        A["Service alerts<br/>JSON + Mercury extension"]
+        T["Trip updates<br/>GTFS-Realtime protobuf<br/>8 feeds by line group"]
+    end
+    S["Static GTFS schedule"] -->|"build_static.py (offline)"| D["subway.json<br/>stations, stop orders,<br/>scheduled headways"]
+
+    subgraph API["FastAPI service (Render, Docker)"]
+        C["MtaClient<br/>30 s cache, one request per feed"]
+        M["matching.py<br/>pure functions"]
+        P["Poller<br/>every 60 s"]
+        R["REST API<br/>rate limited"]
+        W["Web Push sender<br/>VAPID"]
+    end
+
+    A --> C
+    T --> C
+    D --> M
+    C --> P --> M
+    C --> R
+    P -->|"new match"| DB[("Postgres / SQLite<br/>devices, commutes,<br/>push subscriptions,<br/>sent notifications")]
+    P --> W --> PS["Browser push service<br/>(Google / Mozilla / Apple)"] --> SW
+    R <--> DB
+
+    subgraph Web["PWA (GitHub Pages)"]
+        UI["Vite + TypeScript UI"]
+        SW["Service worker"]
+    end
+    UI <-->|"HTTPS + device token"| R
+    CRON["External cron<br/>(optional)"] -->|"POST /internal/poll"| P
+```
+
+**One poll, step by step** (`backend/app/poller.py`):
+
+1. Load enabled commutes and keep those whose window (minus lead time) is open *now* in New York time.
+2. If none are, stop. No MTA requests at 3 AM when nobody is commuting.
+3. Download the alerts feed and only the trip feeds for routes those commutes use.
+4. Match (`backend/app/matching.py`): alerts by route, direction and station; long waits by live arrivals vs schedule.
+5. Insert each match with a unique `(commute, dedupe_key)`. If the insert succeeds it's new, so push it; if it hits the unique constraint it was already sent. This makes polls safe to repeat or run from two processes.
+
+## Tech stack
+
+| Layer | Choice | Why |
+| --- | --- | --- |
+| API | Python 3.12, FastAPI, Pydantic | Typed request validation, async I/O for feeds, auto OpenAPI docs at `/docs` |
+| Data | SQLAlchemy 2.0 (typed ORM); SQLite locally, Postgres in prod | Same code on both; tests run on SQLite in a temp dir |
+| Feeds | `gtfs-realtime-bindings` (protobuf), Pydantic for the alerts JSON | Feed format changes fail loudly in one place |
+| Push | Web Push + VAPID via `pywebpush` | Free, works on Android, desktop and iOS 16.4+ |
+| Frontend | Vite + TypeScript (strict), no framework, ~8 KB gzipped JS | Small enough to read in one sitting; fast on a phone on a subway platform |
+| Quality | ruff, mypy `--strict`, pytest (78 tests), Vitest, Playwright (mobile + desktop), CodeQL, Dependabot | |
+| Hosting | Docker on Render (free), GitHub Pages | $0/month |
+
+## Run it locally
+
+```bash
+# API
+cd backend
+python3 -m venv ../.venv && ../.venv/bin/pip install -e ".[dev]"
+cp .env.example .env
+../.venv/bin/python scripts/generate_vapid.py   # paste the two keys into .env
+../.venv/bin/uvicorn app.main:app_factory --factory --env-file .env --reload
+```
+
+```bash
+# Frontend (in another terminal); /api is proxied to localhost:8000
+cd frontend && npm install && npm run dev
+```
+
+Open http://localhost:5173. API docs are at http://localhost:8000/docs.
+
+### Tests
+
+```bash
+cd backend && ../.venv/bin/pytest            # unit + API tests against recorded MTA feeds
+cd frontend && npm test && npm run e2e       # Vitest + Playwright (mocked API, no backend needed)
+```
+
+The parsing tests run against real feeds recorded on 2026-11-28 (`backend/tests/fixtures/`), so they need no network and give the same answer every time.
+
+## Deployment
+
+See [docs/DEPLOY.md](docs/DEPLOY.md): Render (API, Docker), Neon or Supabase (free Postgres), GitHub Pages (frontend), and an optional free cron that keeps the poller awake.
+
+## What I learned
+
+- **Real-world data is messier than the spec.** The L train's feed says `direction_id: 0` for southbound trips, so direction comes from the stop-id suffix (`L08S`) instead. Only the L feed fills in `delay`; the others leave it empty, which is why long waits are detected by comparing against the schedule.
+- **Precompute what doesn't change.** The static schedule is ~40 MB of CSV. A one-off script turns it into a 68 KB JSON file of stations, stop orders and per-hour headways, so the server starts instantly and never parses CSV at runtime.
+- **Idempotency beats locking.** Recording a notification *before* sending it, guarded by a unique constraint, means duplicate polls can't double-send. No distributed lock needed.
+- **Don't lie when you're blind.** If a trip feed fails to download, "no trains predicted" would be a false alarm. Failed feeds are tracked per route and gap checks skip them.
+- **Free hosting has trade-offs.** Free web services sleep when idle, which would stop an in-process scheduler. The poll is exposed as a token-protected endpoint so a free external cron can drive it (and keep the service awake).
+- **Testing time-based code** means passing `now` in instead of reading the clock, and keeping matching logic as pure functions.
+
+## Credits and disclaimer
+
+Data from the [MTA developer feeds](https://api.mta.info/). This project is not affiliated with or endorsed by the MTA. Alerts can be late or wrong; check official sources before you travel.
+
+## License
+
+MIT

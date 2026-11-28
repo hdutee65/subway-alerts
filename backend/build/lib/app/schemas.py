@@ -1,0 +1,160 @@
+"""Request and response bodies for the HTTP API (validated by Pydantic)."""
+
+from __future__ import annotations
+
+import re
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+def hhmm_to_minutes(value: str) -> int:
+    h, m = value.split(":")
+    return int(h) * 60 + int(m)
+
+
+def minutes_to_hhmm(value: int) -> str:
+    return f"{value // 60:02d}:{value % 60:02d}"
+
+
+class LegIn(BaseModel):
+    route: str = Field(min_length=1, max_length=3)
+    origin: str = Field(min_length=1, max_length=8)
+    destination: str = Field(min_length=1, max_length=8)
+
+
+class CommuteIn(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    legs: list[LegIn] = Field(min_length=1, max_length=4)
+    days: list[int] = Field(min_length=1, max_length=7, description="0 = Monday ... 6 = Sunday")
+    start: str = Field(examples=["07:30"])
+    end: str = Field(examples=["08:30"])
+    lead_minutes: int = Field(default=15, ge=0, le=120)
+    gap_alerts: bool = True
+    enabled: bool = True
+
+    @field_validator("days")
+    @classmethod
+    def _days(cls, v: list[int]) -> list[int]:
+        if any(d < 0 or d > 6 for d in v):
+            raise ValueError("days must be 0 (Monday) to 6 (Sunday)")
+        return sorted(set(v))
+
+    @field_validator("start", "end")
+    @classmethod
+    def _time(cls, v: str) -> str:
+        if not HHMM.match(v):
+            raise ValueError("use 24-hour HH:MM")
+        return v
+
+    @model_validator(mode="after")
+    def _order(self) -> CommuteIn:
+        span = hhmm_to_minutes(self.end) - hhmm_to_minutes(self.start)
+        if span <= 0:
+            raise ValueError("end must be after start (windows that cross midnight are not supported)")
+        if span > 4 * 60:
+            raise ValueError("a commute window can be at most 4 hours")
+        return self
+
+
+class LegOut(LegIn):
+    origin_name: str
+    destination_name: str
+    direction: str
+    stops: int
+
+
+class CommuteOut(BaseModel):
+    id: int
+    name: str
+    legs: list[LegOut]
+    days: list[int]
+    start: str
+    end: str
+    lead_minutes: int
+    gap_alerts: bool
+    enabled: bool
+
+
+class DeviceOut(BaseModel):
+    token: str = Field(description="Keep this secret: it is the only key to this device's commutes")
+
+
+class SubscriptionIn(BaseModel):
+    endpoint: str = Field(min_length=10, max_length=2000)
+    keys: dict[str, str]
+
+    @field_validator("endpoint")
+    @classmethod
+    def _https(cls, v: str) -> str:
+        if not v.startswith("https://"):
+            raise ValueError("push endpoint must be https")
+        return v
+
+    @field_validator("keys")
+    @classmethod
+    def _keys(cls, v: dict[str, str]) -> dict[str, str]:
+        if not v.get("p256dh") or not v.get("auth"):
+            raise ValueError("keys.p256dh and keys.auth are required")
+        return v
+
+
+class AlertOut(BaseModel):
+    id: str
+    type: str
+    severity: int
+    header: str
+    description: str
+    routes: list[str]
+    active_now: bool
+    periods: list[tuple[int, int | None]]
+
+
+class LineStatusOut(BaseModel):
+    route: str
+    status: str
+    severity: int
+    alerts: list[AlertOut]
+
+
+class StatusOut(BaseModel):
+    feed_timestamp: int
+    lines: list[LineStatusOut]
+
+
+class ArrivalOut(BaseModel):
+    route: str
+    minutes: int
+    time: int
+
+
+class LegLiveOut(BaseModel):
+    route: str
+    origin_name: str
+    direction: str
+    arrivals: list[ArrivalOut]
+    feed_ok: bool
+    alerts: list[AlertOut]
+
+
+class CommuteLiveOut(BaseModel):
+    commute_id: int
+    watching_now: bool
+    legs: list[LegLiveOut]
+
+
+class NotificationOut(BaseModel):
+    id: int
+    commute_id: int
+    kind: str
+    title: str
+    body: str
+    created_at: str
+    delivered: int
+
+
+class StatsOut(BaseModel):
+    visits_today: int
+    visits_total: int
+    days_counted: int

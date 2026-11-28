@@ -1,0 +1,27 @@
+# Render Blueprint for the API. The frontend is a static site on GitHub Pages.
+# Secrets marked sync: false are entered in the Render dashboard, never committed.
+services:
+  - type: web
+    name: subway-alerts-api
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL # Postgres connection string (e.g. Neon or Supabase free tier)
+        sync: false
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_SUBJECT
+        sync: false
+      - key: POLL_TOKEN # long random string shared with the external cron
+        generateValue: true
+      - key: CORS_ORIGINS
+        value: https://hdutee65.github.io
+      - key: TRUST_PROXY
+        value: "true"
+      - key: RUN_POLLER
+        value: "true"

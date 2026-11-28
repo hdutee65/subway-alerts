@@ -1,0 +1,397 @@
+"""FastAPI application: HTTP API plus the background poller.
+
+Note: no `from __future__ import annotations` here. FastAPI reads the type hints of the
+endpoint functions at runtime to wire up dependencies, and the `SessionDep`/`DeviceDep`
+aliases live inside create_app(), where string annotations could not be resolved.
+"""
+
+import asyncio
+import contextlib
+import hashlib
+import hmac
+import logging
+import secrets
+from collections.abc import AsyncIterator, Iterator
+from datetime import UTC, datetime
+from typing import Annotated
+
+import httpx
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
+from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app import schemas
+from app.config import Settings
+from app.db import Database
+from app.matching import NYC, STATUS_LABELS, alert_hits_segment, line_status, watch_window
+from app.models import Commute, DailyVisits, Device, Notification, PushSubscription
+from app.mta.alerts import Alert
+from app.mta.client import MtaClient
+from app.mta.static import SegmentError, StaticData, load_static
+from app.poller import Poller, PollResult, to_spec
+from app.push import Pusher, PushMessage, WebPusher
+from app.ratelimit import RateLimitMiddleware, TokenBucketLimiter
+
+log = logging.getLogger(__name__)
+
+
+def hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def alert_out(a: Alert, now: int) -> schemas.AlertOut:
+    return schemas.AlertOut(
+        id=a.id,
+        type=a.alert_type,
+        severity=int(a.severity),
+        header=a.header,
+        description=a.description,
+        routes=sorted(a.routes),
+        active_now=a.is_active(now),
+        periods=list(a.periods)[:5],
+    )
+
+
+def create_app(
+    settings: Settings | None = None,
+    http: httpx.AsyncClient | None = None,
+    pusher: Pusher | None = None,
+    static: StaticData | None = None,
+) -> FastAPI:
+    settings = settings or Settings()
+    static = static or load_static()
+    db = Database(settings.database_url)
+    db.create_all()
+    pusher = pusher or WebPusher(settings.vapid_private_key, settings.vapid_subject)
+
+    @contextlib.asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        own_http = http is None
+        client_http = http or httpx.AsyncClient(headers={"User-Agent": "subway-alerts (portfolio project)"})
+        app.state.mta = MtaClient(client_http)
+        app.state.poller = Poller(db.sessions, app.state.mta, static, pusher)
+        task = asyncio.create_task(app.state.poller.loop(settings.poll_seconds)) if settings.run_poller else None
+        try:
+            yield
+        finally:
+            if task:
+                task.cancel()
+            if own_http:
+                await client_http.aclose()
+
+    app = FastAPI(title="NYC Subway Alerts", version="1.0.0", lifespan=lifespan)
+    app.add_middleware(
+        RateLimitMiddleware,
+        limiter=TokenBucketLimiter(settings.rate_limit_per_minute),
+        trust_proxy=settings.trust_proxy,
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_methods=["GET", "POST", "PUT", "DELETE"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
+
+    # --- dependencies ----------------------------------------------------------------
+
+    def get_session() -> Iterator[Session]:
+        yield from db.session()
+
+    SessionDep = Annotated[Session, Depends(get_session)]
+
+    def get_device(session: SessionDep, authorization: Annotated[str | None, Header()] = None) -> Device:
+        if not authorization or not authorization.startswith("Bearer "):
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Missing device token")
+        device = session.scalar(select(Device).where(Device.token_hash == hash_token(authorization[7:])))
+        if device is None:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Unknown device token")
+        return device
+
+    DeviceDep = Annotated[Device, Depends(get_device)]
+
+    def mta(request: Request) -> MtaClient:
+        client: MtaClient = request.app.state.mta
+        return client
+
+    MtaDep = Annotated[MtaClient, Depends(mta)]
+
+    def commute_out(c: Commute) -> schemas.CommuteOut:
+        legs = []
+        for leg in c.legs:
+            try:
+                seg = static.segment(leg["route"], leg["origin"], leg["destination"])
+                direction: str = seg.direction
+                stops = len(seg.stops)
+            except SegmentError:
+                direction, stops = "?", 0
+            legs.append(
+                schemas.LegOut(
+                    **leg,
+                    origin_name=static.station_name(leg["origin"]),
+                    destination_name=static.station_name(leg["destination"]),
+                    direction=direction,
+                    stops=stops,
+                )
+            )
+        return schemas.CommuteOut(
+            id=c.id,
+            name=c.name,
+            legs=legs,
+            days=[d for d in range(7) if c.days_mask & (1 << d)],
+            start=schemas.minutes_to_hhmm(c.start_minute),
+            end=schemas.minutes_to_hhmm(c.end_minute),
+            lead_minutes=c.lead_minutes,
+            gap_alerts=c.gap_alerts,
+            enabled=c.enabled,
+        )
+
+    def apply(c: Commute, body: schemas.CommuteIn) -> None:
+        for leg in body.legs:
+            if leg.route not in static.routes:
+                raise HTTPException(422, f"Unknown route {leg.route}")
+            try:
+                static.segment(leg.route, leg.origin, leg.destination)
+            except SegmentError as exc:
+                raise HTTPException(422, str(exc)) from exc
+        c.name = body.name.strip()
+        c.legs = [leg.model_dump() for leg in body.legs]
+        c.days_mask = sum(1 << d for d in body.days)
+        c.start_minute = schemas.hhmm_to_minutes(body.start)
+        c.end_minute = schemas.hhmm_to_minutes(body.end)
+        c.lead_minutes = body.lead_minutes
+        c.gap_alerts = body.gap_alerts
+        c.enabled = body.enabled
+
+    def own_commute(session: Session, device: Device, commute_id: int) -> Commute:
+        c = session.get(Commute, commute_id)
+        if c is None or c.device_id != device.id:  # same 404 either way: don't reveal other ids
+            raise HTTPException(404, "Commute not found")
+        return c
+
+    # --- public endpoints ------------------------------------------------------------
+
+    @app.get("/health")
+    def health(request: Request) -> dict[str, object]:
+        last = request.app.state.poller.last if hasattr(request.app.state, "poller") else None
+        return {"ok": True, "last_poll": last.at if last else None}
+
+    @app.get("/api/meta")
+    def meta() -> dict[str, object]:
+        return {"vapid_public_key": settings.vapid_public_key, "push_enabled": bool(settings.vapid_private_key)}
+
+    @app.get("/api/stations")
+    def stations(response: Response) -> dict[str, object]:
+        response.headers["Cache-Control"] = "public, max-age=86400"
+        return {
+            "routes": static.routes,
+            "stations": {sid: {"name": s["name"], "routes": s["routes"]} for sid, s in static.stations.items()},
+            "route_stations": {r: static.stations_for_route(r) for r in static.routes},
+        }
+
+    @app.get("/api/status", response_model=schemas.StatusOut)
+    async def line_statuses(client: MtaDep) -> schemas.StatusOut:
+        try:
+            ts, alerts = await client.alerts()
+        except Exception as exc:
+            raise HTTPException(503, "MTA alerts feed is unavailable right now") from exc
+        now = int(datetime.now(UTC).timestamp())
+        lines = []
+        for route in static.routes:
+            worst, active = line_status(route, alerts, now)
+            lines.append(
+                schemas.LineStatusOut(
+                    route=route,
+                    status=STATUS_LABELS[worst],
+                    severity=int(worst),
+                    alerts=[alert_out(a, now) for a in active],
+                )
+            )
+        return schemas.StatusOut(feed_timestamp=ts, lines=lines)
+
+    @app.post("/api/visit", status_code=204)
+    def count_visit(session: SessionDep) -> None:
+        """Called once per browser per day (the browser remembers it already counted).
+        Stores only a per-day total: no cookies, IPs, or user agents."""
+        today = datetime.now(NYC).date()
+        row = session.get(DailyVisits, today)
+        if row is None:
+            session.add(DailyVisits(day=today, visits=1))
+            try:
+                session.commit()
+                return
+            except IntegrityError:
+                session.rollback()
+                row = session.get(DailyVisits, today)
+        assert row is not None
+        row.visits += 1
+        session.commit()
+
+    @app.get("/api/stats", response_model=schemas.StatsOut)
+    def stats(session: SessionDep) -> schemas.StatsOut:
+        today = session.get(DailyVisits, datetime.now(NYC).date())
+        total, days = session.execute(select(func.coalesce(func.sum(DailyVisits.visits), 0), func.count())).one()
+        return schemas.StatsOut(visits_today=today.visits if today else 0, visits_total=total, days_counted=days)
+
+    # --- device + commutes -----------------------------------------------------------
+
+    @app.post("/api/devices", response_model=schemas.DeviceOut, status_code=201)
+    def register_device(session: SessionDep) -> schemas.DeviceOut:
+        token = secrets.token_urlsafe(32)
+        session.add(Device(token_hash=hash_token(token)))
+        session.commit()
+        return schemas.DeviceOut(token=token)
+
+    @app.delete("/api/devices/me", status_code=204)
+    def delete_device(session: SessionDep, device: DeviceDep) -> None:
+        session.delete(device)  # cascades to commutes, subscriptions, notifications
+        session.commit()
+
+    @app.get("/api/commutes", response_model=list[schemas.CommuteOut])
+    def list_commutes(session: SessionDep, device: DeviceDep) -> list[schemas.CommuteOut]:
+        rows = session.scalars(select(Commute).where(Commute.device_id == device.id).order_by(Commute.id))
+        return [commute_out(c) for c in rows]
+
+    @app.post("/api/commutes", response_model=schemas.CommuteOut, status_code=201)
+    def create_commute(body: schemas.CommuteIn, session: SessionDep, device: DeviceDep) -> schemas.CommuteOut:
+        count = session.scalar(select(func.count()).where(Commute.device_id == device.id)) or 0
+        if count >= settings.max_commutes_per_device:
+            raise HTTPException(409, f"At most {settings.max_commutes_per_device} commutes per device")
+        c = Commute(device_id=device.id)
+        apply(c, body)
+        session.add(c)
+        session.commit()
+        return commute_out(c)
+
+    @app.put("/api/commutes/{commute_id}", response_model=schemas.CommuteOut)
+    def update_commute(
+        commute_id: int, body: schemas.CommuteIn, session: SessionDep, device: DeviceDep
+    ) -> schemas.CommuteOut:
+        c = own_commute(session, device, commute_id)
+        apply(c, body)
+        session.commit()
+        return commute_out(c)
+
+    @app.delete("/api/commutes/{commute_id}", status_code=204)
+    def delete_commute(commute_id: int, session: SessionDep, device: DeviceDep) -> None:
+        session.delete(own_commute(session, device, commute_id))
+        session.commit()
+
+    @app.get("/api/commutes/{commute_id}/live", response_model=schemas.CommuteLiveOut)
+    async def commute_live(
+        commute_id: int, session: SessionDep, device: DeviceDep, client: MtaDep
+    ) -> schemas.CommuteLiveOut:
+        c = own_commute(session, device, commute_id)
+        spec = to_spec(c)
+        now_dt = datetime.now(UTC)
+        now = int(now_dt.timestamp())
+        trips = await client.trips({leg.route for leg in spec.legs})
+        try:
+            _, alerts = await client.alerts()
+        except Exception:  # noqa: BLE001 - arrivals are still useful without alerts
+            alerts = []
+        by_stop = trips.by_stop()
+        legs = []
+        for leg in spec.legs:
+            try:
+                seg = static.segment(leg.route, leg.origin, leg.destination)
+            except SegmentError:
+                continue
+            upcoming = [a for a in by_stop.get((seg.route, seg.stops[0], seg.direction), []) if a.time >= now - 30]
+            legs.append(
+                schemas.LegLiveOut(
+                    route=seg.route,
+                    origin_name=static.station_name(seg.stops[0]),
+                    direction=seg.direction,
+                    arrivals=[
+                        schemas.ArrivalOut(route=a.route, minutes=max(0, (a.time - now) // 60), time=a.time)
+                        for a in upcoming[:4]
+                    ],
+                    feed_ok=seg.route not in trips.unavailable,
+                    alerts=[alert_out(a, now) for a in alerts if a.is_active(now) and alert_hits_segment(a, seg)],
+                )
+            )
+        return schemas.CommuteLiveOut(
+            commute_id=c.id, watching_now=watch_window(spec, now_dt) is not None and c.enabled, legs=legs
+        )
+
+    @app.get("/api/notifications", response_model=list[schemas.NotificationOut])
+    def notifications(session: SessionDep, device: DeviceDep) -> list[schemas.NotificationOut]:
+        rows = session.scalars(
+            select(Notification)
+            .join(Commute)
+            .where(Commute.device_id == device.id)
+            .order_by(Notification.created_at.desc())
+            .limit(30)
+        )
+        return [
+            schemas.NotificationOut(
+                id=n.id,
+                commute_id=n.commute_id,
+                kind=n.kind,
+                title=n.title,
+                body=n.body,
+                created_at=n.created_at.isoformat(),
+                delivered=n.delivered,
+            )
+            for n in rows
+        ]
+
+    # --- web push --------------------------------------------------------------------
+
+    @app.post("/api/push/subscribe", status_code=204)
+    def subscribe(body: schemas.SubscriptionIn, session: SessionDep, device: DeviceDep) -> None:
+        sub = session.scalar(select(PushSubscription).where(PushSubscription.endpoint == body.endpoint))
+        if sub is None:
+            sub = PushSubscription(endpoint=body.endpoint)
+            session.add(sub)
+        sub.device_id = device.id
+        sub.p256dh = body.keys["p256dh"]
+        sub.auth = body.keys["auth"]
+        session.commit()
+
+    @app.post("/api/push/unsubscribe", status_code=204)
+    def unsubscribe(body: schemas.SubscriptionIn, session: SessionDep, device: DeviceDep) -> None:
+        sub = session.scalar(
+            select(PushSubscription).where(
+                PushSubscription.endpoint == body.endpoint, PushSubscription.device_id == device.id
+            )
+        )
+        if sub:
+            session.delete(sub)
+            session.commit()
+
+    @app.post("/api/push/test")
+    def push_test(session: SessionDep, device: DeviceDep) -> dict[str, int]:
+        subs = session.scalars(select(PushSubscription).where(PushSubscription.device_id == device.id)).all()
+        if not subs:
+            raise HTTPException(409, "Turn on notifications first")
+        msg = PushMessage(title="Subway Alerts", body="Test notification: you're all set.", tag="test")
+        delivered = 0
+        for sub in subs:
+            result = pusher.send(sub, msg)
+            if result is None:
+                session.delete(sub)
+            elif result:
+                delivered += 1
+        session.commit()
+        return {"delivered": delivered}
+
+    # --- internal --------------------------------------------------------------------
+
+    @app.post("/internal/poll")
+    async def trigger_poll(request: Request, x_poll_token: Annotated[str | None, Header()] = None) -> dict[str, object]:
+        """Lets an external scheduler (cron-job.org, GitHub Actions) run a poll. Useful on
+        free hosts that put the server to sleep, where an in-process loop would stop."""
+        if not settings.poll_token or not x_poll_token or not hmac.compare_digest(x_poll_token, settings.poll_token):
+            raise HTTPException(404)
+        result: PollResult = await request.app.state.poller.run_once()
+        return dict(result.__dict__)
+
+    return app
+
+
+def app_factory() -> FastAPI:
+    logging.basicConfig(level=logging.INFO)
+    return create_app()

@@ -17,7 +17,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "pytest-asyncio>=0.23", "respx>=0.21", "ruff>=0.6", "mypy>=1.11", "types-protobuf"]
+dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11", "types-protobuf"]
 
 [build-system]
 requires = ["setuptools>=69"]
@@ -31,7 +31,6 @@ app = ["data/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-asyncio_mode = "auto"
 
 [tool.ruff]
 line-length = 120

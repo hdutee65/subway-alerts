@@ -1,0 +1,159 @@
+# LEARNING.md: how this works and why
+
+A walkthrough of the key design decisions, written so I can explain every part in an interview. Each section ends with questions an interviewer is likely to ask and how I'd answer.
+
+---
+
+## 1. Where the data comes from
+
+The MTA publishes three kinds of free data (no API key needed for the subway as of Nov 2026):
+
+| Feed | Format | What I use it for |
+| --- | --- | --- |
+| Static GTFS (`gtfs_subway.zip`) | CSV files: stops, trips, stop_times | Station names, the order of stops on each route, scheduled gaps between trains |
+| Trip updates (8 feeds by line group, e.g. `nyct/gtfs-ace`) | GTFS-Realtime **protobuf** | Predicted arrival times at each station |
+| Service alerts (`camsys/subway-alerts.json`) | GTFS-Realtime as JSON, plus the MTA's "Mercury" extension | Delays, suspensions, planned work, with affected routes, stations and directions |
+
+**GTFS** (General Transit Feed Specification) is the standard Google created for transit schedules. **GTFS-Realtime** adds live updates on top. Protobuf is a compact binary format; you need the schema (`gtfs_realtime_pb2`) to decode it.
+
+I read alerts as JSON rather than protobuf because the MTA's extension fields (like `alert_type`) would need extra generated protobuf classes. The JSON carries the same data, and I validate it with Pydantic models so a format change fails in one obvious place.
+
+**Likely questions**
+- *Why not call the MTA from the browser?* CORS, caching (100 users should cost one MTA request, not 100), and the matching logic needs the database anyway.
+- *What happens if the MTA feed is down?* The status endpoint returns 503 with a clear message; the poller logs the error and tries again next minute. Trip-feed failures are tracked per route (see section 5).
+
+## 2. Precomputing the static data (`backend/scripts/build_static.py`)
+
+`stop_times.txt` alone is ~37 MB. Parsing it on every server start would be slow and use a lot of memory on a free 512 MB instance. The script runs once, offline, and produces a 68 KB `subway.json` with:
+
+- **stations**: parent station id → name, coordinates, routes that stop there
+- **patterns**: the distinct stop orders each route runs, normalized to northbound. Routes like the A have branches (Far Rockaway, Lefferts, Rockaway Park), so there are several patterns. Rare patterns (<3% of trips) and patterns that are a contiguous piece of a longer one are dropped.
+- **headways**: for each route, direction and day type (Weekday/Saturday/Sunday), the **median** gap between departures at the route's busiest stop for each hour of the day
+
+**Likely questions**
+- *Why median, not mean?* One long overnight gap would drag the mean up. The median is robust to outliers.
+- *What if the schedule changes?* Rerun the script with the new zip and commit the new JSON. It could become a scheduled GitHub Action.
+
+## 3. Matching alerts to a commute (`backend/app/matching.py`)
+
+A commute leg is `(route, origin, destination)`. `StaticData.segment()` finds the patterns containing both stations, takes the slice between them, and infers direction: if the origin comes first in the northbound order, the rider is going north.
+
+An alert's `informed_entity` list says which route/station/direction it affects. An alert hits a leg if **any** entity:
+1. is on the leg's route, **and**
+2. has no direction, or the same direction (GTFS `direction_id` 0 = north/"uptown", 1 = south; I verified this against alert text like "uptown [N][Q] skip Prince St"), **and**
+3. has no station, or a station inside the leg's segment.
+
+Missing direction or station means "the whole line", so it matches.
+
+Then two filters:
+- **Severity**: info notices (boarding changes, extra service) are shown in the UI but never pushed. Alert types map to four levels in `classify()`.
+- **Time**: the alert's active periods must overlap today's commute window (half-open intervals: `start < window_end and end > window_start`).
+
+All of this is **pure functions**: data in, data out, no database, no clock. That's why the tests can use recorded feeds and a fixed `now`.
+
+**Likely questions**
+- *Why include stations in between, not just origin and destination?* A suspension between East Broadway and Delancey only lists those stations, but it still breaks a Jay St → W 4 St ride.
+- *Complexity?* For each active commute, O(alerts × entities). There are ~200 alerts, so this is tiny. If it grew, I'd index alerts by route first.
+
+## 4. Detecting long waits without a delay field
+
+I checked the recorded feeds: only the L feed fills in `delay`. The A/C/E and 1–7 feeds leave it empty. So "is my train delayed?" has to be inferred.
+
+Rule (in `long_wait()`): during the commute window, look at the next predicted train at the rider's origin, in their direction. Alert if the wait exceeds **all** of:
+- 10 minutes,
+- 2 × the scheduled headway for that hour,
+- the scheduled headway + 6 minutes.
+
+The three-way max avoids false alarms: on a line that runs every 4 minutes, a 9-minute wait is annoying but normal; at night when trains run every 20 minutes, a 25-minute wait isn't news. It also alerts if the feed reports a delay of 5+ minutes (the L), or if no trains are predicted at all while the schedule says trains should be running.
+
+**Likely questions**
+- *False positives?* Possible right after a train leaves during a scheduled gap. The thresholds are deliberately conservative, and each leg gets at most one gap alert per day.
+- *How would you improve it?* Use headways at the rider's own station instead of the busiest stop, and compare against the schedule's planned trip for that time rather than a median.
+
+## 5. Not lying when a feed is down
+
+If the B/D/F/M feed fails to download, there are no F arrivals, and the gap rule would say "no F trains predicted". That's a false alarm caused by *our* problem. So `MtaClient.trips()` records which routes' feeds failed (`TripFeed.unavailable`), and gap checks skip those routes. One failed feed doesn't block the others (`asyncio.gather(..., return_exceptions=True)`).
+
+## 6. The poller and idempotency (`backend/app/poller.py`)
+
+Every 60 seconds:
+1. Find commutes whose window is open now (in `America/New_York` time, so daylight saving is handled by `zoneinfo`).
+2. **If none, make zero MTA requests.** Most of the day, nobody is commuting.
+3. Fetch alerts and only the needed trip feeds.
+4. Match, then for each match: insert a `Notification` row, **then** push.
+
+The `notifications` table has a unique constraint on `(commute_id, dedupe_key)`. The key is `date:alert:<alert id>:<severity>`, so you get one push per alert per commute per day, and a second one only if it gets worse (planned → delays → suspended).
+
+Insert-then-send gives **at-most-once** delivery: running the poll twice, or from two server instances, can never double-send, because the second insert fails on the unique constraint. The cost is that if a push fails after the insert, it isn't retried. I chose that because a duplicate alert is more annoying than a missed retry of something that's stale in an hour, and pushes rarely fail.
+
+Devices with no push subscription are skipped, so a rider who turns notifications on later still gets an alert that is already active.
+
+**Likely questions**
+- *Why not a message queue / Celery?* One process, one job per minute. A queue adds infrastructure without solving a problem I have. If sends got slow I'd move them to a queue so the poll stays fast.
+- *What about two instances running the loop?* Correct (thanks to the unique constraint) but wasteful: double MTA requests. I'd turn `RUN_POLLER` off and use one external scheduler, or take a Postgres advisory lock.
+- *Why `asyncio.to_thread` for the DB part?* SQLAlchemy sessions here are synchronous and pywebpush uses blocking HTTP. Running them in a thread keeps the event loop free to serve API requests.
+
+## 7. Free hosting sleeps
+
+Render's free web services spin down after ~15 minutes without traffic, which would freeze an in-process loop. So polling is also exposed as `POST /internal/poll`, protected by a shared secret header compared with `hmac.compare_digest` (constant time, so the token can't be guessed character by character from response timings). A free external cron (e.g. cron-job.org) can call it every minute during commute hours; that also keeps the service awake. Wrong or missing tokens get a 404, so the endpoint doesn't advertise itself.
+
+## 8. Identity without accounts
+
+No sign-up keeps the app easy to share and avoids storing personal data. On first use the browser calls `POST /api/devices` and gets a random 256-bit token (`secrets.token_urlsafe(32)`), kept in `localStorage`. The server stores only its **SHA-256 hash**, so a database leak doesn't leak usable tokens. Every request sends `Authorization: Bearer <token>`.
+
+Endpoints check ownership and return **404** (not 403) for another device's commute, so ids can't be probed.
+
+Trade-off: clear your browser storage and you lose access (and that data is unreachable). For a free alerts app that's acceptable; "Delete my data" removes everything via `ON DELETE CASCADE`.
+
+**Likely questions**
+- *Why SHA-256 and not bcrypt?* bcrypt is for low-entropy passwords that could be brute-forced. A random 256-bit token can't be guessed, so a fast hash is enough.
+- *Why `localStorage` and not a cookie?* The frontend (GitHub Pages) and API (Render) are on different domains; a bearer header avoids third-party-cookie problems and CSRF.
+
+## 9. Web Push
+
+1. The server has a **VAPID** key pair (an ECDSA P-256 key). The public key goes to the browser.
+2. The browser's `pushManager.subscribe()` contacts its push service (FCM for Chrome, Mozilla's, or Apple's) and returns an endpoint URL plus encryption keys (`p256dh`, `auth`).
+3. The browser sends that subscription to our API.
+4. To notify, the server encrypts the payload with the subscription's keys and POSTs it to the endpoint with a JWT signed by our VAPID private key. The push service delivers it; the **service worker** (`frontend/public/sw.js`) wakes up and shows the notification.
+
+A 404/410 from the push service means the subscription is dead (user unsubscribed or reinstalled), so we delete it. iOS only supports web push for PWAs added to the Home Screen (iOS 16.4+), which the UI explains.
+
+## 10. Rate limiting (`backend/app/ratelimit.py`)
+
+Token bucket per client IP: capacity N tokens, refilled at N/60 per second. Each `/api/*` request costs one; when empty, respond **429** with `Retry-After`. It allows short bursts (opening the app fires a few requests at once) while capping sustained abuse.
+
+- Behind Render's proxy every request comes from the proxy's IP, so with `TRUST_PROXY=true` the client IP is read from `X-Forwarded-For`. It's off by default because anyone can forge that header when there's no proxy.
+- Memory is bounded: when there are more than 10,000 buckets, idle ones (which would be full anyway) are dropped.
+- In-memory works for one instance. For several, I'd store buckets in Redis.
+
+## 11. Frontend choices
+
+- **No framework.** Vite + strict TypeScript, ~8 KB gzipped JS. Three screens didn't justify React, and it keeps the whole thing readable.
+- **No `innerHTML`.** A tiny `h()` builder creates elements and inserts text as text nodes, so alert text can never inject markup (XSS). `[F]` markers become drawn bullets by splitting the string, not by building HTML.
+- **Mobile-first**: bottom tab bar within thumb reach, 44 px touch targets, a bottom-sheet `<dialog>` editor, dark mode via `prefers-color-scheme`. Playwright checks there's no horizontal scrolling at phone width.
+- **Service worker** caches the app shell network-first (new deploys show immediately) and never caches `/api/`, because stale train times are worse than none.
+- **Cold starts**: if a request takes more than 4 seconds, the UI says the free server is waking up instead of looking broken.
+
+## 12. Privacy-friendly visit counter
+
+`POST /api/visit` increments one integer per day. The browser remembers in `localStorage` that it already counted today, so reloading doesn't inflate the number. No cookies, IPs or user agents are stored. That gives honest "visits per day" numbers without a third-party analytics script.
+
+## 13. Testing strategy
+
+| Layer | Tool | What it covers |
+| --- | --- | --- |
+| Parsing | pytest + **recorded real feeds** | Exact values from real MTA data (alert counts, directions, delays), plus malformed input |
+| Rules | pytest, fixed clock | Windows, weekends, time zones, direction/station matching, gap thresholds |
+| API | FastAPI `TestClient`, `httpx.MockTransport` for the MTA, a fake pusher | CRUD, auth isolation, validation errors, dedupe across polls, dead subscriptions, rate limit |
+| UI logic | Vitest | Formatting helpers, bullet parsing, base64url decoding |
+| End-to-end | Playwright (Pixel 7 + desktop), mocked API | Adding a commute, live trains, validation, no horizontal overflow |
+
+Injecting dependencies (`create_app(settings, http=..., pusher=...)`) is what makes the API tests possible without network access.
+
+## 14. What I'd do next
+
+- Alembic migrations instead of `create_all`.
+- Email as a fallback channel for browsers without push (free tier of Resend or similar).
+- Per-station headways for a sharper long-wait rule.
+- Show elevator outages for accessibility (a separate MTA feed).
+- Structured logs and an uptime check on `/health`.
