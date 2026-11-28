@@ -17,8 +17,8 @@ services:
         sync: false
       - key: VAPID_SUBJECT
         sync: false
-      - key: POLL_TOKEN # long random string shared with the external cron
-        generateValue: true
+      - key: POLL_TOKEN # long random string, also saved as the POLL_TOKEN GitHub secret
+        sync: false
       - key: CORS_ORIGINS
         value: https://hdutee65.github.io
       - key: TRUST_PROXY

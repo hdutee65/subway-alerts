@@ -39,7 +39,9 @@ Create a free Postgres project and copy its connection string (`postgresql://...
 
 ## 5. Keeping the poller awake
 
-The free Render instance stops when idle, and so does the in-process poll loop. Create a cron job on cron-job.org:
+The free Render instance stops when idle, and so does the in-process poll loop. `.github/workflows/keepalive.yml` calls `POST /internal/poll` every 5 minutes during commute hours. It needs the `API_URL` variable from step 4 and a `POLL_TOKEN` repository secret equal to the server's `POLL_TOKEN`.
+
+For tighter timing, you can use cron-job.org instead:
 
 - URL: `https://<your-service>.onrender.com/internal/poll`
 - Method: `POST`, header `X-Poll-Token: <POLL_TOKEN>`
