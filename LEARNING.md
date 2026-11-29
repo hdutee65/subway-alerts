@@ -24,7 +24,7 @@ I read alerts as JSON rather than protobuf because the MTA's extension fields (l
 
 ## 2. Precomputing the static data (`backend/scripts/build_static.py`)
 
-`stop_times.txt` alone is ~37 MB. Parsing it on every server start would be slow and use a lot of memory on a free 512 MB instance. The script runs once, offline, and produces a 68 KB `subway.json` with:
+`stop_times.txt` alone is ~37 MB. Parsing it on every server start would be slow and use a lot of memory on a free 512 MB instance. The script runs once, offline, and produces a 90 KB `subway.json` with:
 
 - **stations**: parent station id → name, coordinates, routes that stop there
 - **patterns**: the distinct stop orders each route runs, normalized to northbound. Routes like the A have branches (Far Rockaway, Lefferts, Rockaway Park), so there are several patterns. Rare patterns (<3% of trips) and patterns that are a contiguous piece of a longer one are dropped.
@@ -150,7 +150,31 @@ Token bucket per client IP: capacity N tokens, refilled at N/60 per second. Each
 
 Injecting dependencies (`create_app(settings, http=..., pusher=...)`) is what makes the API tests possible without network access.
 
-## 14. What I'd do next
+## 14. The trip planner (`backend/app/planner.py`)
+
+**Graph.** `build_static.py` also records, for each route, the median daytime seconds between each pair of consecutive stops (about 1,500 hops) and the 150 walking transfers inside station complexes from `transfers.txt`. Only daytime trips (6 AM–9 PM) and hops used by at least 15% of a route's trips count, so the A's late-night local stops don't become edges.
+
+**States.** Dijkstra needs to know whether you are *on a train* or *on foot*, because changing trains costs time but staying on doesn't:
+
+- `("ride", station, route, direction)`: on a train pulling into a station
+- `("walk", station, ridden)`: on foot; `ridden` says whether boarding again is a transfer
+
+**Costs (seconds).** Board = half the scheduled gap between trains at that hour (the expected wait if you show up at a random time) + 120 s transfer penalty if it isn't your first train + 300 s if the line has reported delays. Ride = the hop's scheduled time. Get off = 0. Walk = the MTA's minimum transfer time. If the schedule has no trains for that hour (the 42 St Shuttle at 2 AM), boarding isn't allowed. All costs are non-negative, so the first time the destination comes off the heap is optimal.
+
+**Complexes.** The schedule gives Times Sq-42 St four ids (one per line group). Starting or ending at any same-named station connected by a walk counts as the same place, so "Times Sq → Grand Central" can use the shuttle without a fake "walk from Times Sq to Times Sq".
+
+**Alerts.** Active suspensions block hops: if an alert names stations, only hops touching them (a part suspension); if it names just the route, the whole route in that direction. Delays add the penalty above.
+
+**Alternatives.** Run the search again excluding each line the best trip used, keep distinct line sequences, and drop anything more than 1.5× + 5 min slower.
+
+**Live layer.** The API replaces the first train's scheduled wait with the real next arrival you can still catch after walking to the platform, then re-sorts the options by the live total.
+
+**Likely questions**
+- *Complexity?* O((V + E) log V) with a binary heap. ~500 stations × a few routes each gives a few thousand states; one search takes a few milliseconds, so three searches per request is fine without caching.
+- *Why not A\*?* It would need an admissible heuristic (straight-line distance ÷ the fastest train speed). The graph is small enough that plain Dijkstra is fast, and simpler to explain and test.
+- *Why are only the first wait's times live?* Predictions for a train you'd catch 20 minutes from now are unreliable and would need matching trips across feeds; scheduled headways are an honest estimate there.
+
+## 15. What I'd do next
 
 - Alembic migrations instead of `create_all`.
 - Email as a fallback channel for browsers without push (free tier of Resend or similar).

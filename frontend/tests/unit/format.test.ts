@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   agoLabel,
+  clockTime,
   base64UrlToBytes,
   describeDays,
   formatTime,
   formatWindow,
   severityClass,
   splitBullets,
+  stationLabels,
 } from "../../src/format";
 
 describe("describeDays", () => {
@@ -56,5 +58,26 @@ describe("misc", () => {
   });
   it("decodes base64url VAPID keys", () => {
     expect([...base64UrlToBytes("AQID_w")]).toEqual([1, 2, 3, 255]);
+  });
+});
+
+describe("stationLabels", () => {
+  it("labels each station with its lines and keeps labels unique", () => {
+    const labels = stationLabels({
+      A: { name: "125 St", routes: ["A", "C"] },
+      B: { name: "125 St", routes: ["4", "5", "6"] },
+      C: { name: "Twin", routes: ["1"] },
+      D: { name: "Twin", routes: ["1"] },
+    });
+    expect(labels.get("125 St (A C)")).toBe("A");
+    expect(labels.get("125 St (4 5 6)")).toBe("B");
+    expect(new Set(labels.values())).toEqual(new Set(["A", "B", "C", "D"]));
+    expect([...labels.keys()]).toContain("Twin (1) · D");
+  });
+});
+
+describe("clockTime", () => {
+  it("shows New York time", () => {
+    expect(clockTime(Date.UTC(2026, 11, 1, 13, 5) / 1000)).toBe("8:05 AM");
   });
 });

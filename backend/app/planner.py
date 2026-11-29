@@ -1,0 +1,301 @@
+"""Trip planner: the fastest subway route between two stations.
+
+Pure functions over the static schedule data, like `matching.py`: no network, no clock.
+The API layer adds live arrivals and alerts on top.
+
+The search is Dijkstra's algorithm over two kinds of state:
+
+* ``("ride", station, route, direction)``: on a train, pulling into ``station``.
+* ``("walk", station, ridden)``: on foot at ``station`` (before boarding, after getting
+  off, or while walking between platforms). ``ridden`` is True once the rider has taken
+  a train, so boarding again counts as a transfer.
+
+Moves and their cost in seconds:
+
+* board: walk -> ride. Costs the expected wait (half the scheduled gap between trains),
+  plus a transfer penalty if this isn't the first train. Not allowed when the schedule
+  says the line isn't running at that hour (e.g. the B at night).
+* ride: ride -> ride on the same train. Costs the scheduled time between the two stops.
+* get off: ride -> walk. Free.
+* walk: between stations in one complex (e.g. Times Sq to Port Authority), using the
+  MTA's minimum transfer time.
+
+Edge weights are all non-negative, so the first time the destination comes off the
+priority queue is the fastest trip.
+"""
+
+from __future__ import annotations
+
+import heapq
+import itertools
+from collections import defaultdict
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from datetime import datetime
+
+from app.mta.alerts import Alert, InformedEntity, Severity
+from app.mta.static import Direction, StaticData
+
+TRANSFER_PENALTY_S = 120  # changing trains: stairs, crowds, and riders prefer fewer changes
+DELAY_PENALTY_S = 300  # a line with reported delays probably runs slower than scheduled
+MAX_WAIT_S = 15 * 60
+
+BlockedFn = Callable[[str, Direction, str, str], bool]
+
+
+@dataclass(frozen=True)
+class RideStep:
+    route: str
+    direction: Direction
+    stops: tuple[str, ...]  # stations the train stops at, boarding station first
+    wait_s: int  # expected wait for this train
+    ride_s: int
+
+
+@dataclass(frozen=True)
+class WalkStep:
+    from_station: str
+    to_station: str
+    walk_s: int
+
+
+Step = RideStep | WalkStep
+
+
+@dataclass(frozen=True)
+class Itinerary:
+    steps: tuple[Step, ...]
+
+    @property
+    def rides(self) -> list[RideStep]:
+        return [s for s in self.steps if isinstance(s, RideStep)]
+
+    @property
+    def total_s(self) -> int:
+        return sum(s.wait_s + s.ride_s if isinstance(s, RideStep) else s.walk_s for s in self.steps)
+
+    @property
+    def transfers(self) -> int:
+        return max(0, len(self.rides) - 1)
+
+    @property
+    def signature(self) -> tuple[str, ...]:
+        return tuple(r.route for r in self.rides)
+
+
+class PlanError(ValueError):
+    """Raised for unknown stations or when no route exists."""
+
+
+class Planner:
+    def __init__(self, static: StaticData) -> None:
+        self.static = static
+        # station -> [(route, direction, next station, seconds)]
+        self.edges: dict[str, list[tuple[str, Direction, str, int]]] = defaultdict(list)
+        position: dict[str, list[dict[str, int]]] = {
+            route: [{stop: i for i, stop in enumerate(p)} for p in pats] for route, pats in static.patterns.items()
+        }
+        for route, hops in static.run_times.items():
+            for key, secs in hops.items():
+                a, b = key.split(">")
+                direction = _direction(position.get(route, []), a, b)
+                if direction is not None:
+                    self.edges[a].append((route, direction, b, secs))
+        # station -> [(other station, seconds)]; transfers.txt lists both directions, but be safe.
+        self.walks: dict[str, dict[str, int]] = defaultdict(dict)
+        for a, b, secs in static.transfers:
+            self.walks[a][b] = min(int(secs), self.walks[a].get(b, 10**9))
+            self.walks[b][a] = min(int(secs), self.walks[b].get(a, 10**9))
+
+    def complex_of(self, station: str) -> set[str]:
+        """The station plus same-named stations it connects to by walking. The schedule
+        splits big stations into one id per line (Times Sq-42 St is 127, 725, 902 and R16),
+        but a rider picking "Times Sq-42 St" means any of them."""
+        name = self.static.station_name(station)
+        return {station} | {o for o in self.walks.get(station, {}) if self.static.station_name(o) == name}
+
+    def expected_wait(self, route: str, direction: Direction, when: datetime) -> int | None:
+        """Half the scheduled gap between trains, or None if the line isn't running then."""
+        headway = self.static.scheduled_headway(route, direction, when)
+        if headway is None:
+            return None
+        return min(headway // 2, MAX_WAIT_S)
+
+    def plan(
+        self,
+        origin: str,
+        destination: str,
+        when: datetime,
+        *,
+        blocked: BlockedFn | None = None,
+        delayed: Iterable[tuple[str, Direction]] = (),
+        exclude: Iterable[str] = (),
+    ) -> Itinerary:
+        if origin not in self.static.stations or destination not in self.static.stations:
+            raise PlanError("Unknown station")
+        if origin == destination:
+            raise PlanError("Pick two different stations")
+        excluded = set(exclude)
+        slow = set(delayed)
+        is_blocked = blocked or (lambda *_: False)
+
+        goals = self.complex_of(destination)
+        if origin in goals:
+            raise PlanError("Pick two different stations")
+        starts = [("walk", s, False) for s in self.complex_of(origin)]
+        best: dict[tuple, int] = dict.fromkeys(starts, 0)  # type: ignore[type-arg]
+        prev: dict[tuple, tuple] = {}  # type: ignore[type-arg]
+        tie = itertools.count()  # heap tiebreaker so states never get compared
+        queue: list[tuple[int, int, tuple]] = [(0, next(tie), st) for st in starts]  # type: ignore[type-arg]
+
+        def push(state: tuple, cost: int, came_from: tuple) -> None:  # type: ignore[type-arg]
+            if cost < best.get(state, 10**12):
+                best[state] = cost
+                prev[state] = came_from
+                heapq.heappush(queue, (cost, next(tie), state))
+
+        while queue:
+            cost, _, state = heapq.heappop(queue)
+            if cost > best.get(state, 10**12):
+                continue  # stale entry
+            station = state[1]
+            if station in goals:
+                return self._build(state, prev, best, when)
+            if state[0] == "walk":
+                ridden = state[2]
+                for route, direction, _, _ in self.edges.get(station, []):
+                    if route in excluded:
+                        continue
+                    wait = self.expected_wait(route, direction, when)
+                    if wait is None:
+                        continue
+                    extra = (TRANSFER_PENALTY_S if ridden else 0) + (
+                        DELAY_PENALTY_S if (route, direction) in slow else 0
+                    )
+                    push(("ride", station, route, direction), cost + wait + extra, state)
+                for other, secs in self.walks.get(station, {}).items():
+                    push(("walk", other, ridden), cost + secs, state)
+            else:
+                _, _, route, direction = state
+                for r, d, nxt, secs in self.edges.get(station, []):
+                    if r == route and d == direction and not is_blocked(route, direction, station, nxt):
+                        push(("ride", nxt, route, direction), cost + secs, state)
+                push(("walk", station, True), cost, state)
+        raise PlanError("No subway route found between those stations right now")
+
+    def options(
+        self,
+        origin: str,
+        destination: str,
+        when: datetime,
+        *,
+        blocked: BlockedFn | None = None,
+        delayed: Iterable[tuple[str, Direction]] = (),
+        limit: int = 3,
+    ) -> list[Itinerary]:
+        """The fastest trip plus alternatives that avoid one of its lines, fastest first."""
+        delayed = list(delayed)
+        best = self.plan(origin, destination, when, blocked=blocked, delayed=delayed)
+        found = {best.signature: best}
+        for route in dict.fromkeys(best.signature):
+            try:
+                alt = self.plan(origin, destination, when, blocked=blocked, delayed=delayed, exclude={route})
+            except PlanError:
+                continue
+            found.setdefault(alt.signature, alt)
+        # Alternatives much slower than the best trip aren't worth showing.
+        cutoff = best.total_s * 1.5 + 300
+        ranked = sorted(
+            (it for it in found.values() if it.total_s <= cutoff), key=lambda it: (it.total_s, it.transfers)
+        )
+        return ranked[:limit]
+
+    def terminal(self, route: str, direction: Direction, station: str) -> str | None:
+        """The last stop of the longest pattern through `station` in that direction."""
+        patterns = sorted((p for p in self.static.patterns.get(route, []) if station in p), key=len, reverse=True)
+        if not patterns:
+            return None
+        return patterns[0][-1] if direction == "N" else patterns[0][0]
+
+    # -- path reconstruction -----------------------------------------------------------
+
+    def _build(
+        self,
+        goal: tuple,  # type: ignore[type-arg]
+        prev: dict[tuple, tuple],  # type: ignore[type-arg]
+        best: dict[tuple, int],  # type: ignore[type-arg]
+        when: datetime,
+    ) -> Itinerary:
+        path = [goal]
+        while path[-1] in prev:
+            path.append(prev[path[-1]])
+        path.reverse()
+
+        steps: list[Step] = []
+        i = 0
+        while i < len(path) - 1:
+            here, nxt = path[i], path[i + 1]
+            if here[0] == "walk" and nxt[0] == "walk":
+                steps.append(WalkStep(here[1], nxt[1], best[nxt] - best[here]))
+                i += 1
+            elif here[0] == "walk" and nxt[0] == "ride":
+                route, direction = nxt[2], nxt[3]
+                wait = self.expected_wait(route, direction, when) or 0
+                stops = [nxt[1]]
+                ride_s = 0
+                j = i + 1
+                while j + 1 < len(path) and path[j + 1][0] == "ride":
+                    ride_s += best[path[j + 1]] - best[path[j]]
+                    stops.append(path[j + 1][1])
+                    j += 1
+                steps.append(RideStep(route, direction, tuple(stops), wait, ride_s))
+                i = j
+            else:  # getting off: ride -> walk, no time
+                i += 1
+        return Itinerary(tuple(steps))
+
+
+def _direction(patterns: list[dict[str, int]], a: str, b: str) -> Direction | None:
+    for pos in patterns:
+        if a in pos and b in pos:
+            return "N" if pos[a] < pos[b] else "S"
+    return None
+
+
+def alert_constraints(alerts: Iterable[Alert], now: int) -> tuple[BlockedFn, set[tuple[str, Direction]]]:
+    """Turn active alerts into planner inputs.
+
+    * Suspensions block track: if the alert names stations for a route, only hops
+      touching those stations are blocked (a part suspension); if it names just the
+      route, the whole route is blocked (in the alert's direction, if it has one).
+    * Delays make a route/direction slower, so the planner prefers other lines when
+      they are close in time.
+    """
+    whole: set[tuple[str, Direction]] = set()
+    at_stop: set[tuple[str, Direction, str]] = set()
+    slow: set[tuple[str, Direction]] = set()
+    both: tuple[Direction, ...] = ("N", "S")
+    for alert in alerts:
+        if not alert.is_active(now):
+            continue
+        if alert.severity == Severity.SUSPENDED:
+            by_route: dict[str, list[InformedEntity]] = defaultdict(list)
+            for ent in alert.entities:
+                by_route[ent.route].append(ent)
+            for route, ents in by_route.items():
+                stop_ents = [e for e in ents if e.stop_id]
+                for ent in stop_ents or ents:
+                    for d in (ent.direction,) if ent.direction else both:
+                        if ent.stop_id:
+                            at_stop.add((route, d, ent.stop_id))
+                        else:
+                            whole.add((route, d))
+        elif alert.severity == Severity.DELAYS:
+            for ent in alert.entities:
+                for d in (ent.direction,) if ent.direction else both:
+                    slow.add((ent.route, d))
+
+    def blocked(route: str, direction: Direction, a: str, b: str) -> bool:
+        return (route, direction) in whole or (route, direction, a) in at_stop or (route, direction, b) in at_stop
+
+    return blocked, slow

@@ -24,6 +24,36 @@ export function formatWindow(start: string, end: string): string {
   return `${formatTime(start)} – ${formatTime(end)}`;
 }
 
+/** Unix seconds -> "7:52 PM" in New York time, where the trains are. */
+export function clockTime(unixSeconds: number): string {
+  return new Date(unixSeconds * 1000).toLocaleTimeString("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: "America/New_York",
+  });
+}
+
+/** One label per station for a search box, e.g. "125 St (A B C D)". Labels are unique
+ * so typing or picking one maps back to exactly one station id. */
+export function stationLabels(
+  stations: Record<string, { name: string; routes: string[] }>,
+  label: (route: string) => string = (r) => r,
+): Map<string, string> {
+  const byLabel = new Map<string, string>();
+  const ids = Object.keys(stations).sort((a, b) =>
+    (stations[a]?.name ?? a).localeCompare(stations[b]?.name ?? b, "en", { numeric: true }),
+  );
+  for (const id of ids) {
+    const s = stations[id];
+    if (!s) continue;
+    const routes = [...new Set(s.routes.map(label))].join(" ");
+    let text = routes ? `${s.name} (${routes})` : s.name;
+    if (byLabel.has(text)) text = `${text} · ${id}`;
+    byLabel.set(text, id);
+  }
+  return byLabel;
+}
+
 export function minutesLabel(minutes: number): string {
   return minutes <= 0 ? "now" : `${minutes} min`;
 }

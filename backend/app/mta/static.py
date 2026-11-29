@@ -43,6 +43,10 @@ class StaticData:
         self.stations: dict[str, dict] = raw["stations"]  # type: ignore[type-arg]
         self.patterns: dict[str, list[list[str]]] = raw["patterns"]
         self.headways: dict[str, dict[str, dict[str, list[int | None]]]] = raw["headways"]
+        # "A>B" -> median daytime seconds between consecutive stops, per route (trip planner edges).
+        self.run_times: dict[str, dict[str, int]] = raw.get("run_times", {})
+        # [from station, to station, min seconds] walking transfers inside station complexes.
+        self.transfers: list[list] = raw.get("transfers", [])  # type: ignore[type-arg]
 
     def station_name(self, stop_id: str) -> str:
         return str(self.stations.get(stop_id, {}).get("name", stop_id))

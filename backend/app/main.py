@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 import httpx
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -29,7 +29,9 @@ from app.matching import NYC, STATUS_LABELS, alert_hits_segment, line_status, wa
 from app.models import Commute, DailyVisits, Device, Notification, PushSubscription
 from app.mta.alerts import Alert
 from app.mta.client import MtaClient
-from app.mta.static import SegmentError, StaticData, load_static
+from app.mta.static import Direction, Segment, SegmentError, StaticData, load_static
+from app.mta.trips import Arrival
+from app.planner import Itinerary, PlanError, Planner, RideStep, alert_constraints
 from app.poller import Poller, PollResult, to_spec
 from app.push import Pusher, PushMessage, WebPusher
 from app.ratelimit import RateLimitMiddleware, TokenBucketLimiter
@@ -214,6 +216,97 @@ def create_app(
                 )
             )
         return schemas.StatusOut(feed_timestamp=ts, lines=lines)
+
+    planner = Planner(static)
+
+    @app.get("/api/plan", response_model=schemas.PlanOut)
+    async def plan_trip(
+        client: MtaDep,
+        from_station: Annotated[str, Query(alias="from", max_length=10)],
+        to_station: Annotated[str, Query(alias="to", max_length=10)],
+    ) -> schemas.PlanOut:
+        """Fastest subway trips from one station to another, leaving now.
+
+        The route search uses the schedule (see planner.py) and avoids suspended track;
+        the first train's wait then comes from live arrivals when the feed has them."""
+        now_dt = datetime.now(NYC)
+        now = int(now_dt.timestamp())
+        try:
+            _, alerts = await client.alerts()
+        except Exception:  # noqa: BLE001 - plan from the schedule alone
+            alerts = []
+        blocked, delayed = alert_constraints(alerts, now)
+        try:
+            options = planner.options(from_station, to_station, now_dt, blocked=blocked, delayed=delayed)
+        except PlanError as exc:
+            raise HTTPException(404 if "Unknown" in str(exc) else 422, str(exc)) from exc
+
+        first_routes = {o.rides[0].route for o in options if o.rides}
+        trips = await client.trips(first_routes) if first_routes else None
+        by_stop = trips.by_stop() if trips else {}
+        active = [a for a in alerts if a.is_active(now)]
+        return schemas.PlanOut(
+            from_name=static.station_name(from_station),
+            to_name=static.station_name(to_station),
+            generated_at=now,
+            # Live waits can reorder the options, so sort by what the rider will see.
+            options=sorted((plan_option(o, by_stop, active, now) for o in options), key=lambda o: o.total_minutes),
+        )
+
+    def plan_option(
+        itinerary: Itinerary, by_stop: dict[tuple[str, str, Direction], list[Arrival]], alerts: list[Alert], now: int
+    ) -> schemas.PlanOptionOut:
+        steps: list[schemas.PlanStepOut] = []
+        elapsed = 0
+        worst = 0
+        for i, step in enumerate(itinerary.steps):
+            if not isinstance(step, RideStep):
+                minutes = max(1, round(step.walk_s / 60)) if step.walk_s else 0
+                elapsed += step.walk_s
+                steps.append(
+                    schemas.PlanStepOut(
+                        kind="walk",
+                        minutes=minutes,
+                        from_name=static.station_name(step.from_station),
+                        to_name=static.station_name(step.to_station),
+                    )
+                )
+                continue
+            wait_s, live, upcoming = step.wait_s, False, []
+            if i == 0 or all(not isinstance(s, RideStep) for s in itinerary.steps[:i]):
+                # Trains you can still catch after walking to the platform.
+                trains = [
+                    a for a in by_stop.get((step.route, step.stops[0], step.direction), []) if a.time >= now + elapsed
+                ]
+                upcoming = [max(0, (a.time - now) // 60) for a in trains[:3]]
+                if trains:
+                    wait_s, live = trains[0].time - now - elapsed, True
+            seg = Segment(route=step.route, direction=step.direction, stops=step.stops)
+            hits = [a for a in alerts if alert_hits_segment(a, seg)]
+            worst = max([worst, *(int(a.severity) for a in hits)])
+            terminal = planner.terminal(step.route, step.direction, step.stops[0])
+            elapsed += wait_s + step.ride_s
+            steps.append(
+                schemas.PlanStepOut(
+                    kind="ride",
+                    minutes=max(1, round(step.ride_s / 60)),
+                    route=step.route,
+                    direction=step.direction,
+                    toward=static.station_name(terminal) if terminal else None,
+                    stops=[schemas.PlanStopOut(id=s, name=static.station_name(s)) for s in step.stops],
+                    wait_minutes=round(wait_s / 60),
+                    live=live,
+                    next_trains=upcoming,
+                    alerts=[alert_out(a, now) for a in hits],
+                )
+            )
+        return schemas.PlanOptionOut(
+            total_minutes=max(1, round(elapsed / 60)),
+            arrive_at=now + elapsed,
+            transfers=itinerary.transfers,
+            worst_severity=worst,
+            steps=steps,
+        )
 
     @app.post("/api/visit", status_code=204)
     def count_visit(session: SessionDep) -> None:

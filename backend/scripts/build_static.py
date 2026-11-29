@@ -9,6 +9,10 @@ pre-computes them once and writes `app/data/subway.json` (a few hundred KB):
                 (used to find every station *between* a rider's origin and destination)
 3. headways   - for each route + direction + day type, the median scheduled gap
                 between trains for each hour of the day (used to spot unusually long waits)
+4. run_times  - for each route, the median daytime seconds between each pair of
+                consecutive stops it serves (the edges the trip planner searches)
+5. transfers  - walking transfers between different stations in one complex
+                (e.g. Times Sq to 42 St-Port Authority), with the MTA's minimum time
 
 Usage:
     python scripts/build_static.py path/to/gtfs_subway.zip
@@ -31,6 +35,7 @@ OUT = Path(__file__).resolve().parent.parent / "app" / "data" / "subway.json"
 
 # Express variants are folded into the route riders know ("6X" diamond trains are 6 trains).
 ROUTE_ALIASES = {"6X": "6", "7X": "7", "FX": "F"}
+DAY_START, DAY_END = 6 * 3600, 21 * 3600
 
 
 def read_csv(zf: zipfile.ZipFile, name: str) -> list[dict[str, str]]:
@@ -102,6 +107,8 @@ def main(zip_path: str) -> None:
     pattern_counts: dict[str, Counter[tuple[str, ...]]] = defaultdict(Counter)
     # --- 3. departures per (route, direction, day type, stop) for headways -----------------
     departures: dict[tuple[str, str, str, str], list[int]] = defaultdict(list)
+    # --- 4. daytime seconds between consecutive stops, per route ------------------------------
+    hops: dict[str, dict[tuple[str, str], list[int]]] = defaultdict(lambda: defaultdict(list))
 
     for trip_id, rows in trip_stops.items():
         if trip_id not in trips:
@@ -112,6 +119,10 @@ def main(zip_path: str) -> None:
         for _, stop, dep in rows:
             station_routes[stop].add(route)
             departures[(route, direction, service, stop)].append(dep)
+        for (_, a, dep_a), (_, b, dep_b) in itertools.pairwise(rows):
+            # Daytime only, so late-night local stops of express lines don't become edges.
+            if a != b and DAY_START <= dep_a % 86400 < DAY_END:
+                hops[route][(a, b)].append(dep_b - dep_a)
         northbound = order if direction == "0" else list(reversed(order))
         pattern_counts[route][tuple(northbound)] += 1
 
@@ -143,6 +154,21 @@ def main(zip_path: str) -> None:
             int(statistics.median(by_hour[h])) if by_hour.get(h) else None for h in range(24)
         ]
 
+    run_times: dict[str, dict[str, int]] = {}
+    for route, pairs in hops.items():
+        busiest_pair = max(len(v) for v in pairs.values())
+        run_times[route] = {
+            f"{a}>{b}": int(statistics.median(v))
+            for (a, b), v in sorted(pairs.items())
+            if len(v) >= max(5, 0.15 * busiest_pair)  # skip rare reroutes and put-ins
+        }
+
+    transfers = sorted(
+        [t["from_stop_id"], t["to_stop_id"], int(t["min_transfer_time"] or 180)]
+        for t in read_csv(zf, "transfers.txt")
+        if t["from_stop_id"] != t["to_stop_id"] and t["from_stop_id"] in stations and t["to_stop_id"] in stations
+    )
+
     # Daytime routes per station from the schedule itself.
     for sid, info in stations.items():
         info["routes"] = sorted(station_routes.get(sid, set()), key=lambda r: routes.get(r, {}).get("sort", 99))
@@ -156,6 +182,8 @@ def main(zip_path: str) -> None:
         "stations": stations,
         "patterns": patterns,
         "headways": headways,
+        "run_times": run_times,
+        "transfers": transfers,
     }
     OUT.write_text(json.dumps(payload, separators=(",", ":"), sort_keys=False))
     print(f"wrote {OUT} ({OUT.stat().st_size // 1024} KB): {len(stations)} stations, {len(patterns)} routes")

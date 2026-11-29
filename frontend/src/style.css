@@ -276,3 +276,160 @@ dialog.sheet::backdrop { background: rgb(0 0 0 / 0.45); }
 .toast { background: var(--text); color: var(--bg); padding: 10px 14px; border-radius: 10px; font-weight: 600; box-shadow: 0 4px 14px rgb(0 0 0 / 0.25); }
 .toast-error { background: var(--suspended); color: #fff; }
 .nowrap { white-space: nowrap; margin-left: 4px; }
+
+/* --- trip planner ------------------------------------------------------------------- */
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.plan-form { display: flex; flex-direction: column; gap: 10px; }
+.plan-fields { display: grid; grid-template-columns: 18px 1fr 44px; gap: 10px; align-items: center; }
+.plan-pins { display: flex; flex-direction: column; align-items: center; height: 100%; padding: 18px 0; }
+.pin { width: 14px; height: 14px; border-radius: 50%; border: 3px solid var(--text); background: var(--surface); flex: none; }
+.pin-to { background: var(--text); }
+.pin-line { flex: 1; width: 3px; margin: 4px 0; background: repeating-linear-gradient(var(--muted) 0 4px, transparent 4px 8px); }
+.plan-inputs { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.plan-inputs input {
+  font: inherit;
+  min-height: 48px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  width: 100%;
+}
+.plan-inputs input:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
+.swap { font: inherit; font-size: 1.3rem; width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--border); background: var(--bg); color: var(--text); cursor: pointer; }
+.swap:focus-visible, .option:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.plan-results:not(:empty) { margin-top: 16px; }
+
+.options { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 12px; scrollbar-width: none; }
+.option {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 112px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.option[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent) inset; }
+.option-routes { display: flex; align-items: center; }
+.option-time { font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+.option-tag { font-size: 0.75rem; font-weight: 700; color: var(--good); text-transform: uppercase; letter-spacing: 0.04em; }
+.chev { color: var(--muted); margin: 0 2px; font-weight: 700; }
+
+/* The hero is styled like a station sign: black, white Helvetica, the route colours as a band. */
+.trip { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; overflow: hidden; }
+.trip-hero {
+  position: relative;
+  padding: 18px 18px 16px;
+  color: #fff;
+  background:
+    radial-gradient(120% 140% at 100% 0%, color-mix(in srgb, var(--to) 55%, transparent), transparent 60%),
+    radial-gradient(120% 140% at 0% 100%, color-mix(in srgb, var(--from) 45%, transparent), transparent 55%),
+    #0b0d10;
+  font-family: Helvetica, Arial, sans-serif;
+}
+.trip-hero::after { content: ""; position: absolute; inset: auto 0 0 0; height: 5px; background: linear-gradient(90deg, var(--from), var(--to)); }
+.trip-hero-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.trip-minutes { font-size: 3.2rem; font-weight: 800; line-height: 1; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.trip-minutes small { font-size: 1.1rem; font-weight: 700; letter-spacing: 0; opacity: 0.85; }
+.trip-routes { display: flex; align-items: center; }
+.trip-routes .chev { color: rgb(255 255 255 / 0.6); }
+.trip-routes .bullet { box-shadow: 0 0 0 2px #0b0d10, 0 0 18px var(--bullet-bg); }
+.trip-sub { margin: 10px 0 2px; font-weight: 700; font-size: 1.05rem; }
+.trip-ends { margin: 0; color: rgb(255 255 255 / 0.75); font-size: 0.9rem; }
+.trip .banner { margin: 12px 14px 0; }
+.trip-actions { padding: 4px 14px 16px; }
+
+/* Timeline bar in the hero: each part of the trip, sized by its minutes. */
+.trip-timeline { margin-top: 14px; }
+.trip-bar { display: flex; gap: 3px; height: 26px; align-items: stretch; }
+.trip-bar > span { flex-basis: 0; min-width: 8px; border-radius: 6px; display: flex; align-items: center; padding-left: 4px; overflow: hidden; }
+.bar-ride { background: var(--line); box-shadow: 0 0 14px color-mix(in srgb, var(--line) 60%, transparent); }
+.bar-ride .bullet { box-shadow: 0 0 0 2px rgb(0 0 0 / 0.35); }
+.bar-wait { background: repeating-linear-gradient(135deg, rgb(255 255 255 / 0.28) 0 4px, rgb(255 255 255 / 0.08) 4px 8px); }
+.bar-walk { background: radial-gradient(circle, rgb(255 255 255 / 0.7) 1.5px, transparent 2px) 0 50% / 8px 8px repeat-x; }
+.trip-times { display: flex; justify-content: space-between; margin-top: 6px; font-size: 0.8rem; color: rgb(255 255 255 / 0.75); font-variant-numeric: tabular-nums; }
+
+/* Strip map: time | line | details. The line is drawn by each row's rail cell. */
+.trip-map {
+  list-style: none;
+  margin: 0;
+  padding: 18px 14px 10px 6px;
+  background-image: radial-gradient(color-mix(in srgb, var(--text) 9%, transparent) 1px, transparent 1px);
+  background-size: 14px 14px;
+}
+.trip-map > li { display: grid; grid-template-columns: 46px 34px 1fr; column-gap: 8px; }
+.trip-map > li[hidden] { display: none; }
+.tm-time { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; font-size: 0.9rem; padding-top: 14px; }
+.tm-rail { position: relative; display: block; min-height: 30px; }
+.tm-rail::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 10px;
+  transform: translateX(-50%);
+  background: var(--line, var(--border));
+  box-shadow: 0 0 12px color-mix(in srgb, var(--line) 45%, transparent);
+}
+.tm-board .tm-rail::before { top: 22px; border-radius: 5px 5px 0 0; }
+.tm-alight .tm-rail::before { bottom: calc(100% - 22px); border-radius: 0 0 5px 5px; }
+.tm-walk .tm-rail::before { width: 0; border-left: 4px dotted var(--muted); background: none; box-shadow: none; }
+.tm-dot { position: absolute; left: 50%; top: 22px; width: 12px; height: 12px; transform: translate(-50%, -50%); border-radius: 50%; background: #fff; z-index: 1; display: none; }
+.tm-stop .tm-dot { display: block; width: 26px; height: 26px; background: var(--surface); border: 6px solid var(--line); box-shadow: 0 0 0 3px var(--surface), 0 0 16px color-mix(in srgb, var(--line) 70%, transparent); }
+.tm-destination .tm-dot { background: #fff; border-color: var(--line); box-shadow: 0 0 0 3px var(--surface), 0 0 0 6px var(--line), 0 0 22px var(--line); }
+.tm-mid .tm-dot { display: block; top: 50%; width: 10px; height: 10px; background: #fff; box-shadow: 0 0 0 2px color-mix(in srgb, #000 25%, var(--line)); }
+.tm-more .tm-dot { display: none; }
+.tm-body { padding: 8px 0; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.tm-mid .tm-body { padding: 3px 0; }
+.tm-mid-name { font-size: 0.9rem; color: var(--muted); }
+.tm-name { font-size: 1.05rem; padding-top: 3px; }
+/* NYC station sign: black, white Helvetica, a thin white line across the top. */
+.tm-sign {
+  font-family: Helvetica, Arial, sans-serif;
+  font-size: 1.05rem;
+  background: #111;
+  color: #fff;
+  padding: 6px 10px 5px;
+  border-radius: 4px;
+  border-top: 2px solid #fff;
+  box-shadow: inset 0 2px 0 #111, 0 2px 8px rgb(0 0 0 / 0.25);
+  letter-spacing: 0.01em;
+}
+.tm-instruction { color: var(--muted); }
+.tm-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.tm-ride-chip { border-color: color-mix(in srgb, var(--line) 55%, var(--border)); color: var(--text); }
+.tm-walk .tm-body { padding: 10px 0; }
+.tm-more-btn { font: inherit; font-size: 0.85rem; font-weight: 600; color: var(--accent); background: none; border: none; padding: 4px 0; cursor: pointer; }
+.tm-live { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; color: var(--good); font-variant-numeric: tabular-nums; }
+.live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--good); box-shadow: 0 0 0 0 var(--good); animation: pulse 1.8s ease-out infinite; }
+@keyframes pulse { 70% { box-shadow: 0 0 0 8px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
+.tm-ride .alert-list { margin-top: 6px; width: 100%; }
+
+/* A little train that rides down the line. */
+.tm-train { position: absolute; left: 50%; top: 0; width: 16px; height: 26px; margin-left: -8px; border-radius: 8px; background: #fff; border: 3px solid var(--line); box-shadow: 0 0 14px var(--line), 0 0 4px #fff; z-index: 2; animation: ride 2.8s cubic-bezier(0.45, 0, 0.55, 1) infinite; }
+@keyframes ride { 0% { top: -10px; opacity: 0; } 15% { opacity: 1; } 85% { opacity: 1; } 100% { top: calc(100% - 16px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .tm-train { animation: none; top: calc(50% - 13px); }
+  .live-dot { animation: none; }
+}

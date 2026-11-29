@@ -158,3 +158,38 @@ class StatsOut(BaseModel):
     visits_today: int
     visits_total: int
     days_counted: int
+
+
+class PlanStopOut(BaseModel):
+    id: str
+    name: str
+
+
+class PlanStepOut(BaseModel):
+    kind: str  # "ride" or "walk"
+    minutes: int  # ride time, or walking time between platforms
+    route: str | None = None
+    direction: str | None = None
+    toward: str | None = None  # terminal station name, like the sign on the train
+    stops: list[PlanStopOut] = Field(default_factory=list)  # ride: every stop, boarding first
+    wait_minutes: int = 0
+    live: bool = False  # wait_minutes comes from live arrivals, not the schedule
+    next_trains: list[int] = Field(default_factory=list)  # minutes until the next few trains
+    alerts: list[AlertOut] = Field(default_factory=list)
+    from_name: str | None = None  # walk steps
+    to_name: str | None = None
+
+
+class PlanOptionOut(BaseModel):
+    total_minutes: int
+    arrive_at: int  # unix seconds, assuming you leave now
+    transfers: int
+    worst_severity: int  # highest active alert severity on the trip, 0 if none
+    steps: list[PlanStepOut]
+
+
+class PlanOut(BaseModel):
+    from_name: str
+    to_name: str
+    generated_at: int
+    options: list[PlanOptionOut]

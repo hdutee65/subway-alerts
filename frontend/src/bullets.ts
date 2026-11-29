@@ -21,6 +21,10 @@ export function setRoutes(r: Record<string, RouteInfo>): void {
   routes = r;
 }
 
+export function routeColor(route: string): string {
+  return routes[route]?.color ?? FALLBACK[route] ?? "#7C858C";
+}
+
 export function routeLabel(route: string): string {
   return route === "GS" || route === "FS" || route === "H" ? "S" : route === "SI" ? "SIR" : route;
 }
@@ -31,7 +35,7 @@ export function routeName(route: string): string {
 
 export function bullet(route: string, size: "sm" | "md" | "lg" = "md"): HTMLSpanElement {
   const info = routes[route];
-  const bg = info?.color ?? FALLBACK[route] ?? "#7C858C";
+  const bg = routeColor(route);
   const fg = info?.text_color ?? (DARK_TEXT.has(route) ? "#000000" : "#FFFFFF");
   const label = routeLabel(route);
   const el = h("span", { class: `bullet bullet-${size}`, "aria-label": `${label} train`, role: "img" }, label);

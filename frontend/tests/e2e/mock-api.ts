@@ -1,6 +1,7 @@
 import type { Page, Route } from "@playwright/test";
 import commute from "./fixtures/commute.json" with { type: "json" };
 import live from "./fixtures/live.json" with { type: "json" };
+import plan from "./fixtures/plan.json" with { type: "json" };
 import stations from "./fixtures/stations.json" with { type: "json" };
 import status from "./fixtures/status.json" with { type: "json" };
 
@@ -24,6 +25,7 @@ export async function mockApi(page: Page, opts: { withCommute?: boolean } = {}):
     const method = req.method();
     if (path === "/api/status") return json(route, { ...status, feed_timestamp: Math.floor(Date.now() / 1000) - 30 });
     if (path === "/api/stations") return json(route, stations);
+    if (path === "/api/plan") return json(route, plan);
     if (path === "/api/meta") return json(route, { vapid_public_key: "", push_enabled: false });
     if (path === "/api/visit") return route.fulfill({ status: 204 });
     if (path === "/api/stats") return json(route, { visits_today: 1, visits_total: 1, days_counted: 1 });

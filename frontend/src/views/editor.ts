@@ -63,7 +63,13 @@ function legEditor(data: StationsResponse, leg: Leg, onRemove: (() => void) | nu
   );
 }
 
-export function openEditor(existing: Commute | null, onSaved: () => void): void {
+/** A new commute prefilled from a planned trip. */
+export interface Draft {
+  name: string;
+  legs: Leg[];
+}
+
+export function openEditor(existing: Commute | null, onSaved: () => void, draft?: Draft): void {
   const dialog = h("dialog", { class: "sheet", "aria-labelledby": "editor-title" });
   document.body.append(dialog);
   const close = () => {
@@ -90,14 +96,16 @@ export function openEditor(existing: Commute | null, onSaved: () => void): void 
   function build(data: StationsResponse): void {
     const legs: Leg[] = existing
       ? existing.legs.map(({ route, origin, destination }) => ({ route, origin, destination }))
-      : [{ route: "A", origin: "", destination: "" }];
+      : draft
+        ? draft.legs.slice(0, 4).map((leg) => ({ ...leg }))
+        : [{ route: "A", origin: "", destination: "" }];
     const days = new Set(existing?.days ?? [0, 1, 2, 3, 4]);
 
     const name = h("input", {
       type: "text",
       required: true,
       maxlength: 60,
-      value: existing?.name ?? "Morning commute",
+      value: existing?.name ?? draft?.name ?? "Morning commute",
       autocomplete: "off",
     });
     const start = h("input", { type: "time", required: true, value: existing?.start ?? "07:30" });

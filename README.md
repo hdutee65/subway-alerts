@@ -7,12 +7,13 @@ Pick your train, where you get on and off, and when you ride (for example, the F
 
 **Live demo:** https://hdutee65.github.io/subway-alerts/ · API docs: https://subway-alerts-api.vercel.app/docs
 
-| Line status | Your commute, live | Commute editor |
-| --- | --- | --- |
-| ![Line status board](docs/screenshots/status-light.png) | ![Commute with next trains](docs/screenshots/commute-dark.png) | ![Editor](docs/screenshots/editor-light.png) |
+| Trip planner | Line status | Your commute, live | Commute editor |
+| --- | --- | --- | --- |
+| ![Trip planner route map](docs/screenshots/plan-dark.png) | ![Line status board](docs/screenshots/status-light.png) | ![Commute with next trains](docs/screenshots/commute-dark.png) | ![Editor](docs/screenshots/editor-light.png) |
 
 ## Features
 
+- **Trip planner.** Pick any two stations and get the fastest route right now: Dijkstra's algorithm over the schedule (express vs local, transfers, walking connections inside station complexes), skipping lines that aren't running at that hour and track that is suspended, with the first wait taken from live arrivals. Drawn as a subway-style strip map with clock times, and one tap turns it into a watched commute.
 - **Live line status** for all 26 subway routes, built from the MTA service-alerts feed.
 - **Commutes with transfers.** Up to 4 legs per trip, any days, any time window, plus a lead time ("start alerting 15 min before").
 - **Precise matching.** An alert only counts if it is on your route, in your direction, and touches a station between your origin and destination. A planned reroute in Coney Island won't ping someone riding from Jay St to W 4 St.
@@ -72,7 +73,7 @@ flowchart LR
 | Feeds | `gtfs-realtime-bindings` (protobuf), Pydantic for the alerts JSON | Feed format changes fail loudly in one place |
 | Push | Web Push + VAPID via `pywebpush` | Free, works on Android, desktop and iOS 16.4+ |
 | Frontend | Vite + TypeScript (strict), no framework, ~8 KB gzipped JS | Small enough to read in one sitting; fast on a phone on a subway platform |
-| Quality | ruff, mypy `--strict`, pytest (78 tests), Vitest, Playwright (mobile + desktop), CodeQL, Dependabot | |
+| Quality | ruff, mypy `--strict`, pytest (92 tests), Vitest, Playwright (mobile + desktop), CodeQL, Dependabot | |
 | Hosting | Vercel (API, free Hobby plan), Neon (Postgres, free), GitHub Pages (PWA) | $0/month, no credit card |
 
 ## Run it locally
@@ -109,10 +110,11 @@ See [docs/DEPLOY.md](docs/DEPLOY.md): Vercel (API), Neon (free Postgres), GitHub
 ## What I learned
 
 - **Real-world data is messier than the spec.** The L train's feed says `direction_id: 0` for southbound trips, so direction comes from the stop-id suffix (`L08S`) instead. Only the L feed fills in `delay`; the others leave it empty, which is why long waits are detected by comparing against the schedule.
-- **Precompute what doesn't change.** The static schedule is ~40 MB of CSV. A one-off script turns it into a 68 KB JSON file of stations, stop orders and per-hour headways, so the server starts instantly and never parses CSV at runtime.
+- **Precompute what doesn't change.** The static schedule is ~40 MB of CSV. A one-off script turns it into a 90 KB JSON file of stations, stop orders, per-hour headways, stop-to-stop travel times and transfers, so the server starts instantly and never parses CSV at runtime.
 - **Idempotency beats locking.** Recording a notification *before* sending it, guarded by a unique constraint, means duplicate polls can't double-send. No distributed lock needed.
 - **Don't lie when you're blind.** If a trip feed fails to download, "no trains predicted" would be a false alarm. Failed feeds are tracked per route and gap checks skip them.
 - **Free hosting has trade-offs.** Most free hosts now want a credit card, and serverless functions can't run a background loop. The poll is a token-protected endpoint instead, so the same code runs as a long-lived Docker server (in-process loop) or on Vercel (driven by a GitHub Actions cron).
+- **Model the problem, then use the textbook algorithm.** The trip planner is plain Dijkstra once the states are right: "on a train at station X" vs "on foot at station X". Boarding costs half the scheduled gap between trains, so express-vs-local and transfer trade-offs fall out of the costs instead of special cases.
 - **Testing time-based code** means passing `now` in instead of reading the clock, and keeping matching logic as pure functions.
 
 ## Credits and disclaimer

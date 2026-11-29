@@ -63,10 +63,36 @@ test("settings explain privacy and notification state", async ({ page }) => {
 
 test("no horizontal scrolling on any screen", async ({ page }) => {
   await mockApi(page, { withCommute: true });
-  for (const view of ["status", "commutes", "settings"]) {
+  for (const view of ["status", "plan?from=L08&to=631", "commutes", "settings"]) {
     await page.goto(`./#${view}`);
     await expect(page.locator("main h1")).toBeVisible();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow, view).toBeLessThanOrEqual(0);
   }
+});
+
+test("plan a trip and save it as a commute", async ({ page }) => {
+  const state = await mockApi(page);
+  await page.goto("./#plan");
+  await page.getByLabel("From").fill("Bedford Av (L)");
+  await page.getByLabel("To").fill("Grand Central-42 St (4 5 6)");
+  await page.getByRole("button", { name: "Find the fastest route" }).click();
+
+  const trip = page.getByRole("article");
+  await expect(trip.getByText("Change platforms · 3 min")).toBeVisible();
+  await expect(trip.getByText("You've arrived")).toBeVisible();
+  await expect(page).toHaveURL(/#plan\?from=L08&to=631$/);
+
+  await trip.getByRole("button", { name: "Get alerts for this trip" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+  expect(state.created).toEqual([
+    expect.objectContaining({
+      legs: [
+        { route: "L", origin: "L08", destination: "L03" },
+        { route: "4", origin: "635", destination: "631" },
+      ],
+    }),
+  ]);
 });

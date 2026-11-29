@@ -263,3 +263,25 @@ def test_poll_ignores_devices_without_notifications(api: tuple[TestClient, FakeP
     result = client.portal.call(client.app.state.poller.run_once, at(ALERTS_TS))  # type: ignore[attr-defined,union-attr]
     assert (result.active_commutes, result.matches) == (1, 0)
     assert client.get("/api/notifications", headers=me).json() == []
+
+
+def test_trip_plan(api: tuple[TestClient, FakePusher]) -> None:
+    client, _ = api
+    plan = client.get("/api/plan", params={"from": "A41", "to": "A32"})
+    assert plan.status_code == 200
+    body = plan.json()
+    assert (body["from_name"], body["to_name"]) == ("Jay St-MetroTech", "W 4 St-Wash Sq")
+    best = body["options"][0]
+    ride = best["steps"][0]
+    assert ride["kind"] == "ride" and ride["route"] in {"A", "C", "F"}
+    assert ride["stops"][0]["name"] == "Jay St-MetroTech" and ride["toward"]
+    assert best["arrive_at"] > body["generated_at"]
+    totals = [o["total_minutes"] for o in body["options"]]
+    assert totals == sorted(totals)
+
+
+def test_trip_plan_errors(api: tuple[TestClient, FakePusher]) -> None:
+    client, _ = api
+    assert client.get("/api/plan", params={"from": "NOPE", "to": "A32"}).status_code == 404
+    assert client.get("/api/plan", params={"from": "A41", "to": "A41"}).status_code == 422
+    assert client.get("/api/plan", params={"from": "A41"}).status_code == 422

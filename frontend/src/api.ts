@@ -90,6 +90,41 @@ export interface NotificationOut {
   delivered: number;
 }
 
+export interface PlanStop {
+  id: string;
+  name: string;
+}
+
+export interface PlanStep {
+  kind: "ride" | "walk";
+  minutes: number;
+  route: string | null;
+  direction: "N" | "S" | null;
+  toward: string | null;
+  stops: PlanStop[];
+  wait_minutes: number;
+  live: boolean;
+  next_trains: number[];
+  alerts: AlertOut[];
+  from_name: string | null;
+  to_name: string | null;
+}
+
+export interface PlanOption {
+  total_minutes: number;
+  arrive_at: number;
+  transfers: number;
+  worst_severity: number;
+  steps: PlanStep[];
+}
+
+export interface PlanResponse {
+  from_name: string;
+  to_name: string;
+  generated_at: number;
+  options: PlanOption[];
+}
+
 export interface Meta {
   vapid_public_key: string;
   push_enabled: boolean;
@@ -185,6 +220,8 @@ export const api = {
   meta: () => request<Meta>("/api/meta"),
   status: () => request<StatusResponse>("/api/status"),
   stations: () => request<StationsResponse>("/api/stations"),
+  plan: (from: string, to: string) =>
+    request<PlanResponse>(`/api/plan?${new URLSearchParams({ from, to }).toString()}`),
   commutes: () => request<Commute[]>("/api/commutes", {}, true),
   createCommute: (c: CommuteIn) => request<Commute>("/api/commutes", { method: "POST", ...json(c) }, true),
   updateCommute: (id: number, c: CommuteIn) =>

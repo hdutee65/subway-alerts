@@ -15,6 +15,13 @@ for (const scheme of ["light", "dark"] as const) {
     await expect(page.getByRole("button", { name: "6 train Delays" })).toBeVisible();
     await page.screenshot({ path: `${OUT}/status-${scheme}.png` });
 
+    await page.goto("./#plan?from=L08&to=631");
+    await expect(page.getByText("You've arrived")).toBeVisible();
+    await page
+      .locator(".trip-hero")
+      .evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 12));
+    await page.screenshot({ path: `${OUT}/plan-${scheme}.png` });
+
     await page.goto("./#commutes");
     await page.getByRole("button", { name: "Next trains" }).click();
     await expect(page.getByRole("list", { name: "Next trains" })).toBeVisible();
