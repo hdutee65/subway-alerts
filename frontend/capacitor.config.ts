@@ -6,6 +6,10 @@ const config: CapacitorConfig = {
   appId: "io.github.hdutee65.subwayalerts",
   appName: "Subway Alerts",
   webDir: "dist",
+  plugins: {
+    // Short, and hides on its own so a slow or failed script can never leave it stuck.
+    SplashScreen: { launchAutoHide: true, launchShowDuration: 400, backgroundColor: "#101418" },
+  },
   ios: {
     contentInset: "never", // the app handles the notch itself (viewport-fit=cover)
     backgroundColor: "#101418",

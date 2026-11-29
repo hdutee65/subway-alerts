@@ -1,5 +1,6 @@
 // Web Push: ask permission, subscribe through the browser's push service, and hand the
 // subscription to our server. The server then sends pushes signed with its VAPID key.
+import { Capacitor } from "@capacitor/core";
 
 import { api } from "./api";
 import { base64UrlToBytes } from "./format";
@@ -10,10 +11,9 @@ export function pushSupported(): boolean {
   return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 }
 
-/** True inside the native iPhone app (Capacitor adds `window.Capacitor`). */
+/** True inside the native iPhone app (Capacitor), false on the website. */
 export function isNativeApp(): boolean {
-  const cap = (window as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
-  return Boolean(cap?.isNativePlatform?.());
+  return Capacitor.isNativePlatform();
 }
 
 /** iOS only allows web push for apps added to the Home Screen. */

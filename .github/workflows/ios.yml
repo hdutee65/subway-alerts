@@ -1,0 +1,39 @@
+name: iOS build
+
+# Compiles the native iPhone app (frontend/ios) without signing, so a change that
+# breaks the Xcode project is caught before anyone opens Xcode. See docs/IOS.md.
+on:
+  push:
+    branches: [main]
+    paths: ["frontend/**", ".github/workflows/ios.yml"]
+  pull_request:
+    paths: ["frontend/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - name: Build the web app and copy it into the iOS project
+        run: npm run build:ios
+      - name: Compile for iPhone (unsigned)
+        working-directory: frontend/ios/App
+        run: |
+          set -o pipefail
+          xcodebuild -version
+          xcodebuild -project App.xcodeproj -scheme App -destination 'generic/platform=iOS' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tail -20

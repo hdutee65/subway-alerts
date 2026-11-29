@@ -2,6 +2,7 @@ import "./style.css";
 import { countVisit } from "./api";
 import { setRoutes } from "./bullets";
 import { clear } from "./dom";
+import { haptic, nativeReady } from "./native";
 import { localPlanner } from "./offline/data";
 import { renderCommutes } from "./views/commutes";
 import { renderPlan } from "./views/plan";
@@ -35,8 +36,12 @@ function route(): void {
   main.focus({ preventScroll: true });
 }
 
-window.addEventListener("hashchange", route);
+window.addEventListener("hashchange", () => {
+  haptic();
+  route();
+});
 route();
+void nativeReady(route);
 countVisit();
 // Real line colours come with the station list; load it in the background.
 stations()

@@ -10,6 +10,7 @@ import {
 import { bullet, routeColor, routeLabel } from "../bullets";
 import { clear, h, toast } from "../dom";
 import { clockTime, minutesLabel, stationLabels } from "../format";
+import { haptic } from "../native";
 import { localPlanner, localStations } from "../offline/data";
 import { PlanError, bearing, distanceM } from "../offline/planner";
 import { loading, problem } from "./common";
@@ -246,6 +247,7 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
       }
       clear(results);
       results.append(planView(plan, typeof origin === "string" ? null : origin));
+      haptic("success");
     } catch (err) {
       if (signal.aborted) return;
       clear(results);
