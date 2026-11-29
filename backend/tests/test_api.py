@@ -300,3 +300,11 @@ def test_trip_plan_errors(api: tuple[TestClient, FakePusher]) -> None:
     assert client.get("/api/plan", params={"from": "NOPE", "to": "A32"}).status_code == 404
     assert client.get("/api/plan", params={"from": "A41", "to": "A41"}).status_code == 422
     assert client.get("/api/plan", params={"from": "A41"}).status_code == 422
+
+
+def test_native_app_origin_is_allowed(api: tuple[TestClient, FakePusher]) -> None:
+    client, _ = api
+    resp = client.get("/api/stations", headers={"Origin": "capacitor://localhost"})
+    assert resp.headers.get("access-control-allow-origin") == "capacitor://localhost"
+    other = client.get("/api/stations", headers={"Origin": "https://evil.example"})
+    assert "access-control-allow-origin" not in other.headers

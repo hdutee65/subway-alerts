@@ -1,6 +1,6 @@
 import { api, hasDevice } from "../api";
 import { clear, h, toast } from "../dom";
-import { type PushStatus, disablePush, enablePush, isIosBrowserTab, pushState } from "../push";
+import { type PushStatus, disablePush, enablePush, isIosBrowserTab, isNativeApp, pushState } from "../push";
 
 const PUSH_TEXT: Record<PushStatus, string> = {
   subscribed: "Notifications are on for this device.",
@@ -20,7 +20,17 @@ export async function renderSettings(root: HTMLElement, signal: AbortSignal): Pr
     if (signal.aborted) return;
     clear(pushBox);
     pushBox.append(h("h2", {}, "Notifications"), h("p", { "data-testid": "push-status" }, PUSH_TEXT[state]));
-    if (isIosBrowserTab()) {
+    if (isNativeApp()) {
+      // Push inside an App Store app goes through Apple's service and needs a paid developer
+      // account, so for now the Home Screen web app is the way to get alerts.
+      pushBox.append(
+        h(
+          "p",
+          { class: "muted small" },
+          "Alerts aren't in the iPhone app yet. To get them, open hdutee65.github.io/subway-alerts in Safari, tap Share, then “Add to Home Screen”, and turn on notifications there.",
+        ),
+      );
+    } else if (isIosBrowserTab()) {
       pushBox.append(
         h(
           "p",
