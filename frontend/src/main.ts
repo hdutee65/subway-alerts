@@ -47,7 +47,7 @@ if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => undefined);
   // Once the app is idle, fetch the schedule data and ask the service worker to keep a
   // copy of every file this page loaded, so the app and the planner work offline.
-  window.addEventListener("load", () => {
+  const keepCopy = () => {
     setTimeout(() => {
       void localPlanner()
         .catch(() => undefined)
@@ -60,5 +60,8 @@ if ("serviceWorker" in navigator) {
           reg.active?.postMessage({ type: "cache", urls: [location.href.split("#")[0], ...urls] });
         });
     }, 2000);
-  });
+  };
+  // The page may already have finished loading by the time this runs.
+  if (document.readyState === "complete") keepCopy();
+  else window.addEventListener("load", keepCopy);
 }
