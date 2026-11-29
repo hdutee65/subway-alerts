@@ -12,7 +12,7 @@ for (const scheme of ["light", "dark"] as const) {
     await mockApi(page, { withCommute: true });
 
     await page.goto("./#status");
-    await expect(page.getByRole("button", { name: "6 train: Delays" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "6 train Delays" })).toBeVisible();
     await page.screenshot({ path: `${OUT}/status-${scheme}.png` });
 
     await page.goto("./#commutes");

@@ -76,7 +76,7 @@ If the B/D/F/M feed fails to download, there are no F arrivals, and the gap rule
 
 ## 6. The poller and idempotency (`backend/app/poller.py`)
 
-On each run (every 60 s in-process on a Docker host, or every 5 minutes from the cron in production):
+On each run (every 60 s in-process on a Docker host, or about once a minute from the cron in production):
 1. Find commutes whose window is open now (in `America/New_York` time, so daylight saving is handled by `zoneinfo`).
 2. **If none, make zero MTA requests.** Most of the day, nobody is commuting.
 3. Fetch alerts and only the needed trip feeds.
@@ -95,7 +95,7 @@ Devices with no push subscription are skipped, so a rider who turns notification
 
 ## 7. Free hosting sleeps
 
-The live API runs as a Vercel serverless function: it only runs while handling a request, so an in-process loop can't work there (and free always-on hosts like Render now ask for a credit card). So polling is also exposed as `POST /internal/poll`, protected by a shared secret header compared with `hmac.compare_digest` (constant time, so the token can't be guessed character by character from response timings). In production a GitHub Actions cron (`.github/workflows/keepalive.yml`) calls it every 5 minutes from 5 AM to midnight New York time; cron-job.org could call it every minute for tighter timing. On a Docker host, `RUN_POLLER=true` runs the same poll in-process every 60 seconds instead. To make this work on serverless, `create_app` builds the MTA client and poller directly instead of in FastAPI's lifespan hook, which serverless runtimes may skip. Wrong or missing tokens get a 404, so the endpoint doesn't advertise itself.
+The live API runs as a Vercel serverless function: it only runs while handling a request, so an in-process loop can't work there (and free always-on hosts like Render now ask for a credit card). So polling is also exposed as `POST /internal/poll`, protected by a shared secret header compared with `hmac.compare_digest` (constant time, so the token can't be guessed character by character from response timings). In production a GitHub Actions cron (`.github/workflows/keepalive.yml`) starts every 5 minutes from 5 AM to midnight New York time and calls it once a minute for 5 minutes, which gives roughly per-minute polling (GitHub's scheduler only goes down to 5 minutes, and can start runs late). On a Docker host, `RUN_POLLER=true` runs the same poll in-process every 60 seconds instead. To make this work on serverless, `create_app` builds the MTA client and poller directly instead of in FastAPI's lifespan hook, which serverless runtimes may skip. Wrong or missing tokens get a 404, so the endpoint doesn't advertise itself.
 
 ## 8. Identity without accounts
 

@@ -1,9 +1,10 @@
-name: Poll and keep API awake
+name: Poll for alerts
 
-# Render's free tier sleeps after ~15 idle minutes, which would pause the in-process
-# poller. This pings POST /internal/poll every 5 minutes during commute hours
-# (about 5 AM to midnight New York time), which runs one poll and keeps the server
-# warm so its own 60-second loop keeps going. GitHub may delay scheduled runs a bit.
+# Drives the poll for the serverless API (Vercel can't run a background loop).
+# Each run starts every 5 minutes during commute hours (about 5 AM to midnight
+# New York time) and polls once a minute for 5 minutes, so alerts go out within
+# about a minute. Polls are idempotent, so overlapping runs never double-send.
+# GitHub may start scheduled runs a few minutes late.
 on:
   schedule:
     - cron: "*/5 0-4,10-23 * * *"
@@ -14,7 +15,7 @@ permissions: {}
 jobs:
   poll:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 8
     steps:
       - name: Trigger a poll
         env:
@@ -25,6 +26,9 @@ jobs:
             echo "API_URL or POLL_TOKEN not set yet; skipping."
             exit 0
           fi
-          # A sleeping instance can take ~50 s to start.
-          curl --fail --silent --show-error --max-time 120 --retry 2 \
-            -X POST -H "X-Poll-Token: $POLL_TOKEN" "$API_URL/internal/poll"
+          for i in 1 2 3 4 5; do
+            curl --fail --silent --show-error --max-time 60 --retry 2 \
+              -X POST -H "X-Poll-Token: $POLL_TOKEN" "$API_URL/internal/poll"
+            echo
+            if [ "$i" -lt 5 ]; then sleep 60; fi
+          done

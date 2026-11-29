@@ -5,7 +5,7 @@
 | Database | [Neon](https://neon.tech) Postgres | Turn off connection pooling and copy the direct connection string |
 | API | [Vercel](https://vercel.com) Hobby, Python (FastAPI) function | Imported from this repo with Root Directory `backend`; redeploys on every push |
 | Frontend | GitHub Pages | Deployed by `.github/workflows/pages.yml` on pushes that touch `frontend/` |
-| Poll trigger | GitHub Actions cron | `.github/workflows/keepalive.yml`, every 5 minutes during commute hours |
+| Poll trigger | GitHub Actions cron | `.github/workflows/keepalive.yml`, about once a minute during commute hours |
 
 The live setup: API at https://subway-alerts-api.vercel.app, app at https://hdutee65.github.io/subway-alerts/.
 
@@ -36,9 +36,9 @@ Create a free Neon project, open **Connect**, turn **Connection pooling** off an
 
 ## 4. Running the poll
 
-`.github/workflows/keepalive.yml` calls `POST /internal/poll` with the `X-Poll-Token` header every 5 minutes from about 5 AM to midnight New York time. It needs the `API_URL` variable and the `POLL_TOKEN` secret. GitHub may delay scheduled runs by a few minutes at busy times.
+`.github/workflows/keepalive.yml` starts every 5 minutes from about 5 AM to midnight New York time and calls `POST /internal/poll` (with the `X-Poll-Token` header) once a minute for 5 minutes, so polls happen about every minute. Public repos get GitHub Actions minutes for free. It needs the `API_URL` variable and the `POLL_TOKEN` secret. GitHub may delay scheduled runs by a few minutes at busy times.
 
-For tighter timing, a free [cron-job.org](https://cron-job.org) job can call the same URL every minute (method `POST`, header `X-Poll-Token: <POLL_TOKEN>`). Polls are idempotent, so overlapping triggers never double-send.
+For more reliable timing, a free [cron-job.org](https://cron-job.org) job can call the same URL every minute (method `POST`, header `X-Poll-Token: <POLL_TOKEN>`). Polls are idempotent, so overlapping triggers never double-send.
 
 ## Other hosts
 

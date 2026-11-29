@@ -5,9 +5,9 @@ test("status board shows every line and opens alerts", async ({ page }) => {
   await mockApi(page);
   await page.goto("./");
   await expect(page.getByRole("heading", { name: "Line status" })).toBeVisible();
-  await expect(page.getByRole("button", { name: /train:/ })).toHaveCount(26);
+  await expect(page.getByRole("button", { name: / train / })).toHaveCount(26);
 
-  const six = page.getByRole("button", { name: "6 train: Delays" });
+  const six = page.getByRole("button", { name: "6 train Delays" });
   await expect(six).toBeVisible();
   await six.click();
   await expect(page.getByRole("heading", { name: /Lexington Avenue Local/ })).toBeVisible();

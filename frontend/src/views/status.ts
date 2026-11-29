@@ -1,5 +1,5 @@
 import { type AlertOut, type LineStatus, api } from "../api";
-import { bullet, richText, routeLabel, routeName } from "../bullets";
+import { bullet, richText, routeName } from "../bullets";
 import { clear, h } from "../dom";
 import { agoLabel, severityClass } from "../format";
 import { loading, problem } from "./common";
@@ -43,7 +43,6 @@ function lineButton(line: LineStatus, onOpen: (line: LineStatus) => void): HTMLE
     {
       class: `line sev-${sev}`,
       type: "button",
-      "aria-label": `${routeLabel(line.route)} train: ${line.status}`,
       onclick: () => onOpen(line),
     },
     bullet(line.route, "lg"),

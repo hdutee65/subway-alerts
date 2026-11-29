@@ -127,7 +127,7 @@ nav a[aria-current="page"] { color: var(--accent); font-weight: 600; }
   cursor: pointer;
 }
 .line:focus-visible, .btn:focus-visible, .chip:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-.line-status { font-size: 0.72rem; color: var(--muted); text-align: center; line-height: 1.2; }
+.line-status { font-size: 0.75rem; color: var(--muted); text-align: center; line-height: 1.2; }
 .sev-good { --sev: var(--good); }
 .sev-planned { --sev: var(--planned); }
 .sev-delays { --sev: var(--delays); }

@@ -52,7 +52,7 @@ flowchart LR
         SW["Service worker"]
     end
     UI <-->|"HTTPS + device token"| R
-    CRON["GitHub Actions cron<br/>every 5 min, ~5 AM to midnight NY"] -->|"POST /internal/poll"| P
+    CRON["GitHub Actions cron<br/>~every minute, 5 AM to midnight NY"] -->|"POST /internal/poll"| P
 ```
 
 **One poll, step by step** (`backend/app/poller.py`):
