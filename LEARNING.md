@@ -76,7 +76,7 @@ If the B/D/F/M feed fails to download, there are no F arrivals, and the gap rule
 
 ## 6. The poller and idempotency (`backend/app/poller.py`)
 
-Every 60 seconds:
+On each run (every 60 s in-process on a Docker host, or every 5 minutes from the cron in production):
 1. Find commutes whose window is open now (in `America/New_York` time, so daylight saving is handled by `zoneinfo`).
 2. **If none, make zero MTA requests.** Most of the day, nobody is commuting.
 3. Fetch alerts and only the needed trip feeds.
@@ -95,7 +95,7 @@ Devices with no push subscription are skipped, so a rider who turns notification
 
 ## 7. Free hosting sleeps
 
-Render's free web services spin down after ~15 minutes without traffic, which would freeze an in-process loop. So polling is also exposed as `POST /internal/poll`, protected by a shared secret header compared with `hmac.compare_digest` (constant time, so the token can't be guessed character by character from response timings). A free external cron (e.g. cron-job.org) can call it every minute during commute hours; that also keeps the service awake. Wrong or missing tokens get a 404, so the endpoint doesn't advertise itself.
+The live API runs as a Vercel serverless function: it only runs while handling a request, so an in-process loop can't work there (and free always-on hosts like Render now ask for a credit card). So polling is also exposed as `POST /internal/poll`, protected by a shared secret header compared with `hmac.compare_digest` (constant time, so the token can't be guessed character by character from response timings). In production a GitHub Actions cron (`.github/workflows/keepalive.yml`) calls it every 5 minutes from 5 AM to midnight New York time; cron-job.org could call it every minute for tighter timing. On a Docker host, `RUN_POLLER=true` runs the same poll in-process every 60 seconds instead. To make this work on serverless, `create_app` builds the MTA client and poller directly instead of in FastAPI's lifespan hook, which serverless runtimes may skip. Wrong or missing tokens get a 404, so the endpoint doesn't advertise itself.
 
 ## 8. Identity without accounts
 
@@ -107,7 +107,7 @@ Trade-off: clear your browser storage and you lose access (and that data is unre
 
 **Likely questions**
 - *Why SHA-256 and not bcrypt?* bcrypt is for low-entropy passwords that could be brute-forced. A random 256-bit token can't be guessed, so a fast hash is enough.
-- *Why `localStorage` and not a cookie?* The frontend (GitHub Pages) and API (Render) are on different domains; a bearer header avoids third-party-cookie problems and CSRF.
+- *Why `localStorage` and not a cookie?* The frontend (GitHub Pages) and API (Vercel) are on different domains; a bearer header avoids third-party-cookie problems and CSRF.
 
 ## 9. Web Push
 
@@ -122,7 +122,7 @@ A 404/410 from the push service means the subscription is dead (user unsubscribe
 
 Token bucket per client IP: capacity N tokens, refilled at N/60 per second. Each `/api/*` request costs one; when empty, respond **429** with `Retry-After`. It allows short bursts (opening the app fires a few requests at once) while capping sustained abuse.
 
-- Behind Render's proxy every request comes from the proxy's IP, so with `TRUST_PROXY=true` the client IP is read from `X-Forwarded-For`. It's off by default because anyone can forge that header when there's no proxy.
+- Behind Vercel's (or Render's) proxy every request comes from the proxy's IP, so with `TRUST_PROXY=true` the client IP is read from `X-Forwarded-For`. It's off by default because anyone can forge that header when there's no proxy.
 - Memory is bounded: when there are more than 10,000 buckets, idle ones (which would be full anyway) are dropped.
 - In-memory works for one instance. For several, I'd store buckets in Redis.
 

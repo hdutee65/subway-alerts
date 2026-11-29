@@ -1,55 +1,50 @@
-# Deploying for $0
-
-Each step that creates an account is something you do yourself; no step needs a credit card.
+# Deploying for $0 (no credit card)
 
 | Piece | Service (free tier) | Notes |
 | --- | --- | --- |
-| Database | [Neon](https://neon.tech) or [Supabase](https://supabase.com) Postgres | Render's own free Postgres is deleted after 30 days, so use one of these |
-| API | [Render](https://render.com) web service, Docker | Sleeps after ~15 min idle; see "Keeping the poller awake" |
-| Frontend | GitHub Pages | Deployed by `.github/workflows/pages.yml` |
-| Poll trigger (optional) | [cron-job.org](https://cron-job.org) | Calls `POST /internal/poll` every minute |
+| Database | [Neon](https://neon.tech) Postgres | Turn off connection pooling and copy the direct connection string |
+| API | [Vercel](https://vercel.com) Hobby, Python (FastAPI) function | Imported from this repo with Root Directory `backend`; redeploys on every push |
+| Frontend | GitHub Pages | Deployed by `.github/workflows/pages.yml` on pushes that touch `frontend/` |
+| Poll trigger | GitHub Actions cron | `.github/workflows/keepalive.yml`, every 5 minutes during commute hours |
 
-## 1. Push the repo to GitHub
+The live setup: API at https://subway-alerts-api.vercel.app, app at https://hdutee65.github.io/subway-alerts/.
 
-```bash
-git remote add origin https://github.com/hdutee65/subway-alerts.git
-git push -u origin main
-```
+Each step that creates an account is something you do yourself.
 
-## 2. Database
+## 1. Database
 
-Create a free Postgres project and copy its connection string (`postgresql://...`). The app converts it to the `psycopg` driver automatically and creates its tables on start.
+Create a free Neon project, open **Connect**, turn **Connection pooling** off and copy the connection string (`postgresql://...`). The app switches it to the `psycopg` driver and creates its tables on start.
 
-## 3. API on Render
+## 2. API on Vercel
 
-1. New → Blueprint → pick the repo. Render reads `render.yaml`.
-2. Fill in the secret env vars:
-   - `DATABASE_URL`: from step 2
+1. Add New → Project → import this repo. Set **Root Directory** to `backend`; Vercel detects FastAPI and serves the `app` object in `backend/index.py`.
+2. Environment variables (you can paste a whole `.env` block into the first Key field):
+   - `DATABASE_URL`: from step 1
    - `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY`: run `python backend/scripts/generate_vapid.py` locally
-   - `VAPID_SUBJECT`: `mailto:` plus an email the push services can contact
-3. `POLL_TOKEN`: the same long random string saved as the `POLL_TOKEN` GitHub Actions secret (step 5).
-4. Check `https://<your-service>.onrender.com/health` returns `{"ok": true, ...}`.
+   - `VAPID_SUBJECT`: a `mailto:` address or an `https://` URL push services can use to reach you
+   - `POLL_TOKEN`: a long random string, also saved as the `POLL_TOKEN` GitHub Actions secret
+   - `CORS_ORIGINS=https://<your-user>.github.io`, `TRUST_PROXY=true`, `RUN_POLLER=false`
+3. Deploy, then check `https://<project>.vercel.app/health` returns `{"ok": true, ...}`.
 
-## 4. Frontend on GitHub Pages
+`RUN_POLLER=false` because a serverless function only runs while it handles a request, so a background loop would never fire. Step 4 drives the poll instead.
+
+## 3. Frontend on GitHub Pages
 
 1. Repo Settings → Pages → Source: **GitHub Actions**.
-2. Settings → Secrets and variables → Actions → **Variables** → add `API_URL` = `https://<your-service>.onrender.com`.
-3. Run the "Deploy frontend to GitHub Pages" workflow (Actions tab → Run workflow). It is manual until the API exists; afterwards add a `push` trigger so every change deploys. The site is at `https://hdutee65.github.io/subway-alerts/`.
-4. Make sure `CORS_ORIGINS` on Render includes `https://hdutee65.github.io`.
+2. Settings → Secrets and variables → Actions → **Variables** → `API_URL` = `https://<project>.vercel.app`.
+3. Run the "Deploy frontend to GitHub Pages" workflow once (later pushes to `frontend/` deploy automatically). The site is at `https://<your-user>.github.io/subway-alerts/`.
 
-## 5. Keeping the poller awake
+## 4. Running the poll
 
-The free Render instance stops when idle, and so does the in-process poll loop. `.github/workflows/keepalive.yml` calls `POST /internal/poll` every 5 minutes during commute hours. It needs the `API_URL` variable from step 4 and a `POLL_TOKEN` repository secret equal to the server's `POLL_TOKEN`.
+`.github/workflows/keepalive.yml` calls `POST /internal/poll` with the `X-Poll-Token` header every 5 minutes from about 5 AM to midnight New York time. It needs the `API_URL` variable and the `POLL_TOKEN` secret. GitHub may delay scheduled runs by a few minutes at busy times.
 
-For tighter timing, you can use cron-job.org instead:
+For tighter timing, a free [cron-job.org](https://cron-job.org) job can call the same URL every minute (method `POST`, header `X-Poll-Token: <POLL_TOKEN>`). Polls are idempotent, so overlapping triggers never double-send.
 
-- URL: `https://<your-service>.onrender.com/internal/poll`
-- Method: `POST`, header `X-Poll-Token: <POLL_TOKEN>`
-- Schedule: every minute, e.g. 5:00–23:59 New York time (fewer wake-ups overnight)
+## Other hosts
 
-Each call runs one poll, and the traffic keeps the instance warm. Polls are idempotent, so overlapping with the in-process loop never double-sends.
+`backend/Dockerfile` runs anywhere that takes a Docker image. With a long-lived server, set `RUN_POLLER=true` and the app polls every 60 seconds by itself. `render.yaml` is a ready-made Render Blueprint (Render now asks for a card even on its free plan).
 
-## 6. Smoke test
+## Smoke test
 
 1. Open the site on your phone, add a commute that covers right now, turn on notifications, and tap "Send a test".
 2. On iPhone: Share → Add to Home Screen first, then open it from the Home Screen.

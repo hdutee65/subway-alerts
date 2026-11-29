@@ -1,8 +1,10 @@
 name: Deploy frontend to GitHub Pages
 
-# Manual for now: run it once the API is deployed and the API_URL variable is set
-# (see docs/DEPLOY.md). Then add back a `push: branches: [main]` trigger.
+# Builds against the API_URL repository variable (see docs/DEPLOY.md).
 on:
+  push:
+    branches: [main]
+    paths: ["frontend/**", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:

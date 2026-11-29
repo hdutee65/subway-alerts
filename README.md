@@ -5,7 +5,7 @@
 
 Pick your train, where you get on and off, and when you ride (for example, the F from Jay St to W 4 St, weekdays 8:00–9:00 AM). The app watches the MTA's real-time feeds during that window and sends a push notification if delays, suspensions or service changes hit **your** part of the line.
 
-**Live demo:** _coming soon (link goes here after deployment)_
+**Live demo:** https://hdutee65.github.io/subway-alerts/ · API docs: https://subway-alerts-api.vercel.app/docs
 
 | Line status | Your commute, live | Commute editor |
 | --- | --- | --- |
@@ -30,10 +30,10 @@ flowchart LR
     end
     S["Static GTFS schedule"] -->|"build_static.py (offline)"| D["subway.json<br/>stations, stop orders,<br/>scheduled headways"]
 
-    subgraph API["FastAPI service (Render, Docker)"]
+    subgraph API["FastAPI app (Vercel Python function; Docker locally)"]
         C["MtaClient<br/>30 s cache, one request per feed"]
         M["matching.py<br/>pure functions"]
-        P["Poller<br/>every 60 s"]
+        P["Poller<br/>one run per trigger"]
         R["REST API<br/>rate limited"]
         W["Web Push sender<br/>VAPID"]
     end
@@ -52,7 +52,7 @@ flowchart LR
         SW["Service worker"]
     end
     UI <-->|"HTTPS + device token"| R
-    CRON["External cron<br/>(optional)"] -->|"POST /internal/poll"| P
+    CRON["GitHub Actions cron<br/>every 5 min, ~5 AM to midnight NY"] -->|"POST /internal/poll"| P
 ```
 
 **One poll, step by step** (`backend/app/poller.py`):
@@ -73,7 +73,7 @@ flowchart LR
 | Push | Web Push + VAPID via `pywebpush` | Free, works on Android, desktop and iOS 16.4+ |
 | Frontend | Vite + TypeScript (strict), no framework, ~8 KB gzipped JS | Small enough to read in one sitting; fast on a phone on a subway platform |
 | Quality | ruff, mypy `--strict`, pytest (78 tests), Vitest, Playwright (mobile + desktop), CodeQL, Dependabot | |
-| Hosting | Docker on Render (free), GitHub Pages | $0/month |
+| Hosting | Vercel (API, free Hobby plan), Neon (Postgres, free), GitHub Pages (PWA) | $0/month, no credit card |
 
 ## Run it locally
 
@@ -104,7 +104,7 @@ The parsing tests run against real feeds recorded on 2026-11-28 (`backend/tests/
 
 ## Deployment
 
-See [docs/DEPLOY.md](docs/DEPLOY.md): Render (API, Docker), Neon or Supabase (free Postgres), GitHub Pages (frontend), and an optional free cron that keeps the poller awake.
+See [docs/DEPLOY.md](docs/DEPLOY.md): Vercel (API), Neon (free Postgres), GitHub Pages (frontend), and a GitHub Actions cron that runs the poll. The `Dockerfile` and `render.yaml` also work on any Docker host.
 
 ## What I learned
 
@@ -112,7 +112,7 @@ See [docs/DEPLOY.md](docs/DEPLOY.md): Render (API, Docker), Neon or Supabase (fr
 - **Precompute what doesn't change.** The static schedule is ~40 MB of CSV. A one-off script turns it into a 68 KB JSON file of stations, stop orders and per-hour headways, so the server starts instantly and never parses CSV at runtime.
 - **Idempotency beats locking.** Recording a notification *before* sending it, guarded by a unique constraint, means duplicate polls can't double-send. No distributed lock needed.
 - **Don't lie when you're blind.** If a trip feed fails to download, "no trains predicted" would be a false alarm. Failed feeds are tracked per route and gap checks skip them.
-- **Free hosting has trade-offs.** Free web services sleep when idle, which would stop an in-process scheduler. The poll is exposed as a token-protected endpoint so a free external cron can drive it (and keep the service awake).
+- **Free hosting has trade-offs.** Most free hosts now want a credit card, and serverless functions can't run a background loop. The poll is a token-protected endpoint instead, so the same code runs as a long-lived Docker server (in-process loop) or on Vercel (driven by a GitHub Actions cron).
 - **Testing time-based code** means passing `now` in instead of reading the clock, and keeping matching logic as pure functions.
 
 ## Credits and disclaimer
