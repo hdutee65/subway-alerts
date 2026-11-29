@@ -280,6 +280,21 @@ def test_trip_plan(api: tuple[TestClient, FakePusher]) -> None:
     assert totals == sorted(totals)
 
 
+def test_trip_plan_from_location(api: tuple[TestClient, FakePusher]) -> None:
+    client, _ = api
+    plan = client.get("/api/plan", params={"lat": 40.7180, "lon": -73.9580, "to": "A24"})
+    assert plan.status_code == 200
+    body = plan.json()
+    assert body["from_name"] == "Your location"
+    walk = body["options"][0]["steps"][0]
+    assert walk["kind"] == "walk" and walk["from_name"] == "Your location" and walk["to_id"]
+    ride = body["options"][0]["steps"][1]
+    assert ride["stops"][0]["lat"] and ride["stops"][0]["lon"]
+    # Outside NYC, or no start at all, is a validation error.
+    assert client.get("/api/plan", params={"lat": 51.5, "lon": -0.1, "to": "A24"}).status_code == 422
+    assert client.get("/api/plan", params={"to": "A24"}).status_code == 422
+
+
 def test_trip_plan_errors(api: tuple[TestClient, FakePusher]) -> None:
     client, _ = api
     assert client.get("/api/plan", params={"from": "NOPE", "to": "A32"}).status_code == 404

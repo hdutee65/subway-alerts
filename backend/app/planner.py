@@ -22,14 +22,19 @@ Moves and their cost in seconds:
 
 Edge weights are all non-negative, so the first time the destination comes off the
 priority queue is the fastest trip.
+
+From a GPS position the search is multi-source: every station within walking distance
+starts in the queue with its walking time as the initial cost, so a farther station on
+a faster line can win.
 """
 
 from __future__ import annotations
 
 import heapq
 import itertools
+import math
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -39,6 +44,14 @@ from app.mta.static import Direction, StaticData
 TRANSFER_PENALTY_S = 120  # changing trains: stairs, crowds, and riders prefer fewer changes
 DELAY_PENALTY_S = 300  # a line with reported delays probably runs slower than scheduled
 MAX_WAIT_S = 15 * 60
+
+# Starting from a GPS position instead of a station.
+HERE = "@here"  # pseudo-station id for "your location" in walk steps
+WALK_SPEED_MPS = 1.25  # about 4.5 km/h
+DETOUR = 1.3  # streets are longer than a straight line; a grid averages about 1.27x
+NEARBY_M = 1200  # consider stations up to this far (straight line)
+NEARBY_MAX = 6
+FAR_LIMIT_M = 3000  # beyond this the rider isn't near the subway
 
 BlockedFn = Callable[[str, Direction, str, str], bool]
 
@@ -50,6 +63,7 @@ class RideStep:
     stops: tuple[str, ...]  # stations the train stops at, boarding station first
     wait_s: int  # expected wait for this train
     ride_s: int
+    offsets: tuple[int, ...] = ()  # seconds after leaving the first stop, one per stop
 
 
 @dataclass(frozen=True)
@@ -87,6 +101,19 @@ class PlanError(ValueError):
     """Raised for unknown stations or when no route exists."""
 
 
+def distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Great-circle distance (haversine). Plenty accurate at city scale."""
+    r = 6_371_000
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = p2 - p1, math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(math.sqrt(a))
+
+
+def walk_seconds(meters: float) -> int:
+    return round(meters * DETOUR / WALK_SPEED_MPS)
+
+
 class Planner:
     def __init__(self, static: StaticData) -> None:
         self.static = static
@@ -114,6 +141,17 @@ class Planner:
         name = self.static.station_name(station)
         return {station} | {o for o in self.walks.get(station, {}) if self.static.station_name(o) == name}
 
+    def nearby(self, lat: float, lon: float) -> dict[str, int]:
+        """Stations to start from, with the walking time to each.
+
+        Not just the closest one: the second-closest station may be on a faster line, so
+        the search gets all of them and the walk becomes part of the trip's cost."""
+        by_distance = sorted((distance_m(lat, lon, s["lat"], s["lon"]), sid) for sid, s in self.static.stations.items())
+        if not by_distance or by_distance[0][0] > FAR_LIMIT_M:
+            raise PlanError("You're not near a subway station")
+        picked = [(d, sid) for d, sid in by_distance[:NEARBY_MAX] if d <= NEARBY_M] or by_distance[:1]
+        return {sid: walk_seconds(d) for d, sid in picked}
+
     def expected_wait(self, route: str, direction: Direction, when: datetime) -> int | None:
         """Half the scheduled gap between trains, or None if the line isn't running then."""
         headway = self.static.scheduled_headway(route, direction, when)
@@ -123,7 +161,7 @@ class Planner:
 
     def plan(
         self,
-        origin: str,
+        origin: str | Mapping[str, int],
         destination: str,
         when: datetime,
         *,
@@ -131,22 +169,30 @@ class Planner:
         delayed: Iterable[tuple[str, Direction]] = (),
         exclude: Iterable[str] = (),
     ) -> Itinerary:
-        if origin not in self.static.stations or destination not in self.static.stations:
+        if destination not in self.static.stations:
             raise PlanError("Unknown station")
-        if origin == destination:
-            raise PlanError("Pick two different stations")
+        goals = self.complex_of(destination)
+        if isinstance(origin, str):
+            if origin not in self.static.stations:
+                raise PlanError("Unknown station")
+            if origin in goals:
+                raise PlanError("Pick two different stations")
+            # Every platform in the origin complex is a free starting point.
+            origins = dict.fromkeys(self.complex_of(origin), 0)
+        else:
+            # From a GPS position: a multi-source search where each nearby station starts
+            # with the time it takes to walk there. The walk counts like any other edge.
+            origins = dict(origin)
         excluded = set(exclude)
         slow = set(delayed)
         is_blocked = blocked or (lambda *_: False)
 
-        goals = self.complex_of(destination)
-        if origin in goals:
-            raise PlanError("Pick two different stations")
-        starts = [("walk", s, False) for s in self.complex_of(origin)]
-        best: dict[tuple, int] = dict.fromkeys(starts, 0)  # type: ignore[type-arg]
+        starts = {("walk", s, False): secs for s, secs in origins.items()}
+        best: dict[tuple, int] = dict(starts)  # type: ignore[type-arg]
         prev: dict[tuple, tuple] = {}  # type: ignore[type-arg]
         tie = itertools.count()  # heap tiebreaker so states never get compared
-        queue: list[tuple[int, int, tuple]] = [(0, next(tie), st) for st in starts]  # type: ignore[type-arg]
+        queue: list[tuple[int, int, tuple]] = [(c, next(tie), st) for st, c in starts.items()]  # type: ignore[type-arg]
+        heapq.heapify(queue)
 
         def push(state: tuple, cost: int, came_from: tuple) -> None:  # type: ignore[type-arg]
             if cost < best.get(state, 10**12):
@@ -160,7 +206,7 @@ class Planner:
                 continue  # stale entry
             station = state[1]
             if station in goals:
-                return self._build(state, prev, best, when)
+                return self._build(state, prev, best, when, starts)
             if state[0] == "walk":
                 ridden = state[2]
                 for route, direction, _, _ in self.edges.get(station, []):
@@ -185,7 +231,7 @@ class Planner:
 
     def options(
         self,
-        origin: str,
+        origin: str | Mapping[str, int],
         destination: str,
         when: datetime,
         *,
@@ -225,6 +271,7 @@ class Planner:
         prev: dict[tuple, tuple],  # type: ignore[type-arg]
         best: dict[tuple, int],  # type: ignore[type-arg]
         when: datetime,
+        starts: Mapping[tuple, int],  # type: ignore[type-arg]
     ) -> Itinerary:
         path = [goal]
         while path[-1] in prev:
@@ -232,6 +279,8 @@ class Planner:
         path.reverse()
 
         steps: list[Step] = []
+        if starts.get(path[0]):  # started with a walk from the rider's location
+            steps.append(WalkStep(HERE, path[0][1], starts[path[0]]))
         i = 0
         while i < len(path) - 1:
             here, nxt = path[i], path[i + 1]
@@ -242,13 +291,15 @@ class Planner:
                 route, direction = nxt[2], nxt[3]
                 wait = self.expected_wait(route, direction, when) or 0
                 stops = [nxt[1]]
+                offsets = [0]
                 ride_s = 0
                 j = i + 1
                 while j + 1 < len(path) and path[j + 1][0] == "ride":
                     ride_s += best[path[j + 1]] - best[path[j]]
                     stops.append(path[j + 1][1])
+                    offsets.append(ride_s)
                     j += 1
-                steps.append(RideStep(route, direction, tuple(stops), wait, ride_s))
+                steps.append(RideStep(route, direction, tuple(stops), wait, ride_s, tuple(offsets)))
                 i = j
             else:  # getting off: ride -> walk, no time
                 i += 1

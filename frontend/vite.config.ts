@@ -16,6 +16,8 @@ export default defineConfig({
   base: process.env.BASE_PATH ?? "/",
   plugins: [preconnectApi()],
   server: {
+    // The schedule data lives in backend/app/data; the offline planner imports it.
+    fs: { allow: [".."] },
     // In dev, send /api calls to the FastAPI server so no CORS setup is needed.
     proxy: { "/api": "http://127.0.0.1:8000", "/health": "http://127.0.0.1:8000" },
   },

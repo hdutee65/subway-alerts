@@ -11,7 +11,10 @@ export interface MockState {
 }
 
 /** Serve recorded API responses and keep a tiny in-memory list of commutes. */
-export async function mockApi(page: Page, opts: { withCommute?: boolean } = {}): Promise<MockState> {
+export async function mockApi(
+  page: Page,
+  opts: { withCommute?: boolean; noSignal?: boolean } = {},
+): Promise<MockState> {
   const state: MockState = { commutes: opts.withCommute ? [{ ...commute, id: 1 }] : [], created: [] };
   if (opts.withCommute) {
     await page.addInitScript(() => localStorage.setItem("subway-alerts:token", "test-token"));
@@ -23,9 +26,15 @@ export async function mockApi(page: Page, opts: { withCommute?: boolean } = {}):
     const req = route.request();
     const path = new URL(req.url()).pathname.replace(/^.*\/api\//, "/api/");
     const method = req.method();
+    if (opts.noSignal) return route.abort("internetdisconnected"); // like being in a tunnel
     if (path === "/api/status") return json(route, { ...status, feed_timestamp: Math.floor(Date.now() / 1000) - 30 });
     if (path === "/api/stations") return json(route, stations);
-    if (path === "/api/plan") return json(route, plan);
+    if (path === "/api/plan") {
+      // Recorded at a fixed time; move it to now so the stop countdowns read like a live trip.
+      const shift = Math.floor(Date.now() / 1000) - plan.generated_at;
+      const options = plan.options.map((o) => ({ ...o, arrive_at: o.arrive_at + shift }));
+      return json(route, { ...plan, generated_at: plan.generated_at + shift, options });
+    }
     if (path === "/api/meta") return json(route, { vapid_public_key: "", push_enabled: false });
     if (path === "/api/visit") return route.fulfill({ status: 204 });
     if (path === "/api/stats") return json(route, { visits_today: 1, visits_total: 1, days_counted: 1 });

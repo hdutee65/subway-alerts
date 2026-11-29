@@ -93,6 +93,9 @@ export interface NotificationOut {
 export interface PlanStop {
   id: string;
   name: string;
+  lat: number;
+  lon: number;
+  offset_s: number; // ride steps: seconds after the train leaves the first stop
 }
 
 export interface PlanStep {
@@ -108,6 +111,7 @@ export interface PlanStep {
   alerts: AlertOut[];
   from_name: string | null;
   to_name: string | null;
+  to_id: string | null;
 }
 
 export interface PlanOption {
@@ -123,6 +127,7 @@ export interface PlanResponse {
   to_name: string;
   generated_at: number;
   options: PlanOption[];
+  offline?: boolean; // planned on the phone from the schedule (no signal)
 }
 
 export interface Meta {
@@ -220,8 +225,11 @@ export const api = {
   meta: () => request<Meta>("/api/meta"),
   status: () => request<StatusResponse>("/api/status"),
   stations: () => request<StationsResponse>("/api/stations"),
-  plan: (from: string, to: string) =>
-    request<PlanResponse>(`/api/plan?${new URLSearchParams({ from, to }).toString()}`),
+  plan: (from: string | { lat: number; lon: number }, to: string, signal?: AbortSignal) => {
+    const where: Record<string, string> =
+      typeof from === "string" ? { from } : { lat: from.lat.toFixed(5), lon: from.lon.toFixed(5) };
+    return request<PlanResponse>(`/api/plan?${new URLSearchParams({ ...where, to }).toString()}`, { signal });
+  },
   commutes: () => request<Commute[]>("/api/commutes", {}, true),
   createCommute: (c: CommuteIn) => request<Commute>("/api/commutes", { method: "POST", ...json(c) }, true),
   updateCommute: (id: number, c: CommuteIn) =>

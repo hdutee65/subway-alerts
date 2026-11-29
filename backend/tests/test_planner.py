@@ -9,7 +9,7 @@ import pytest
 
 from app.mta.alerts import Alert, InformedEntity
 from app.mta.static import StaticData
-from app.planner import PlanError, Planner, RideStep, WalkStep, alert_constraints
+from app.planner import HERE, PlanError, Planner, RideStep, WalkStep, alert_constraints, distance_m
 
 NY = ZoneInfo("America/New_York")
 WEEKDAY_RUSH = datetime(2026, 12, 1, 8, 30, tzinfo=NY)  # a Tuesday
@@ -29,6 +29,13 @@ def test_direct_trip_needs_no_transfer(planner: Planner, static: StaticData) -> 
     assert static.station_name(ride.stops[0]) == "Jay St-MetroTech"
     assert static.station_name(ride.stops[-1]) == "W 4 St-Wash Sq"
     assert 8 * 60 <= it.total_s <= 25 * 60
+
+
+def test_stop_offsets_add_up_to_the_ride(planner: Planner) -> None:
+    ride = planner.plan("A41", "A32", WEEKDAY_RUSH).rides[0]
+    assert len(ride.offsets) == len(ride.stops)
+    assert ride.offsets[0] == 0 and ride.offsets[-1] == ride.ride_s
+    assert list(ride.offsets) == sorted(ride.offsets)
 
 
 def test_total_is_waits_rides_and_walks(planner: Planner) -> None:
@@ -118,3 +125,45 @@ def test_delays_steer_to_another_line(planner: Planner) -> None:
     usual = planner.plan("A41", "A32", WEEKDAY_RUSH).signature[0]
     _, slow = alert_constraints([alert("Delays", InformedEntity(usual))], now=100)
     assert planner.plan("A41", "A32", WEEKDAY_RUSH, delayed=slow).signature[0] != usual
+
+
+# -- starting from a GPS position ---------------------------------------------------------
+
+BEDFORD_AV_CORNER = (40.7180, -73.9580)  # Bedford Av & N 7 St, about 120 m from the L
+
+
+def test_distance_is_about_right() -> None:
+    # Jay St-MetroTech to W 4 St is roughly 4.6 km as the crow flies.
+    assert 4400 < distance_m(40.692338, -73.987342, 40.732338, -74.000495) < 4800
+
+
+def test_nearby_stations_come_with_walking_times(planner: Planner) -> None:
+    near = planner.nearby(*BEDFORD_AV_CORNER)
+    assert min(near, key=near.__getitem__) == "L08"
+    assert 60 <= near["L08"] <= 4 * 60
+    assert all(secs <= 25 * 60 for secs in near.values())
+
+
+def test_plan_from_location_starts_with_a_walk(planner: Planner) -> None:
+    it = planner.plan(planner.nearby(*BEDFORD_AV_CORNER), "A24", WEEKDAY_RUSH)
+    walk = it.steps[0]
+    assert isinstance(walk, WalkStep) and walk.from_station == HERE
+    assert walk.to_station == it.rides[0].stops[0]
+    assert it.rides[0].route == "L"
+    assert it.total_s == sum(s.wait_s + s.ride_s if isinstance(s, RideStep) else s.walk_s for s in it.steps)
+
+
+def test_a_farther_station_can_win(planner: Planner) -> None:
+    # Pretend the closest station is a long way off: the search should start elsewhere.
+    it = planner.plan({"L08": 30 * 60, "L10": 8 * 60}, "L03", WEEKDAY_RUSH)
+    assert it.steps[0] == WalkStep(HERE, "L10", 8 * 60)
+
+
+def test_destination_within_walking_distance(planner: Planner) -> None:
+    it = planner.plan({"L08": 200}, "L08", WEEKDAY_RUSH)
+    assert it.rides == [] and it.total_s == 200
+
+
+def test_far_from_the_subway(planner: Planner) -> None:
+    with pytest.raises(PlanError):
+        planner.nearby(40.45, -74.25)  # southern Staten Island, no subway stations nearby

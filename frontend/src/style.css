@@ -100,7 +100,6 @@ nav a[aria-current="page"] { color: var(--accent); font-weight: 600; }
   font-weight: 700;
   flex: none;
   vertical-align: middle;
-  font-family: Helvetica, Arial, sans-serif;
 }
 .bullet-sm { width: 1.35em; height: 1.35em; font-size: 0.8em; margin: 0 0.1em; }
 .bullet-md { width: 32px; height: 32px; font-size: 18px; }
@@ -334,7 +333,6 @@ dialog.sheet::backdrop { background: rgb(0 0 0 / 0.45); }
     radial-gradient(120% 140% at 100% 0%, color-mix(in srgb, var(--to) 55%, transparent), transparent 60%),
     radial-gradient(120% 140% at 0% 100%, color-mix(in srgb, var(--from) 45%, transparent), transparent 55%),
     #0b0d10;
-  font-family: Helvetica, Arial, sans-serif;
 }
 .trip-hero::after { content: ""; position: absolute; inset: auto 0 0 0; height: 5px; background: linear-gradient(90deg, var(--from), var(--to)); }
 .trip-hero-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
@@ -393,17 +391,16 @@ dialog.sheet::backdrop { background: rgb(0 0 0 / 0.45); }
 .tm-mid .tm-body { padding: 3px 0; }
 .tm-mid-name { font-size: 0.9rem; color: var(--muted); }
 .tm-name { font-size: 1.05rem; padding-top: 3px; }
-/* NYC station sign: black, white Helvetica, a thin white line across the top. */
+/* Station name at each end of the trip: a dark label edged in the line's color. */
 .tm-sign {
-  font-family: Helvetica, Arial, sans-serif;
   font-size: 1.05rem;
-  background: #111;
+  font-weight: 800;
+  background: color-mix(in srgb, #0b0d10 86%, var(--line));
   color: #fff;
-  padding: 6px 10px 5px;
-  border-radius: 4px;
-  border-top: 2px solid #fff;
-  box-shadow: inset 0 2px 0 #111, 0 2px 8px rgb(0 0 0 / 0.25);
-  letter-spacing: 0.01em;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border-left: 6px solid var(--line);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.2);
 }
 .tm-instruction { color: var(--muted); }
 .tm-chip {
@@ -433,3 +430,94 @@ dialog.sheet::backdrop { background: rgb(0 0 0 / 0.45); }
   .tm-train { animation: none; top: calc(50% - 13px); }
   .live-dot { animation: none; }
 }
+
+/* --- location and walking compass ----------------------------------------------------- */
+.from-row { display: flex; gap: 8px; }
+.locate {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--accent);
+  font: inherit;
+  font-size: 1.4rem;
+  cursor: pointer;
+}
+.locate:disabled { opacity: 0.6; }
+.locate:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
+.near:empty { display: none; }
+.near { margin: 0; }
+.offline-note {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  border-color: var(--accent);
+}
+.compass-guide { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; padding: 14px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--border); }
+.cg-turn { font-weight: 800; font-size: 1.1rem; color: var(--accent); }
+.cg-turn:empty { display: none; }
+.cg-progress { display: block; height: 8px; border-radius: 999px; background: var(--bg); overflow: hidden; }
+.cg-progress-fill { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--accent); transition: width 0.4s ease-out; }
+.cg-arrived .cg-progress-fill { background: var(--good); }
+.cg-pace { font-weight: 700; font-variant-numeric: tabular-nums; }
+.cg-pace:empty { display: none; }
+.cg-pace[data-tone="good"] { color: var(--good); }
+.cg-pace[data-tone="tight"] { color: var(--delays); }
+.cg-pace[data-tone="late"] { color: var(--suspended); }
+.cg-then { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.cg-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cg-note { margin: 0; }
+.cg-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.cg-title { font-size: 1.05rem; }
+.cg-title:empty { display: none; }
+.cg-detail { font-variant-numeric: tabular-nums; }
+.btn-small { min-height: 36px; padding: 4px 12px; font-size: 0.9rem; align-self: flex-start; }
+@media (prefers-reduced-motion: reduce) {
+}
+
+/* --- walks you can open, and stop countdowns --------------------------------------------- */
+.tm-walkbox { width: 100%; }
+.tm-walkbox > summary { list-style: none; cursor: pointer; }
+.tm-walkbox > summary::-webkit-details-marker { display: none; }
+.tm-walk-chip { color: var(--text); }
+.tm-walk-chip:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.tm-caret::after { content: "▾"; display: inline-block; transition: transform 0.2s; }
+.tm-walkbox[open] .tm-caret::after { transform: rotate(180deg); }
+.walk-steps { margin: 8px 0 0; padding: 10px 12px 10px 30px; display: grid; gap: 6px; font-size: 0.92rem; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+.walk-steps li { padding-left: 2px; }
+.tm-time { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.15; }
+.tm-mid .tm-time { font-weight: 600; font-size: 0.78rem; color: var(--muted); padding-top: 5px; }
+.tm-eta { font-size: 0.72rem; font-weight: 700; color: var(--accent); white-space: nowrap; }
+.tm-eta:empty { display: none; }
+.tm-passed .tm-body, .tm-passed .tm-time { opacity: 0.45; }
+@media (prefers-reduced-motion: reduce) {
+  .cg-progress-fill, .tm-caret::after { transition: none; }
+}
+
+/* --- walking map ------------------------------------------------------------------------- */
+.walk-map { display: block; width: 100%; max-width: 420px; height: auto; margin-top: 8px; font-family: inherit; }
+.wm-bg { fill: color-mix(in srgb, var(--accent) 6%, var(--surface)); stroke: var(--border); }
+.wm-rings circle { fill: none; stroke: color-mix(in srgb, var(--muted) 35%, transparent); stroke-dasharray: 2 5; }
+.wm-stations circle { fill: var(--surface); stroke: var(--muted); stroke-width: 2; }
+.wm-stations text { font-size: 9px; fill: var(--muted); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; }
+.wm-path { stroke: var(--accent); stroke-width: 4; stroke-linecap: round; stroke-dasharray: 2 9; animation: wm-march 1s linear infinite; }
+.wm-goal-halo { fill: color-mix(in srgb, var(--good) 25%, transparent); animation: wm-pulse 1.8s ease-out infinite; }
+.wm-goal-dot { fill: var(--good); stroke: var(--surface); stroke-width: 3; }
+.wm-goal-label { font-size: 12px; font-weight: 800; fill: var(--text); paint-order: stroke; stroke: var(--surface); stroke-width: 4px; }
+.wm-me-dot { fill: var(--accent); stroke: #fff; stroke-width: 3; }
+.wm-me-station .wm-me-dot { fill: var(--muted); }
+.wm-cone { fill: color-mix(in srgb, var(--accent) 22%, transparent); }
+.wm-north circle { fill: var(--surface); stroke: var(--border); }
+.wm-north path { fill: var(--suspended); }
+.wm-north text { font-size: 9px; font-weight: 800; fill: var(--muted); }
+.wm-scale line { stroke: var(--text); stroke-width: 3; stroke-linecap: round; }
+.wm-scale text { font-size: 10px; fill: var(--text); font-weight: 600; }
+@keyframes wm-march { to { stroke-dashoffset: -11; } }
+@keyframes wm-pulse { 0% { r: 9; opacity: 0.9; } 100% { r: 22; opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .wm-path, .wm-goal-halo { animation: none; }
+}
+/* The walk from your location gets the full width of the card for its map. */
+.trip-map > li.tm-walk-here { grid-template-columns: 1fr; }
+.tm-walk-here .tm-time, .tm-walk-here .tm-rail { display: none; }
+.tm-walk-here .tm-body { padding: 4px 0 14px 8px; }

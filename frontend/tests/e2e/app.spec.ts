@@ -74,12 +74,14 @@ test("no horizontal scrolling on any screen", async ({ page }) => {
 test("plan a trip and save it as a commute", async ({ page }) => {
   const state = await mockApi(page);
   await page.goto("./#plan");
-  await page.getByLabel("From").fill("Bedford Av (L)");
-  await page.getByLabel("To").fill("Grand Central-42 St (4 5 6)");
+  await page.getByLabel("From", { exact: true }).fill("Bedford Av (L)");
+  await page.getByLabel("To", { exact: true }).fill("Grand Central-42 St (4 5 6)");
   await page.getByRole("button", { name: "Find the fastest route" }).click();
 
   const trip = page.getByRole("article");
   await expect(trip.getByText("Change platforms · 3 min")).toBeVisible();
+  await trip.getByText("Change platforms · 3 min").click(); // opens the transfer directions
+  await expect(trip.getByText(/Follow the signs for the/)).toBeVisible();
   await expect(trip.getByText("You've arrived")).toBeVisible();
   await expect(page).toHaveURL(/#plan\?from=L08&to=631$/);
 
@@ -95,4 +97,72 @@ test("plan a trip and save it as a commute", async ({ page }) => {
       ],
     }),
   ]);
+});
+
+test("plans a trip on the phone when there is no signal", async ({ page }) => {
+  await mockApi(page, { noSignal: true });
+  await page.goto("./#plan");
+  await page.getByLabel("From", { exact: true }).fill("Bedford Av (L)");
+  await page.getByLabel("To", { exact: true }).fill("Grand Central-42 St (4 5 6)");
+  await page.getByRole("button", { name: "Find the fastest route" }).click();
+
+  await expect(page.getByText(/No signal, so this route was planned on your phone/)).toBeVisible();
+  const trip = page.getByRole("article");
+  await expect(trip.locator(".tm-origin")).toContainText("Bedford Av");
+  await expect(trip.getByText(/wait \(schedule\)/).first()).toBeVisible();
+  await expect(trip.getByText("You've arrived")).toBeVisible();
+});
+
+test("starts from your location and points the way to the station", async ({ page, context }) => {
+  await context.grantPermissions(["geolocation"]);
+  await context.setGeolocation({ latitude: 40.718, longitude: -73.958 }); // a block from Bedford Av
+  await mockApi(page, { noSignal: true });
+  await page.goto("./#plan");
+  await page.getByLabel("To", { exact: true }).fill("59 St-Columbus Circle (A C B D)");
+  await page.getByRole("button", { name: "Start from my location" }).click();
+
+  await expect(page.getByLabel("From", { exact: true })).toHaveValue("📍 My location");
+  await expect(page.getByText(/You're near Bedford Av/)).toBeVisible();
+  const guide = page.locator(".compass-guide");
+  await expect(guide).toContainText(/Head (north|south|east|west)/);
+  await expect(guide).toContainText(/\d+ m · about \d+ min · there by/);
+  await expect(guide).toContainText(/Train at .* (to spare|keep moving|next one)/);
+  await expect(page.getByText(/Walk to Bedford Av · \d+ min/)).toBeVisible();
+  // Every stop shows a countdown.
+  await expect(page.locator(".tm-eta").first()).toHaveText(/in \d+ min|now/);
+  await expect(page).toHaveURL(/#plan$/); // the location never goes in the URL
+});
+
+test.describe("with the service worker", () => {
+  test.use({ serviceWorkers: "allow" });
+
+  test("works offline after one visit", async ({ page, context, browserName }) => {
+    test.skip(browserName !== "chromium", "service worker checks run in Chromium");
+    await mockApi(page);
+    await page.goto("./#plan");
+    // Wait for the service worker to keep a copy of the app and the schedule data.
+    await expect
+      .poll(
+        () =>
+          page.evaluate(async () => {
+            const keys = await caches.keys();
+            const cache = keys[0] ? await caches.open(keys[0]) : null;
+            const urls = cache ? (await cache.keys()).map((r) => r.url) : [];
+            return (
+              urls.some((u) => u.includes("subway-") && u.endsWith(".json")) && urls.some((u) => u.endsWith(".js"))
+            );
+          }),
+        { timeout: 15_000 },
+      )
+      .toBe(true);
+
+    await context.setOffline(true);
+    await page.reload();
+    await page.getByLabel("From", { exact: true }).fill("Bedford Av (L)");
+    await page.getByLabel("To", { exact: true }).fill("Grand Central-42 St (4 5 6)");
+    await page.getByRole("button", { name: "Find the fastest route" }).click();
+    await expect(page.getByText(/No signal/)).toBeVisible();
+    await expect(page.getByRole("article").getByText("You've arrived")).toBeVisible();
+    await context.setOffline(false);
+  });
 });

@@ -163,6 +163,9 @@ class StatsOut(BaseModel):
 class PlanStopOut(BaseModel):
     id: str
     name: str
+    lat: float
+    lon: float
+    offset_s: int = 0  # ride steps: seconds after the train leaves the first stop
 
 
 class PlanStepOut(BaseModel):
@@ -176,8 +179,9 @@ class PlanStepOut(BaseModel):
     live: bool = False  # wait_minutes comes from live arrivals, not the schedule
     next_trains: list[int] = Field(default_factory=list)  # minutes until the next few trains
     alerts: list[AlertOut] = Field(default_factory=list)
-    from_name: str | None = None  # walk steps
+    from_name: str | None = None  # walk steps; "Your location" for the walk to the first station
     to_name: str | None = None
+    to_id: str | None = None
 
 
 class PlanOptionOut(BaseModel):

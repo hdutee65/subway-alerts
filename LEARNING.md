@@ -174,10 +174,25 @@ Injecting dependencies (`create_app(settings, http=..., pusher=...)`) is what ma
 - *Why not A\*?* It would need an admissible heuristic (straight-line distance ÷ the fastest train speed). The graph is small enough that plain Dijkstra is fast, and simpler to explain and test.
 - *Why are only the first wait's times live?* Predictions for a train you'd catch 20 minutes from now are unreliable and would need matching trips across feeds; scheduled headways are an honest estimate there.
 
-## 15. What I'd do next
+## 15. Offline, location, and walking directions
+
+**Starting from where you are.** `Planner.nearby(lat, lon)` takes up to 6 stations within 1.2 km (or just the closest, up to 3 km) and estimates the walk as straight-line distance (haversine) × 1.3 for street detours ÷ 1.25 m/s. The search becomes *multi-source*: every nearby station goes into the heap with its walking time as its starting cost, so a station 6 minutes away on an express line can beat one 2 minutes away on a local. Nothing else in Dijkstra changes. The position is sent once for that search, never stored or logged, and never put in the URL.
+
+**Offline.** Most of the subway has no signal, so the planner also runs in the browser. `frontend/src/offline/planner.ts` is a line-by-line port of `planner.py` over the same 90 KB `subway.json` (a build asset the service worker keeps). To keep the two from drifting, `backend/scripts/planner_parity.py` writes the Python planner's answers for 27 trips (3 times of day, stations and GPS starts) to a fixture, and a Vitest test checks the TypeScript planner gets the same totals. When the API can't be reached (network error or 8 s timeout, not a real 4xx answer) the app plans on the phone and says so. After one visit with signal, the service worker has every file the page loaded, so the app opens and plans in airplane mode. A Playwright test checks exactly that with `context.setOffline(true)`.
+
+**Walking guide.** From your location the walk opens on a small SVG map drawn from station coordinates (no map tiles, so it works offline and depends on no map company): you, the station, nearby stations, distance rings, a scale bar and north. `watchPosition` moves you; with the compass on (`deviceorientation`, which iPhone gates behind a permission prompt) the map turns so up is the way you face, and the text says "Bear left" / "Turn right" from the angle between your heading and the bearing to the station. It also compares when you'll reach the platform with when the planned train leaves ("4 min to spare" / "Tight: keep moving"). Honest limits: it points at the middle of the station and draws no streets.
+
+**Stops and countdowns.** The planner already knew each hop's time, so ride steps now carry `offset_s` per stop. The strip map shows a clock time at every stop and a countdown ("in 6 min") that updates every 15 s and dims stops you've passed.
+
+**Likely questions**
+- *Why port instead of compiling Python to WebAssembly (Pyodide)?* Pyodide is several MB; the port is 10 KB and the parity test keeps it honest.
+- *Why straight line × 1.3?* Manhattan's grid makes walking distance about 1.27× the straight line on average. Real walking routes need street data (OpenStreetMap) and a second graph, which is a good next step.
+
+## 16. What I'd do next
 
 - Alembic migrations instead of `create_all`.
 - Email as a fallback channel for browsers without push (free tier of Resend or similar).
 - Per-station headways for a sharper long-wait rule.
 - Show elevator outages for accessibility (a separate MTA feed).
 - Structured logs and an uptime check on `/health`.
+- Real street-level walking routes and station entrances (MTA publishes entrance locations; OpenStreetMap has streets).

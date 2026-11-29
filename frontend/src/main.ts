@@ -2,6 +2,7 @@ import "./style.css";
 import { countVisit } from "./api";
 import { setRoutes } from "./bullets";
 import { clear } from "./dom";
+import { localPlanner } from "./offline/data";
 import { renderCommutes } from "./views/commutes";
 import { renderPlan } from "./views/plan";
 import { stations } from "./views/editor";
@@ -44,4 +45,20 @@ stations()
 
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => undefined);
+  // Once the app is idle, fetch the schedule data and ask the service worker to keep a
+  // copy of every file this page loaded, so the app and the planner work offline.
+  window.addEventListener("load", () => {
+    setTimeout(() => {
+      void localPlanner()
+        .catch(() => undefined)
+        .then(() => navigator.serviceWorker.ready)
+        .then((reg) => {
+          const urls = performance
+            .getEntriesByType("resource")
+            .map((e) => e.name)
+            .filter((u) => u.startsWith(location.origin));
+          reg.active?.postMessage({ type: "cache", urls: [location.href.split("#")[0], ...urls] });
+        });
+    }, 2000);
+  });
 }

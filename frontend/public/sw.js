@@ -1,6 +1,8 @@
 // Service worker: shows pushes, opens the app when a notification is tapped, and keeps
-// the app shell available offline (network first, so new deploys show up right away).
-const CACHE = "subway-alerts-v1";
+// the app available offline (network first, so new deploys show up right away).
+// The page sends the list of files it loaded (scripts, styles, the schedule data), so
+// after one visit with signal the whole app, trip planner included, works underground.
+const CACHE = "subway-alerts-v2";
 const SHELL = ["./", "./index.html", "./manifest.webmanifest", "./icon.svg", "./icon-192.png"];
 
 self.addEventListener("install", (event) => {
@@ -13,6 +15,22 @@ self.addEventListener("activate", (event) => {
       .keys()
       .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
+  );
+});
+
+self.addEventListener("message", (event) => {
+  if (event.data?.type !== "cache" || !Array.isArray(event.data.urls)) return;
+  const urls = event.data.urls.filter((u) => {
+    try {
+      return new URL(u).origin === self.location.origin && !new URL(u).pathname.includes("/api/");
+    } catch {
+      return false;
+    }
+  });
+  event.waitUntil(
+    caches.open(CACHE).then((c) =>
+      Promise.all(urls.map((u) => c.match(u).then((hit) => hit || c.add(u).catch(() => undefined)))),
+    ),
   );
 });
 
@@ -29,7 +47,12 @@ self.addEventListener("fetch", (event) => {
         }
         return resp;
       })
-      .catch(() => caches.match(event.request).then((hit) => hit || caches.match("./index.html"))),
+      .catch(() =>
+        caches
+          .match(event.request, { ignoreSearch: true, ignoreVary: true })
+          .then((hit) => hit || (event.request.mode === "navigate" ? caches.match("./index.html") : undefined))
+          .then((hit) => hit || Response.error()),
+      ),
   );
 });
 
