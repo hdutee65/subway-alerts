@@ -160,6 +160,13 @@ class StatsOut(BaseModel):
     days_counted: int
 
 
+class PlaceOut(BaseModel):
+    name: str
+    detail: str  # neighborhood or town, to tell apart places with the same name
+    lat: float
+    lon: float
+
+
 class PlanStopOut(BaseModel):
     id: str
     name: str

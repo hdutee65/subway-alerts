@@ -12,7 +12,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from app.mta.static import load_static
-from app.planner import Planner
+from app.planner import PLACE_LIMIT_M, Planner
 
 NY = ZoneInfo("America/New_York")
 OUT = Path(__file__).resolve().parents[2] / "frontend/tests/unit/fixtures/planner-parity.json"
@@ -32,6 +32,8 @@ TRIPS = [
     ("H11", "J27"),  # Far Rockaway -> Broadway Junction
 ]
 LOCATIONS = [((40.7180, -73.9580), "A24"), ((40.7527, -73.9772), "A41")]
+# Typed places at both ends: Barclays Center -> Empire State Building, Elmont -> Jay St.
+PLACES = [((40.6825, -73.9753), (40.7484, -73.9857)), ((40.7076, -73.7093), (40.692338, -73.987342))]
 
 
 def main() -> None:
@@ -57,6 +59,21 @@ def main() -> None:
                     "lat": lat,
                     "lon": lon,
                     "to": dest,
+                    "when": when.isoformat(),
+                    "label": label,
+                    "totals": [o.total_s for o in opts],
+                    "best_transfers": opts[0].transfers,
+                }
+            )
+        for (lat, lon), (to_lat, to_lon) in PLACES:
+            start, end = planner.nearby(lat, lon, PLACE_LIMIT_M), planner.nearby(to_lat, to_lon, PLACE_LIMIT_M)
+            opts = planner.options(start, end, when)
+            cases.append(
+                {
+                    "lat": lat,
+                    "lon": lon,
+                    "to_lat": to_lat,
+                    "to_lon": to_lon,
                     "when": when.isoformat(),
                     "label": label,
                     "totals": [o.total_s for o in opts],

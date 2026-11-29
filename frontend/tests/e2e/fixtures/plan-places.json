@@ -1,0 +1,185 @@
+{
+ "from_name": "Barclays Center",
+ "to_name": "Empire State Building",
+ "generated_at": 1795983325,
+ "options": [
+  {
+   "total_minutes": 30,
+   "arrive_at": 1795985120,
+   "transfers": 0,
+   "worst_severity": 0,
+   "steps": [
+    {
+     "kind": "walk",
+     "minutes": 4,
+     "route": null,
+     "direction": null,
+     "toward": null,
+     "stops": [],
+     "wait_minutes": 0,
+     "live": false,
+     "next_trains": [],
+     "alerts": [],
+     "from_name": "Barclays Center",
+     "to_name": "Atlantic Av-Barclays Ctr",
+     "to_id": "D24"
+    },
+    {
+     "kind": "ride",
+     "minutes": 18,
+     "route": "Q",
+     "direction": "N",
+     "toward": "96 St",
+     "stops": [
+      {
+       "id": "D24",
+       "name": "Atlantic Av-Barclays Ctr",
+       "lat": 40.68446,
+       "lon": -73.97689,
+       "offset_s": 0
+      },
+      {
+       "id": "R30",
+       "name": "DeKalb Av",
+       "lat": 40.690635,
+       "lon": -73.981824,
+       "offset_s": 90
+      },
+      {
+       "id": "Q01",
+       "name": "Canal St",
+       "lat": 40.718383,
+       "lon": -74.00046,
+       "offset_s": 570
+      },
+      {
+       "id": "R20",
+       "name": "14 St-Union Sq",
+       "lat": 40.735736,
+       "lon": -73.990568,
+       "offset_s": 810
+      },
+      {
+       "id": "R17",
+       "name": "34 St-Herald Sq",
+       "lat": 40.749567,
+       "lon": -73.98795,
+       "offset_s": 1050
+      }
+     ],
+     "wait_minutes": 4,
+     "live": false,
+     "next_trains": [],
+     "alerts": [],
+     "from_name": null,
+     "to_name": null,
+     "to_id": null
+    },
+    {
+     "kind": "walk",
+     "minutes": 4,
+     "route": null,
+     "direction": null,
+     "toward": null,
+     "stops": [],
+     "wait_minutes": 0,
+     "live": false,
+     "next_trains": [],
+     "alerts": [],
+     "from_name": "34 St-Herald Sq",
+     "to_name": "Empire State Building",
+     "to_id": null
+    }
+   ]
+  },
+  {
+   "total_minutes": 34,
+   "arrive_at": 1795985342,
+   "transfers": 0,
+   "worst_severity": 0,
+   "steps": [
+    {
+     "kind": "walk",
+     "minutes": 6,
+     "route": null,
+     "direction": null,
+     "toward": null,
+     "stops": [],
+     "wait_minutes": 0,
+     "live": false,
+     "next_trains": [],
+     "alerts": [],
+     "from_name": "Barclays Center",
+     "to_name": "Atlantic Av-Barclays Ctr",
+     "to_id": "R31"
+    },
+    {
+     "kind": "ride",
+     "minutes": 18,
+     "route": "D",
+     "direction": "N",
+     "toward": "Norwood-205 St",
+     "stops": [
+      {
+       "id": "R31",
+       "name": "Atlantic Av-Barclays Ctr",
+       "lat": 40.683666,
+       "lon": -73.97881,
+       "offset_s": 0
+      },
+      {
+       "id": "D22",
+       "name": "Grand St",
+       "lat": 40.718267,
+       "lon": -73.993753,
+       "offset_s": 660
+      },
+      {
+       "id": "D21",
+       "name": "Broadway-Lafayette St",
+       "lat": 40.725297,
+       "lon": -73.996204,
+       "offset_s": 780
+      },
+      {
+       "id": "D20",
+       "name": "W 4 St-Wash Sq",
+       "lat": 40.732338,
+       "lon": -74.000495,
+       "offset_s": 900
+      },
+      {
+       "id": "D17",
+       "name": "34 St-Herald Sq",
+       "lat": 40.749719,
+       "lon": -73.987823,
+       "offset_s": 1080
+      }
+     ],
+     "wait_minutes": 6,
+     "live": false,
+     "next_trains": [],
+     "alerts": [],
+     "from_name": null,
+     "to_name": null,
+     "to_id": null
+    },
+    {
+     "kind": "walk",
+     "minutes": 4,
+     "route": null,
+     "direction": null,
+     "toward": null,
+     "stops": [],
+     "wait_minutes": 0,
+     "live": false,
+     "next_trains": [],
+     "alerts": [],
+     "from_name": "34 St-Herald Sq",
+     "to_name": "Empire State Building",
+     "to_id": null
+    }
+   ]
+  }
+ ]
+}

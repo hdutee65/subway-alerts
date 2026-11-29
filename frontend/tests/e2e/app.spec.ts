@@ -133,6 +133,39 @@ test("starts from your location and points the way to the station", async ({ pag
   await expect(page).toHaveURL(/#plan$/); // the location never goes in the URL
 });
 
+test("plans between any two places, not just stations", async ({ page }) => {
+  await mockApi(page);
+  await page.goto("./#plan");
+  const from = page.getByLabel("From", { exact: true });
+  await from.fill("Barclays");
+  // Stations come first, then addresses and landmarks.
+  const options = page.getByRole("option");
+  await expect(options.first()).toContainText("Atlantic Av-Barclays Ctr");
+  await page.getByRole("option", { name: /Barclays Center 620 Atlantic/ }).click();
+  await expect(from).toHaveValue("Barclays Center");
+
+  // Typed without picking a suggestion: the best match is used.
+  await page.getByLabel("To", { exact: true }).fill("Empire State");
+  await page.getByRole("button", { name: "Find the fastest route" }).click();
+
+  const map = page.locator(".trip-map");
+  await expect(map).toContainText("Start here");
+  await expect(page.getByText(/Walk to Atlantic Av-Barclays Ctr · \d+ min/)).toBeVisible();
+  await expect(map.locator(".tm-destination")).toContainText("Empire State Building");
+  await expect(map.locator(".tm-destination")).toContainText("You've arrived");
+  const lastWalk = page.locator(".tm-walkbox").last();
+  await lastWalk.locator("summary").click();
+  await expect(lastWalk).toContainText(/Leave 34 St-Herald Sq and head (north|south|east|west)/);
+  await expect(page).toHaveURL(/#plan$/); // addresses stay out of the URL
+});
+
+test("suggests stations as you type", async ({ page }) => {
+  await mockApi(page);
+  await page.goto("./#plan");
+  await page.getByLabel("To", { exact: true }).fill("bedford");
+  await expect(page.getByRole("option").first()).toContainText("Bedford Av (L)");
+});
+
 test.describe("with the service worker", () => {
   test.use({ serviceWorkers: "allow" });
 

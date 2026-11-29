@@ -9,7 +9,17 @@ import pytest
 
 from app.mta.alerts import Alert, InformedEntity
 from app.mta.static import StaticData
-from app.planner import HERE, PlanError, Planner, RideStep, WalkStep, alert_constraints, distance_m
+from app.planner import (
+    HERE,
+    PLACE_LIMIT_M,
+    THERE,
+    PlanError,
+    Planner,
+    RideStep,
+    WalkStep,
+    alert_constraints,
+    distance_m,
+)
 
 NY = ZoneInfo("America/New_York")
 WEEKDAY_RUSH = datetime(2026, 12, 1, 8, 30, tzinfo=NY)  # a Tuesday
@@ -167,3 +177,41 @@ def test_destination_within_walking_distance(planner: Planner) -> None:
 def test_far_from_the_subway(planner: Planner) -> None:
     with pytest.raises(PlanError):
         planner.nearby(40.45, -74.25)  # southern Staten Island, no subway stations nearby
+
+
+BARCLAYS_CENTER = (40.6825, -73.9753)
+EMPIRE_STATE = (40.7484, -73.9857)
+ELMONT = (40.7076, -73.7093)  # Nassau County, about 6 km from the nearest subway station
+
+
+def test_place_to_place_walks_at_both_ends(planner: Planner) -> None:
+    it = planner.plan(
+        planner.nearby(*BARCLAYS_CENTER, PLACE_LIMIT_M), planner.nearby(*EMPIRE_STATE, PLACE_LIMIT_M), WEEKDAY_RUSH
+    )
+    first, last = it.steps[0], it.steps[-1]
+    assert isinstance(first, WalkStep) and first.from_station == HERE
+    assert isinstance(last, WalkStep) and last.to_station == THERE
+    assert last.from_station == it.rides[-1].stops[-1]  # walk from where you got off
+    assert it.total_s == sum(s.wait_s + s.ride_s if isinstance(s, RideStep) else s.walk_s for s in it.steps)
+
+
+def test_destination_place_picks_the_best_exit(planner: Planner) -> None:
+    # Bedford Av (L08) is the first stop, but the place is a 1 min walk from Montrose Av
+    # (L10) and 10 min from Bedford: riding two more stops gets you to the door sooner.
+    it = planner.plan("L03", {"L08": 10 * 60, "L10": 60}, WEEKDAY_RUSH)
+    assert it.rides[-1].stops[-1] == "L10"
+    assert it.steps[-1] == WalkStep("L10", THERE, 60)
+
+
+def test_a_place_outside_the_city(planner: Planner) -> None:
+    with pytest.raises(PlanError):
+        planner.nearby(*ELMONT)  # too far to call "your location near the subway"
+    start = planner.nearby(*ELMONT, PLACE_LIMIT_M)  # but fine as a typed place
+    it = planner.plan(start, "A24", WEEKDAY_RUSH)
+    assert isinstance(it.steps[0], WalkStep) and it.steps[0].walk_s > 30 * 60
+
+
+def test_places_next_to_each_other_say_walk(planner: Planner) -> None:
+    near = planner.nearby(*BARCLAYS_CENTER, PLACE_LIMIT_M)
+    with pytest.raises(PlanError, match="walk"):
+        planner.options(near, near, WEEKDAY_RUSH)

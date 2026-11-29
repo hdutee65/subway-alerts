@@ -130,6 +130,17 @@ export interface PlanResponse {
   offline?: boolean; // planned on the phone from the schedule (no signal)
 }
 
+/** A searched address or landmark. */
+export interface Place {
+  name: string;
+  detail: string; // neighborhood or town
+  lat: number;
+  lon: number;
+}
+
+/** One end of a trip: a station id, or a point (a place if it has a name, else your location). */
+export type TripEnd = string | { lat: number; lon: number; name?: string };
+
 export interface Meta {
   vapid_public_key: string;
   push_enabled: boolean;
@@ -225,10 +236,25 @@ export const api = {
   meta: () => request<Meta>("/api/meta"),
   status: () => request<StatusResponse>("/api/status"),
   stations: () => request<StationsResponse>("/api/stations"),
-  plan: (from: string | { lat: number; lon: number }, to: string, signal?: AbortSignal) => {
-    const where: Record<string, string> =
-      typeof from === "string" ? { from } : { lat: from.lat.toFixed(5), lon: from.lon.toFixed(5) };
-    return request<PlanResponse>(`/api/plan?${new URLSearchParams({ ...where, to }).toString()}`, { signal });
+  /** Addresses and landmarks matching free text (see backend/app/places.py). */
+  places: (q: string, signal?: AbortSignal) =>
+    request<Place[]>(`/api/places?${new URLSearchParams({ q }).toString()}`, { signal }),
+  /** Each end is a station id, or a point: your location (no name) or a place (named). */
+  plan: (from: TripEnd, to: TripEnd, signal?: AbortSignal) => {
+    const params = new URLSearchParams();
+    if (typeof from === "string") params.set("from", from);
+    else {
+      params.set("lat", from.lat.toFixed(5));
+      params.set("lon", from.lon.toFixed(5));
+      if (from.name) params.set("from_label", from.name);
+    }
+    if (typeof to === "string") params.set("to", to);
+    else {
+      params.set("to_lat", to.lat.toFixed(5));
+      params.set("to_lon", to.lon.toFixed(5));
+      if (to.name) params.set("to_label", to.name);
+    }
+    return request<PlanResponse>(`/api/plan?${params.toString()}`, { signal });
   },
   commutes: () => request<Commute[]>("/api/commutes", {}, true),
   createCommute: (c: CommuteIn) => request<Commute>("/api/commutes", { method: "POST", ...json(c) }, true),

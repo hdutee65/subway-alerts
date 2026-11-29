@@ -5,6 +5,7 @@ import {
   type PlanStep,
   type PlanStop,
   type StationsResponse,
+  type TripEnd,
   api,
 } from "../api";
 import { bullet, routeColor, routeLabel } from "../bullets";
@@ -12,9 +13,10 @@ import { clear, h, toast } from "../dom";
 import { clockTime, minutesLabel, stationLabels } from "../format";
 import { haptic } from "../native";
 import { localPlanner, localStations } from "../offline/data";
-import { PlanError, bearing, distanceM } from "../offline/planner";
+import { PLACE_LIMIT_M, PlanError, bearing, distanceM } from "../offline/planner";
 import { loading, problem } from "./common";
 import { compassPoint, distanceLabel, walkGuide } from "./compass";
+import { matchStations, suggestions } from "./suggest";
 import { walkMap } from "./walkmap";
 import { openEditor, stations } from "./editor";
 import { alertCard } from "./status";
@@ -22,11 +24,15 @@ import { alertCard } from "./status";
 const LAST_TRIP = "subway-alerts:last-trip";
 const MY_LOCATION = "📍 My location";
 const API_TIMEOUT_MS = 8000;
+const LONG_WALK_MIN = 30; // a walk this long to or from a typed place gets a note
 
 interface Point {
   lat: number;
   lon: number;
 }
+/** A point with a name is a typed place; without one it's the phone's own location. */
+type NamedPoint = Point & { name?: string };
+const gps = (end: TripEnd): Point | null => (typeof end === "string" || end.name ? null : end);
 
 /** Ask the phone where it is. GPS works without a data connection. */
 function locate(): Promise<Point> {
@@ -55,7 +61,7 @@ function locate(): Promise<Point> {
  * from the schedule. Only network failures fall back: a real answer like "unknown
  * station" from the server is shown as is.
  */
-async function findRoute(origin: string | Point, to: string): Promise<PlanResponse> {
+async function findRoute(origin: TripEnd, to: TripEnd): Promise<PlanResponse> {
   if (navigator.onLine !== false) {
     const timeout = new AbortController();
     const timer = setTimeout(() => timeout.abort(), API_TIMEOUT_MS);
@@ -69,8 +75,17 @@ async function findRoute(origin: string | Point, to: string): Promise<PlanRespon
   }
   const planner = await localPlanner();
   try {
-    const start = typeof origin === "string" ? origin : planner.nearby(origin.lat, origin.lon);
-    return { ...planner.response(start, to), offline: true };
+    // Your location must be near the subway; a typed place may be a longer walk out.
+    const start =
+      typeof origin === "string"
+        ? origin
+        : planner.nearby(origin.lat, origin.lon, origin.name ? PLACE_LIMIT_M : undefined);
+    const end = typeof to === "string" ? to : planner.nearby(to.lat, to.lon, PLACE_LIMIT_M);
+    const names = {
+      from: typeof origin === "string" ? undefined : origin.name,
+      to: typeof to === "string" ? undefined : to.name,
+    };
+    return { ...planner.response(start, end, new Date(), names), offline: true };
   } catch (err) {
     if (err instanceof PlanError) throw new ApiError(422, err.message);
     throw err;
@@ -140,23 +155,22 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
 
   const labels = stationLabels(data.stations, routeLabel);
   const labelOf = new Map([...labels].map(([label, id]) => [id, label]));
-  const listId = "station-options";
-  const datalist = h(
-    "datalist",
-    { id: listId },
-    [...labels.keys()].map((label) => h("option", { value: label })),
-  );
   const field = (label: string, placeholder: string) =>
     h("input", {
       type: "text",
-      list: listId,
       placeholder,
       autocomplete: "off",
+      autocapitalize: "words",
       enterkeyhint: "go",
       "aria-label": label,
     });
-  const from = field("From", "Starting station");
-  const to = field("To", "Destination");
+  const from = field("From", "Station, address or place");
+  const to = field("To", "Station, address or place");
+  const stationNames = [...labels.keys()];
+  const fromSuggest = suggestions(from, stationNames, () => to.focus());
+  const toSuggest = suggestions(to, stationNames, () => {
+    if (from.value.trim()) form.requestSubmit();
+  });
   let here: Point | null = null; // set by the location button; never stored or put in the URL
   const near = h("p", { class: "near muted small", role: "status" });
   from.addEventListener("input", () => {
@@ -180,7 +194,7 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
           near.textContent = closest
             ? `You're near ${planner?.name(closest[0])} · about ${Math.max(1, Math.round(closest[1] / 60))} min walk`
             : "Got your location.";
-          if (labels.has(to.value.trim())) form.requestSubmit();
+          if (labels.has(to.value.trim()) || toSuggest.place()) form.requestSubmit();
           else to.focus();
         } catch (err) {
           near.textContent = err instanceof Error ? err.message : "Couldn't find your location.";
@@ -201,7 +215,10 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
       "aria-label": "Swap start and destination",
       onclick: () => {
         if (from.value === MY_LOCATION) return; // "my location" can't be a destination
+        const [fromPlace, toPlace] = [fromSuggest.place(), toSuggest.place()];
         [from.value, to.value] = [to.value, from.value];
+        fromSuggest.setPlace(toPlace);
+        toSuggest.setPlace(fromPlace);
       },
     },
     "⇅",
@@ -220,18 +237,24 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
         h("span", { class: "pin-line" }),
         h("span", { class: "pin pin-to" }),
       ),
-      h("div", { class: "plan-inputs" }, h("div", { class: "from-row" }, from, locateBtn), to),
+      h(
+        "div",
+        { class: "plan-inputs" },
+        h("div", { class: "from-row" }, from, locateBtn),
+        fromSuggest.box,
+        to,
+        toSuggest.box,
+      ),
       swap,
     ),
     near,
     error,
     go,
-    datalist,
   );
   clear(formBox);
   formBox.append(form);
 
-  const search = async (origin: string | Point, toId: string) => {
+  const search = async (origin: TripEnd, toId: TripEnd) => {
     error.textContent = "";
     clear(results);
     results.append(loading("Finding the fastest route…"));
@@ -239,14 +262,15 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
     try {
       const plan = await findRoute(origin, toId);
       if (signal.aborted) return;
-      if (typeof origin === "string") {
+      if (typeof origin === "string" && typeof toId === "string") {
         remember(origin, toId);
         history.replaceState(null, "", `#plan?${new URLSearchParams({ from: origin, to: toId }).toString()}`);
       } else {
-        history.replaceState(null, "", "#plan"); // a location is private: keep it out of the URL
+        // Locations and addresses (maybe someone's home) stay out of the URL and storage.
+        history.replaceState(null, "", "#plan");
       }
       clear(results);
-      results.append(planView(plan, typeof origin === "string" ? null : origin));
+      results.append(planView(plan, origin, toId));
       haptic("success");
     } catch (err) {
       if (signal.aborted) return;
@@ -257,22 +281,59 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
     }
   };
 
+  /**
+   * What a box means: a station from the list, a place picked from the suggestions, or,
+   * for text typed without picking, the one station it matches or else the best place.
+   */
+  const resolve = async (
+    input: HTMLInputElement,
+    picked: () => NamedPoint | null,
+  ): Promise<{ end: TripEnd } | { problem: string }> => {
+    const text = input.value.trim();
+    if (!text) return { problem: "Enter where you're starting and where you're going." };
+    const station = labels.get(text);
+    if (station) return { end: station };
+    const place = picked();
+    if (place) return { end: { lat: place.lat, lon: place.lon, name: place.name } };
+    const [only, ...more] = matchStations(stationNames, text);
+    const onlyId = only && !more.length ? labels.get(only) : undefined;
+    if (only && onlyId) {
+      input.value = only;
+      return { end: onlyId };
+    }
+    if (navigator.onLine === false)
+      return { problem: "No signal: pick a station from the list, or use your location." };
+    const best = (await api.places(text).catch(() => []))[0];
+    if (!best) return { problem: "Couldn't find that. Try a station, an address, or a place like “Barclays Center”." };
+    input.value = best.name;
+    return { end: { lat: best.lat, lon: best.lon, name: best.name } };
+  };
+
   form.addEventListener("submit", (e) => {
     e.preventDefault();
-    const fromId = here && from.value === MY_LOCATION ? here : labels.get(from.value.trim());
-    const toId = labels.get(to.value.trim());
-    if (!fromId || !toId) {
-      error.textContent = "Pick both stations from the list.";
-      (fromId ? to : from).focus();
-      return;
-    }
-    if (fromId === toId) {
-      error.textContent = "Pick two different stations.";
-      return;
-    }
-    from.blur();
-    to.blur();
-    void search(fromId, toId);
+    error.textContent = "";
+    void (async () => {
+      const a = here && from.value === MY_LOCATION ? { end: here } : await resolve(from, fromSuggest.place);
+      if ("problem" in a) {
+        error.textContent = a.problem;
+        from.focus();
+        return;
+      }
+      const b = await resolve(to, toSuggest.place);
+      if ("problem" in b) {
+        error.textContent = b.problem;
+        to.focus();
+        return;
+      }
+      const [fromEnd, toEnd] = [a.end, b.end];
+      if (fromEnd === toEnd) {
+        error.textContent = "Pick two different stations.";
+        return;
+      }
+      from.blur();
+      to.blur();
+      void search(fromEnd, toEnd);
+    })();
   });
 
   const start = initialTrip();
@@ -283,7 +344,7 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
   }
 }
 
-function planView(plan: PlanResponse, start: Point | null): HTMLElement {
+function planView(plan: PlanResponse, origin: TripEnd, destination: TripEnd): HTMLElement {
   const box = h("div", { class: "plan" });
   const chooser = h("div", {
     class: "options",
@@ -296,7 +357,7 @@ function planView(plan: PlanResponse, start: Point | null): HTMLElement {
     for (const [i, btn] of [...chooser.children].entries()) btn.setAttribute("aria-pressed", String(i === index));
     clear(detail);
     const option = plan.options[index];
-    if (option) detail.append(tripCard(plan, option, start));
+    if (option) detail.append(tripCard(plan, option, origin, destination));
   };
 
   plan.options.forEach((option, i) => {
@@ -339,7 +400,7 @@ function planView(plan: PlanResponse, start: Point | null): HTMLElement {
   return box;
 }
 
-function tripCard(plan: PlanResponse, option: PlanOption, start: Point | null): HTMLElement {
+function tripCard(plan: PlanResponse, option: PlanOption, origin: TripEnd, destination: TripEnd): HTMLElement {
   const rides = option.steps.filter((s) => s.kind === "ride");
   const firstColor = routeColor(rides[0]?.route ?? "");
   const lastColor = routeColor(rides[rides.length - 1]?.route ?? "");
@@ -381,6 +442,23 @@ function tripCard(plan: PlanResponse, option: PlanOption, start: Point | null): 
         )
       : null;
 
+  // The planner only knows the subway. When a typed place is far from it, say so plainly.
+  const first = option.steps[0];
+  const last = option.steps[option.steps.length - 1];
+  const longWalk = [
+    typeof origin !== "string" && first?.kind === "walk" ? first : null,
+    typeof destination !== "string" && last?.kind === "walk" && last !== first ? last : null,
+  ].find((s) => s && s.minutes >= LONG_WALK_MIN);
+  const farNote = longWalk
+    ? h(
+        "div",
+        { class: "banner sev-planned", role: "note" },
+        `${longWalk.to_id ? longWalk.from_name : longWalk.to_name} is a long way from the subway: about ` +
+          `${minutesLabel(longWalk.minutes)} on foot. This app plans subway trips only, so a bus, the LIRR, ` +
+          "or a ride for that part may be faster.",
+      )
+    : null;
+
   const card = h(
     "article",
     {
@@ -388,8 +466,9 @@ function tripCard(plan: PlanResponse, option: PlanOption, start: Point | null): 
       "aria-label": `Route taking ${option.total_minutes} minutes`,
     },
     hero,
+    farNote,
     warnings,
-    tripMap(plan, option, start),
+    tripMap(plan, option, origin, destination),
   );
 
   const legs = rides
@@ -421,8 +500,8 @@ function tripCard(plan: PlanResponse, option: PlanOption, start: Point | null): 
         },
         "Get alerts for this trip",
       ),
-      start
-        ? null // a trip from your location isn't a shareable link
+      typeof origin !== "string" || typeof destination !== "string"
+        ? null // only station-to-station trips are shareable links (see search())
         : h(
             "button",
             {
@@ -495,23 +574,45 @@ export function untilLabel(at: number, now: number): string {
 /** The route as a strip map: clock times on the left, one colored line per train, and the
  * stations as dots on it. Boarding and arrival stations get black NYC-style signs. Every
  * stop counts down ("in 4 min") while the trip is on screen. */
-function tripMap(plan: PlanResponse, option: PlanOption, start: Point | null): HTMLElement {
+function tripMap(plan: PlanResponse, option: PlanOption, origin: TripEnd, destination: TripEnd): HTMLElement {
   const map = h("ol", { class: "trip-map" });
   const rides = option.steps.filter((s) => s.kind === "ride");
+  const endsOnFoot = option.steps[option.steps.length - 1]?.kind === "walk";
   let t = plan.generated_at; // running clock, unix seconds
   let lastStop: PlanStop | null = null;
+  const spot = (end: TripEnd, name: string): PlanStop | null =>
+    typeof end === "string" ? null : { id: "", name, lat: end.lat, lon: end.lon, offset_s: 0 };
+  const startSpot = spot(origin, plan.from_name);
+  const endSpot = spot(destination, plan.to_name);
+  const here = gps(origin);
+
+  if (startSpot && !here) {
+    // Starting from a typed place: show it like a station sign at the top.
+    map.append(
+      row(
+        "tm-stop tm-origin tm-place",
+        plan.generated_at,
+        sign(plan.from_name, true),
+        h("span", { class: "tm-instruction" }, "Start here"),
+      ),
+    );
+  }
 
   option.steps.forEach((step, index) => {
     if (step.kind === "walk") {
       t += step.minutes * 60;
       const next = option.steps.slice(index + 1).find((s) => s.kind === "ride") ?? null;
-      const fromHere = step.from_name === "Your location";
-      const guided = fromHere && start !== null;
+      const first = index === 0 && startSpot !== null; // from your location or a place to a station
+      const last = step.to_id === null && endSpot !== null; // from the last station to a place
+      const guided = first && here !== null;
+      const kind = first || last ? "street" : "transfer";
+      const from = first ? startSpot : lastStop;
+      const target = last ? endSpot : (next?.stops[0] ?? null);
       map.append(
         row(
           guided ? "tm-walk tm-walk-here" : "tm-walk",
           null,
-          walkBox(step, lastStop, next, guided ? start : null, plan),
+          walkBox(step, kind, from, target, next, guided ? here : null, plan),
         ),
       );
       return;
@@ -521,9 +622,10 @@ function tripMap(plan: PlanResponse, option: PlanOption, start: Point | null): H
     const stops = step.stops;
     const isFirst = rides[0] === step;
     const isLast = rides[rides.length - 1] === step;
+    const isEnd = isLast && !endsOnFoot; // the train takes you all the way
     const departs = t + step.wait_minutes * 60;
     const times = stopTimes(step, departs);
-    if (isLast) times[times.length - 1] = option.arrive_at;
+    if (isEnd) times[times.length - 1] = option.arrive_at;
     const arrives = times[times.length - 1] ?? departs;
     t = arrives;
     lastStop = stops[stops.length - 1] ?? null;
@@ -600,13 +702,13 @@ function tripMap(plan: PlanResponse, option: PlanOption, start: Point | null): H
 
     rows.push(
       row(
-        `tm-stop tm-alight${isLast ? " tm-destination" : ""}`,
+        `tm-stop tm-alight${isEnd ? " tm-destination" : ""}`,
         arrives,
         sign(stops[stops.length - 1]?.name ?? "", isLast),
         h(
           "span",
           { class: "tm-instruction" },
-          isLast ? "You've arrived 🎉" : "Get off here",
+          isEnd ? "You've arrived 🎉" : "Get off here",
           hops > 1 ? h("span", { class: "muted small" }, ` · stop ${hops} after boarding`) : null,
         ),
       ),
@@ -617,6 +719,17 @@ function tripMap(plan: PlanResponse, option: PlanOption, start: Point | null): H
       map.append(r);
     }
   });
+
+  if (endsOnFoot && endSpot) {
+    map.append(
+      row(
+        "tm-stop tm-destination tm-place",
+        option.arrive_at,
+        sign(plan.to_name, true),
+        h("span", { class: "tm-instruction" }, "You've arrived 🎉"),
+      ),
+    );
+  }
 
   // Count down to every stop while this trip is on screen; dim the ones already passed.
   let shown = false;
@@ -641,23 +754,26 @@ function tripMap(plan: PlanResponse, option: PlanOption, start: Point | null): H
 
 /**
  * A walk, as a chip you tap open for directions. From your location it opens on a live
- * compass guide; between trains it says how far, which way, and which signs to follow.
+ * compass guide. Other street walks (from a typed place, or from the last station to
+ * where you're going) say how far and which way, with a little map. Walks between trains
+ * say which passage and signs to follow.
  */
 function walkBox(
   step: PlanStep,
+  kind: "street" | "transfer",
   from: PlanStop | null,
+  target: PlanStop | null,
   next: PlanStep | null,
-  start: Point | null,
+  live: Point | null,
   plan: PlanResponse,
 ): HTMLElement {
-  const samePlace = step.from_name === step.to_name;
+  const samePlace = kind === "transfer" && step.from_name === step.to_name;
   const label = samePlace
     ? `Change platforms · ${minutesLabel(step.minutes)}`
     : `Walk to ${step.to_name ?? "the next station"} · ${minutesLabel(step.minutes)}`;
-  const target = next?.stops[0] ?? null;
   const box = h(
     "details",
-    { class: "tm-walkbox", open: Boolean(start) },
+    { class: "tm-walkbox", open: Boolean(live) },
     h(
       "summary",
       { class: "tm-chip tm-walk-chip" },
@@ -667,31 +783,45 @@ function walkBox(
     ),
   );
 
-  if (start && target?.lat) {
+  if (live && target?.lat) {
     // The first train leaves after the walk plus the wait; the guide says if you're on pace.
     const catchAt = plan.generated_at + (step.minutes + (next?.wait_minutes ?? 0)) * 60;
-    box.append(walkGuide(target, start, { catchAt, route: next?.route ?? "", toward: next?.toward ?? null }));
+    box.append(walkGuide(target, live, { catchAt, route: next?.route ?? "", toward: next?.toward ?? null }));
     return box;
   }
 
   const steps = h("ol", { class: "walk-steps" });
   const route = next?.route ?? "";
+  const where =
+    from?.lat && target?.lat
+      ? {
+          meters: distanceM(from.lat, from.lon, target.lat, target.lon),
+          dir: compassPoint(bearing(from.lat, from.lon, target.lat, target.lon)),
+        }
+      : null;
   if (samePlace) {
     steps.append(h("li", {}, `Stay inside ${step.to_name ?? "the station"}: it's one station complex.`));
-  } else if (from?.lat && target?.lat) {
-    const meters = distanceM(from.lat, from.lon, target.lat, target.lon);
-    const dir = compassPoint(bearing(from.lat, from.lon, target.lat, target.lon));
+  } else if (kind === "street" && where) {
     steps.append(
       h(
         "li",
         {},
-        `Free transfer inside the station: ${step.to_name ?? "the next platform"} is about ${distanceLabel(meters)} ${dir} ` +
+        `${step.to_id ? "From" : "Leave"} ${step.from_name ?? "the station"}${step.to_id ? "," : " and"} head ${where.dir}: ` +
+          `${step.to_name ?? "it"} is about ${distanceLabel(where.meters)} away as the crow flies.`,
+      ),
+    );
+  } else if (where) {
+    steps.append(
+      h(
+        "li",
+        {},
+        `Free transfer inside the station: ${step.to_name ?? "the next platform"} is about ${distanceLabel(where.meters)} ${where.dir} ` +
           `of ${step.from_name ?? "here"} through the passageway.`,
       ),
     );
   }
   if (!samePlace && from?.lat && target?.lat) {
-    // A little map of the two platforms' stations, so you can see which way to go.
+    // A little map of the two ends, so you can see which way to go.
     box.append(walkMap({ ...target, name: step.to_name ?? target.name }, from, [], false).svg);
   }
   if (route) steps.append(h("li", {}, "Follow the signs for the ", bullet(route, "sm"), " train."));
@@ -700,7 +830,9 @@ function walkBox(
     h(
       "li",
       { class: "muted" },
-      `Allow about ${minutesLabel(step.minutes)} (the MTA's minimum time for this transfer).`,
+      kind === "street"
+        ? `About ${minutesLabel(step.minutes)} on foot at an easy pace.`
+        : `Allow about ${minutesLabel(step.minutes)} (the MTA's minimum time for this transfer).`,
     ),
   );
   box.append(steps);

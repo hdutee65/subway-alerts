@@ -31,7 +31,8 @@ from app.mta.alerts import Alert
 from app.mta.client import MtaClient
 from app.mta.static import Direction, Segment, SegmentError, StaticData, load_static
 from app.mta.trips import Arrival
-from app.planner import HERE, Itinerary, PlanError, Planner, RideStep, alert_constraints
+from app.places import PlaceSearch
+from app.planner import HERE, PLACE_LIMIT_M, THERE, Itinerary, PlanError, Planner, RideStep, alert_constraints
 from app.poller import Poller, PollResult, to_spec
 from app.push import Pusher, PushMessage, WebPusher
 from app.ratelimit import RateLimitMiddleware, TokenBucketLimiter
@@ -219,31 +220,63 @@ def create_app(
         return schemas.StatusOut(feed_timestamp=ts, lines=lines)
 
     planner = Planner(static)
+    places = PlaceSearch(client_http)
+
+    @app.get("/api/places", response_model=list[schemas.PlaceOut])
+    async def search_places(
+        response: Response, q: Annotated[str, Query(min_length=3, max_length=100)]
+    ) -> list[schemas.PlaceOut]:
+        """Addresses and landmarks matching free text, for planning a trip to or from
+        anywhere, not just a station. See places.py. Nothing about the search is stored."""
+        found = await places.search(q)
+        response.headers["Cache-Control"] = "public, max-age=3600"
+        return [schemas.PlaceOut(name=p.name, detail=p.detail, lat=p.lat, lon=p.lon) for p in found]
+
+    Lat = Annotated[float | None, Query(ge=40.4, le=41.0)]
+    Lon = Annotated[float | None, Query(ge=-74.3, le=-73.6)]
+    Label = Annotated[str | None, Query(max_length=100)]
 
     @app.get("/api/plan", response_model=schemas.PlanOut)
     async def plan_trip(
         client: MtaDep,
-        to_station: Annotated[str, Query(alias="to", max_length=10)],
+        to_station: Annotated[str | None, Query(alias="to", max_length=10)] = None,
         from_station: Annotated[str | None, Query(alias="from", max_length=10)] = None,
-        lat: Annotated[float | None, Query(ge=40.4, le=41.0)] = None,
-        lon: Annotated[float | None, Query(ge=-74.3, le=-73.6)] = None,
+        lat: Lat = None,
+        lon: Lon = None,
+        to_lat: Lat = None,
+        to_lon: Lon = None,
+        from_label: Label = None,
+        to_label: Label = None,
     ) -> schemas.PlanOut:
-        """Fastest subway trips to a station, leaving now, from a station (`from`) or
-        from a position in NYC (`lat` and `lon`, walking to a nearby station first).
+        """Fastest subway trips leaving now. Each end is a station (`from`, `to`) or a
+        point in NYC (`lat`/`lon`, `to_lat`/`to_lon`): your location or a place from
+        /api/places, with a walk to or from the stations near it. `from_label` and
+        `to_label` name a point in the answer ("Barclays Center"); default "Your location".
 
         The route search uses the schedule (see planner.py) and avoids suspended track;
         the first train's wait then comes from live arrivals when the feed has them.
-        The position is used for this one search and never stored or logged."""
+        Positions are used for this one search and never stored or logged."""
         origin: str | dict[str, int]
-        if from_station:
-            origin = from_station
-        elif lat is not None and lon is not None:
-            try:
-                origin = planner.nearby(lat, lon)
-            except PlanError as exc:
-                raise HTTPException(422, str(exc)) from exc
-        else:
-            raise HTTPException(422, "Pick a starting station or share your location")
+        destination: str | dict[str, int]
+        try:
+            if from_station:
+                origin = from_station
+            elif lat is not None and lon is not None:
+                # A typed place may be farther from the subway than someone asking from
+                # where they stand (who would get "you're not near a station").
+                origin = planner.nearby(lat, lon, PLACE_LIMIT_M) if from_label else planner.nearby(lat, lon)
+            else:
+                raise HTTPException(422, "Pick a starting station or share your location")
+            if to_station:
+                destination = to_station
+            elif to_lat is not None and to_lon is not None:
+                destination = planner.nearby(to_lat, to_lon, PLACE_LIMIT_M)
+            else:
+                raise HTTPException(422, "Pick where you're going")
+        except PlanError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        from_name = static.station_name(origin) if isinstance(origin, str) else from_label or "Your location"
+        to_name = static.station_name(destination) if isinstance(destination, str) else to_label or "Destination"
         now_dt = datetime.now(NYC)
         now = int(now_dt.timestamp())
         try:
@@ -252,7 +285,7 @@ def create_app(
             alerts = []
         blocked, delayed = alert_constraints(alerts, now)
         try:
-            options = planner.options(origin, to_station, now_dt, blocked=blocked, delayed=delayed)
+            options = planner.options(origin, destination, now_dt, blocked=blocked, delayed=delayed)
         except PlanError as exc:
             raise HTTPException(404 if "Unknown" in str(exc) else 422, str(exc)) from exc
 
@@ -261,11 +294,14 @@ def create_app(
         by_stop = trips.by_stop() if trips else {}
         active = [a for a in alerts if a.is_active(now)]
         return schemas.PlanOut(
-            from_name=static.station_name(origin) if isinstance(origin, str) else "Your location",
-            to_name=static.station_name(to_station),
+            from_name=from_name,
+            to_name=to_name,
             generated_at=now,
             # Live waits can reorder the options, so sort by what the rider will see.
-            options=sorted((plan_option(o, by_stop, active, now) for o in options), key=lambda o: o.total_minutes),
+            options=sorted(
+                (plan_option(o, by_stop, active, now, from_name, to_name) for o in options),
+                key=lambda o: o.total_minutes,
+            ),
         )
 
     def stop_out(stop: str, offset_s: int = 0) -> schemas.PlanStopOut:
@@ -273,7 +309,12 @@ def create_app(
         return schemas.PlanStopOut(id=stop, name=info["name"], lat=info["lat"], lon=info["lon"], offset_s=offset_s)
 
     def plan_option(
-        itinerary: Itinerary, by_stop: dict[tuple[str, str, Direction], list[Arrival]], alerts: list[Alert], now: int
+        itinerary: Itinerary,
+        by_stop: dict[tuple[str, str, Direction], list[Arrival]],
+        alerts: list[Alert],
+        now: int,
+        from_name: str = "Your location",
+        to_name: str = "Destination",
     ) -> schemas.PlanOptionOut:
         steps: list[schemas.PlanStepOut] = []
         elapsed = 0
@@ -286,11 +327,10 @@ def create_app(
                     schemas.PlanStepOut(
                         kind="walk",
                         minutes=minutes,
-                        from_name=(
-                            "Your location" if step.from_station == HERE else static.station_name(step.from_station)
-                        ),
-                        to_name=static.station_name(step.to_station),
-                        to_id=step.to_station,
+                        from_name=from_name if step.from_station == HERE else static.station_name(step.from_station),
+                        to_name=to_name if step.to_station == THERE else static.station_name(step.to_station),
+                        # The station to walk to; the last walk (to a place) has none.
+                        to_id=None if step.to_station == THERE else step.to_station,
                     )
                 )
                 continue

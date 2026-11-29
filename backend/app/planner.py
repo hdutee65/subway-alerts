@@ -25,7 +25,11 @@ priority queue is the fastest trip.
 
 From a GPS position the search is multi-source: every station within walking distance
 starts in the queue with its walking time as the initial cost, so a farther station on
-a faster line can win.
+a faster line can win. A typed place (an address or landmark) works the same way, and
+as a destination it's the mirror image: every station within walking distance can end
+the trip, and the search finishes at a pseudo-state ``("arrive",)`` reached from each of
+them by walking. So the trip that gets you *to the door* soonest wins, not the one that
+reaches the closest station soonest.
 """
 
 from __future__ import annotations
@@ -46,12 +50,14 @@ DELAY_PENALTY_S = 300  # a line with reported delays probably runs slower than s
 MAX_WAIT_S = 15 * 60
 
 # Starting from a GPS position instead of a station.
-HERE = "@here"  # pseudo-station id for "your location" in walk steps
+HERE = "@here"  # pseudo-station id for "your location" (or a typed place) in walk steps
+THERE = "@there"  # pseudo-station id for a destination place in walk steps
 WALK_SPEED_MPS = 1.25  # about 4.5 km/h
 DETOUR = 1.3  # streets are longer than a straight line; a grid averages about 1.27x
 NEARBY_M = 1200  # consider stations up to this far (straight line)
 NEARBY_MAX = 6
 FAR_LIMIT_M = 3000  # beyond this the rider isn't near the subway
+PLACE_LIMIT_M = 8000  # a typed place may be farther out (Elmont to Jamaica is ~6 km)
 
 BlockedFn = Callable[[str, Direction, str, str], bool]
 
@@ -141,14 +147,18 @@ class Planner:
         name = self.static.station_name(station)
         return {station} | {o for o in self.walks.get(station, {}) if self.static.station_name(o) == name}
 
-    def nearby(self, lat: float, lon: float) -> dict[str, int]:
+    def nearby(self, lat: float, lon: float, limit_m: float = FAR_LIMIT_M) -> dict[str, int]:
         """Stations to start from, with the walking time to each.
 
         Not just the closest one: the second-closest station may be on a faster line, so
         the search gets all of them and the walk becomes part of the trip's cost."""
         by_distance = sorted((distance_m(lat, lon, s["lat"], s["lon"]), sid) for sid, s in self.static.stations.items())
-        if not by_distance or by_distance[0][0] > FAR_LIMIT_M:
-            raise PlanError("You're not near a subway station")
+        if not by_distance or by_distance[0][0] > limit_m:
+            raise PlanError(
+                "You're not near a subway station"
+                if limit_m == FAR_LIMIT_M
+                else "That place is too far from the subway"
+            )
         picked = [(d, sid) for d, sid in by_distance[:NEARBY_MAX] if d <= NEARBY_M] or by_distance[:1]
         return {sid: walk_seconds(d) for d, sid in picked}
 
@@ -162,16 +172,22 @@ class Planner:
     def plan(
         self,
         origin: str | Mapping[str, int],
-        destination: str,
+        destination: str | Mapping[str, int],
         when: datetime,
         *,
         blocked: BlockedFn | None = None,
         delayed: Iterable[tuple[str, Direction]] = (),
         exclude: Iterable[str] = (),
     ) -> Itinerary:
-        if destination not in self.static.stations:
-            raise PlanError("Unknown station")
-        goals = self.complex_of(destination)
+        # To a place: each nearby station ends the trip with a walk of `finish[station]`.
+        finish: dict[str, int] = {}
+        if isinstance(destination, str):
+            if destination not in self.static.stations:
+                raise PlanError("Unknown station")
+            goals = self.complex_of(destination)
+        else:
+            finish = dict(destination)
+            goals = set()
         if isinstance(origin, str):
             if origin not in self.static.stations:
                 raise PlanError("Unknown station")
@@ -205,8 +221,12 @@ class Planner:
             if cost > best.get(state, 10**12):
                 continue  # stale entry
             station = state[1]
+            if state[0] == "arrive":
+                return self._build(state, prev, best, when, starts)
             if station in goals:
                 return self._build(state, prev, best, when, starts)
+            if state[0] == "walk" and station in finish:
+                push(("arrive", THERE), cost + finish[station], state)
             if state[0] == "walk":
                 ridden = state[2]
                 for route, direction, _, _ in self.edges.get(station, []):
@@ -227,12 +247,12 @@ class Planner:
                     if r == route and d == direction and not is_blocked(route, direction, station, nxt):
                         push(("ride", nxt, route, direction), cost + secs, state)
                 push(("walk", station, True), cost, state)
-        raise PlanError("No subway route found between those stations right now")
+        raise PlanError("No subway route found between those places right now")
 
     def options(
         self,
         origin: str | Mapping[str, int],
-        destination: str,
+        destination: str | Mapping[str, int],
         when: datetime,
         *,
         blocked: BlockedFn | None = None,
@@ -242,6 +262,8 @@ class Planner:
         """The fastest trip plus alternatives that avoid one of its lines, fastest first."""
         delayed = list(delayed)
         best = self.plan(origin, destination, when, blocked=blocked, delayed=delayed)
+        if not best.rides:  # both ends near the same station: the fastest "trip" is a walk
+            raise PlanError(f"It's about a {max(1, round(best.total_s / 60))} min walk, faster than the subway")
         found = {best.signature: best}
         for route in dict.fromkeys(best.signature):
             try:
@@ -278,6 +300,11 @@ class Planner:
             path.append(prev[path[-1]])
         path.reverse()
 
+        arrive = None
+        if path[-1][0] == "arrive":  # ended with a walk from the last station to the place
+            arrive = WalkStep(path[-2][1], THERE, best[path[-1]] - best[path[-2]])
+            path.pop()
+
         steps: list[Step] = []
         if starts.get(path[0]):  # started with a walk from the rider's location
             steps.append(WalkStep(HERE, path[0][1], starts[path[0]]))
@@ -303,6 +330,8 @@ class Planner:
                 i = j
             else:  # getting off: ride -> walk, no time
                 i += 1
+        if arrive:
+            steps.append(arrive)
         return Itinerary(tuple(steps))
 
 

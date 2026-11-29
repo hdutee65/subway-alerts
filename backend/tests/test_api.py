@@ -28,6 +28,33 @@ class FakePusher:
         return True
 
 
+# Trimmed real answers from the two geocoders for "barclays".
+GEOSEARCH = {
+    "features": [
+        {
+            "geometry": {"coordinates": [-73.97543, 40.68262]},
+            "properties": {"name": "BARCLAYS CENTER", "borough": "Brooklyn", "label": "BARCLAYS CENTER, Brooklyn"},
+        }
+    ]
+}
+PHOTON = {
+    "features": [
+        {
+            "geometry": {"coordinates": [-73.9752519, 40.6825106]},
+            "properties": {"name": "Barclays Center", "osm_key": "leisure", "city": "New York", "district": "Brooklyn"},
+        },
+        {
+            "geometry": {"coordinates": [-73.9782804, 40.6843829]},
+            "properties": {"name": "Atlantic Avenue-Barclays Center", "osm_key": "railway"},
+        },
+        {
+            "geometry": {"coordinates": [-0.1, 51.5]},
+            "properties": {"name": "Barclays, London", "osm_key": "office"},
+        },
+    ]
+}
+
+
 def mta_transport(fail: bool = False) -> httpx.MockTransport:
     def handler(request: httpx.Request) -> httpx.Response:
         if fail:
@@ -37,6 +64,10 @@ def mta_transport(fail: bool = False) -> httpx.MockTransport:
             return httpx.Response(200, content=(FIXTURES / "subway-alerts.json").read_bytes())
         if "gtfs-ace" in url:
             return httpx.Response(200, content=(FIXTURES / "gtfs-ace.pb").read_bytes())
+        if "planninglabs" in url:
+            return httpx.Response(200, json=GEOSEARCH)
+        if "photon" in url:
+            return httpx.Response(200, json=PHOTON)
         if "gtfs-l" in url:
             return httpx.Response(200, content=(FIXTURES / "gtfs-l.pb").read_bytes())
         return httpx.Response(500)  # feeds we have no recording for
@@ -308,3 +339,41 @@ def test_native_app_origin_is_allowed(api: tuple[TestClient, FakePusher]) -> Non
     assert resp.headers.get("access-control-allow-origin") == "capacitor://localhost"
     other = client.get("/api/stations", headers={"Origin": "https://evil.example"})
     assert "access-control-allow-origin" not in other.headers
+
+
+def test_place_search_merges_and_filters(tmp_path: Path) -> None:
+    client, _ = make_client(tmp_path)
+    places = client.get("/api/places", params={"q": "barclays"}).json()
+    # One Barclays Center (the two geocoders agree within a few meters), no subway stop
+    # (the station list covers those), nothing outside NYC.
+    assert [p["name"] for p in places] == ["Barclays Center"]
+    assert places[0]["detail"] == "Brooklyn"
+    assert client.get("/api/places", params={"q": "ab"}).status_code == 422
+
+
+def test_place_search_survives_geocoder_outage(tmp_path: Path) -> None:
+    client, _ = make_client(tmp_path, fail=True)
+    assert client.get("/api/places", params={"q": "barclays"}).json() == []
+
+
+def test_plan_between_places(tmp_path: Path) -> None:
+    client, _ = make_client(tmp_path)
+    params = {
+        "lat": 40.6825,
+        "lon": -73.9753,
+        "from_label": "Barclays Center",
+        "to_lat": 40.7484,
+        "to_lon": -73.9857,
+        "to_label": "Empire State Building",
+    }
+    plan = client.get("/api/plan", params=params).json()
+    assert plan["from_name"] == "Barclays Center" and plan["to_name"] == "Empire State Building"
+    steps = plan["options"][0]["steps"]
+    assert steps[0]["kind"] == "walk" and steps[0]["from_name"] == "Barclays Center"
+    assert steps[-1]["kind"] == "walk" and steps[-1]["to_name"] == "Empire State Building"
+    assert steps[-1]["to_id"] is None
+    # Too close to bother with the subway.
+    near = {**params, "to_lat": 40.6830, "to_lon": -73.9760}
+    resp = client.get("/api/plan", params=near)
+    assert resp.status_code == 422 and "walk" in resp.json()["detail"]
+    assert client.get("/api/plan", params={"from": "A41"}).status_code == 422

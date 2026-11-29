@@ -2,6 +2,7 @@ import type { Page, Route } from "@playwright/test";
 import commute from "./fixtures/commute.json" with { type: "json" };
 import live from "./fixtures/live.json" with { type: "json" };
 import plan from "./fixtures/plan.json" with { type: "json" };
+import placesPlan from "./fixtures/plan-places.json" with { type: "json" };
 import stations from "./fixtures/stations.json" with { type: "json" };
 import status from "./fixtures/status.json" with { type: "json" };
 
@@ -9,6 +10,11 @@ export interface MockState {
   commutes: (typeof commute)[];
   created: unknown[];
 }
+
+const PLACES = [
+  { name: "Barclays Center", detail: "620 Atlantic Avenue, Brooklyn", lat: 40.6825, lon: -73.9753 },
+  { name: "Empire State Building", detail: "350 5th Avenue, Manhattan", lat: 40.7484, lon: -73.9857 },
+];
 
 /** Serve recorded API responses and keep a tiny in-memory list of commutes. */
 export async function mockApi(
@@ -29,11 +35,18 @@ export async function mockApi(
     if (opts.noSignal) return route.abort("internetdisconnected"); // like being in a tunnel
     if (path === "/api/status") return json(route, { ...status, feed_timestamp: Math.floor(Date.now() / 1000) - 30 });
     if (path === "/api/stations") return json(route, stations);
+    const query = new URL(req.url()).searchParams;
+    if (path === "/api/places") {
+      const q = (query.get("q") ?? "").toLowerCase();
+      return json(route, PLACES.filter((p) => p.name.toLowerCase().includes(q)));
+    }
     if (path === "/api/plan") {
+      // Barclays Center to the Empire State Building when the trip is between places.
+      const recorded = query.has("to_lat") ? placesPlan : plan;
       // Recorded at a fixed time; move it to now so the stop countdowns read like a live trip.
-      const shift = Math.floor(Date.now() / 1000) - plan.generated_at;
-      const options = plan.options.map((o) => ({ ...o, arrive_at: o.arrive_at + shift }));
-      return json(route, { ...plan, generated_at: plan.generated_at + shift, options });
+      const shift = Math.floor(Date.now() / 1000) - recorded.generated_at;
+      const options = recorded.options.map((o) => ({ ...o, arrive_at: o.arrive_at + shift }));
+      return json(route, { ...recorded, generated_at: recorded.generated_at + shift, options });
     }
     if (path === "/api/meta") return json(route, { vapid_public_key: "", push_enabled: false });
     if (path === "/api/visit") return route.fulfill({ status: 204 });

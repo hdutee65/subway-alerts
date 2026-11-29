@@ -16,6 +16,7 @@ Pick your train, where you get on and off, and when you ride (for example, the F
 - **Trip planner.** Pick any two stations and get the fastest route right now: Dijkstra's algorithm over the schedule (express vs local, transfers, walking connections inside station complexes), skipping lines that aren't running at that hour and track that is suspended, with the first wait taken from live arrivals. Drawn as a strip map with a clock time and live countdown at every stop, and one tap turns it into a watched commute.
 - **Start from where you are.** Tap the location button and the search starts from every station within walking distance at once (multi-source Dijkstra), so a farther station on a faster line can win. Your position is used for that one search and never stored.
 - **Walking guide.** A small map of you, the station and nearby stations, which turns with your phone's compass, plus turn hints, distance, a progress bar, and whether you'll make the train. Transfers open into step-by-step directions.
+- **Go from anywhere to anywhere.** Type an address or a place ("Barclays Center", "350 5th Ave", "Elmont"), not just a station. Stations are suggested first; addresses come from NYC GeoSearch and landmarks from OpenStreetMap (Photon), through the API so results are cached. The trip walks from the place to the best nearby station and from the last station to the door, and the search counts both walks.
 - **Works offline.** The same planner runs on the phone from the schedule when there's no signal (most of the subway). A parity test checks it gives the same answers as the server.
 - **iPhone app.** The same app wrapped with Capacitor for the App Store / Xcode ([docs/IOS.md](docs/IOS.md)); or add the web app to your Home Screen from Safari.
 - **Live line status** for all 26 subway routes, built from the MTA service-alerts feed.
@@ -77,7 +78,7 @@ flowchart LR
 | Feeds | `gtfs-realtime-bindings` (protobuf), Pydantic for the alerts JSON | Feed format changes fail loudly in one place |
 | Push | Web Push + VAPID via `pywebpush` | Free, works on Android, desktop and iOS 16.4+ |
 | Frontend | Vite + TypeScript (strict), no framework, ~8 KB gzipped JS | Small enough to read in one sitting; fast on a phone on a subway platform |
-| Quality | ruff, mypy `--strict`, pytest (101 tests), Vitest, Playwright (mobile + desktop), CodeQL, Dependabot | |
+| Quality | ruff, mypy `--strict`, pytest (114 tests), Vitest, Playwright (mobile + desktop), CodeQL, Dependabot | |
 | Hosting | Vercel (API, free Hobby plan), Neon (Postgres, free), GitHub Pages (PWA) | $0/month, no credit card |
 
 ## Run it locally
@@ -123,7 +124,7 @@ See [docs/DEPLOY.md](docs/DEPLOY.md): Vercel (API), Neon (free Postgres), GitHub
 
 ## Credits and disclaimer
 
-Data from the [MTA developer feeds](https://api.mta.info/). This project is not affiliated with or endorsed by the MTA. Line colors come from the MTA's public GTFS data so riders can recognize their line; the app's design, icon and maps are its own (no MTA logos or signage, no third-party map tiles). Alerts can be late or wrong; check official sources before you travel.
+Data from the [MTA developer feeds](https://api.mta.info/). This project is not affiliated with or endorsed by the MTA. Line colors come from the MTA's public GTFS data so riders can recognize their line; the app's design, icon and maps are its own (no MTA logos or signage, no third-party map tiles). Address search uses [NYC GeoSearch](https://geosearch.planninglabs.nyc/) (NYC Planning) and [Photon](https://photon.komoot.io/) with © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors' data; only the typed text is sent to them. Alerts can be late or wrong; check official sources before you travel.
 
 ## License
 

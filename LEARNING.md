@@ -188,11 +188,24 @@ Injecting dependencies (`create_app(settings, http=..., pusher=...)`) is what ma
 - *Why port instead of compiling Python to WebAssembly (Pyodide)?* Pyodide is several MB; the port is 10 KB and the parity test keeps it honest.
 - *Why straight line × 1.3?* Manhattan's grid makes walking distance about 1.27× the straight line on average. Real walking routes need street data (OpenStreetMap) and a second graph, which is a good next step.
 
-## 16. What I'd do next
+## 16. Any address or place, not just stations (`backend/app/places.py`)
+
+**Turning text into a point.** `GET /api/places?q=` asks two free geocoders at once: NYC GeoSearch (the city's own address database, best for "350 5th Ave") and Photon (OpenStreetMap, best for landmarks and places just outside the city like Elmont). If the text starts with a number it's probably an address, so the city's results go first; otherwise OpenStreetMap's do. Results outside the planner's area, subway stops (the app's own station list covers those) and duplicates (same name in the same area, or within 60 m) are dropped. GeoSearch's database style ("350 5 AVENUE", "120 B'WAY") is rewritten as "350 5th Avenue" and "120 Broadway". The browser calls our API instead of the geocoders so answers are cached for a day (both services ask for fair use) and the geocoders see only the text, never who searched.
+
+**Planning to a place.** The start was already multi-source (section 15). The end is the mirror image: every station near the place can finish the trip, each with its walking time, and the search stops at a pseudo-state `("arrive",)` reached from them. So the planner picks the exit that gets you *to the door* soonest: riding one more stop to land a 1 minute walk away beats getting off early and walking 10. Same change in the TypeScript port, and the parity fixture now has place-to-place trips (33 cases). Two edge cases: places right next to each other get "about a 5 min walk, faster than the subway", and a typed place may be up to 8 km out (a location search still says "you're not near a station" past 3 km).
+
+**Honest limit.** The app only knows the subway. From Elmont it suggests a 109 min walk to Jamaica-179 St, and the trip card says plainly that a bus or the LIRR may be faster. Adding bus GTFS would be the real fix.
+
+**Likely questions**
+- *Why a backend proxy instead of calling the geocoder from the browser?* Caching, a proper User-Agent, one place to swap providers, and the rider's IP never reaches a third party.
+- *Why not Google Places?* It needs a billing account; these two are free and keyless, and the city's own data is the best source for NYC addresses.
+
+## 17. What I'd do next
 
 - Alembic migrations instead of `create_all`.
 - Email as a fallback channel for browsers without push (free tier of Resend or similar).
 - Per-station headways for a sharper long-wait rule.
 - Show elevator outages for accessibility (a separate MTA feed).
 - Structured logs and an uptime check on `/health`.
+- Buses (MTA bus GTFS) so places far from the subway get a real route.
 - Real street-level walking routes and station entrances (MTA publishes entrance locations; OpenStreetMap has streets).

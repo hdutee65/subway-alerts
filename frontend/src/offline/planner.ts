@@ -18,12 +18,14 @@ export interface Subway {
 
 export const TRANSFER_PENALTY_S = 120;
 export const MAX_WAIT_S = 15 * 60;
-export const HERE = "@here";
+export const HERE = "@here"; // your location, or a typed place you start from
+export const THERE = "@there"; // a typed place you're going to
 const WALK_SPEED_MPS = 1.25;
 const DETOUR = 1.3;
 const NEARBY_M = 1200;
 const NEARBY_MAX = 6;
 const FAR_LIMIT_M = 3000;
+export const PLACE_LIMIT_M = 8000; // a typed place may be farther out (Elmont to Jamaica is ~6 km)
 
 export class PlanError extends Error {}
 
@@ -98,9 +100,15 @@ export function nyClock(when: Date): { day: string; hour: number } {
 }
 
 type State =
-  { kind: "walk"; station: string; ridden: boolean } | { kind: "ride"; station: string; route: string; dir: Direction };
+  | { kind: "walk"; station: string; ridden: boolean }
+  | { kind: "ride"; station: string; route: string; dir: Direction }
+  | { kind: "arrive"; station: typeof THERE }; // at the destination place, after the last walk
 const keyOf = (s: State): string =>
-  s.kind === "walk" ? `w|${s.station}|${s.ridden ? 1 : 0}` : `r|${s.station}|${s.route}|${s.dir}`;
+  s.kind === "walk"
+    ? `w|${s.station}|${s.ridden ? 1 : 0}`
+    : s.kind === "ride"
+      ? `r|${s.station}|${s.route}|${s.dir}`
+      : "arrive";
 
 /** Min-heap ordered by cost, then insertion order (like Python's heapq with a counter). */
 class Queue {
@@ -143,7 +151,9 @@ class Queue {
 }
 const less = (x: [number, number, State], y: [number, number, State]) => x[0] < y[0] || (x[0] === y[0] && x[1] < y[1]);
 
+/** A station id, or stations near a point with the walking time to each (see nearby()). */
 export type Origin = string | Map<string, number>;
+export type Destination = Origin;
 
 export class Planner {
   private edges = new Map<string, [string, Direction, string, number][]>();
@@ -172,7 +182,9 @@ export class Planner {
   }
 
   name(id: string): string {
-    return id === HERE ? "Your location" : (this.data.stations[id]?.name ?? id);
+    if (id === HERE) return "Your location";
+    if (id === THERE) return "Destination";
+    return this.data.stations[id]?.name ?? id;
   }
 
   complexOf(station: string): Set<string> {
@@ -182,12 +194,15 @@ export class Planner {
     return out;
   }
 
-  nearby(lat: number, lon: number): Map<string, number> {
+  nearby(lat: number, lon: number, limitM = FAR_LIMIT_M): Map<string, number> {
     const byDistance = Object.entries(this.data.stations)
       .map(([id, s]) => [distanceM(lat, lon, s.lat, s.lon), id] as const)
       .sort((x, y) => x[0] - y[0] || (x[1] < y[1] ? -1 : 1));
     const first = byDistance[0];
-    if (!first || first[0] > FAR_LIMIT_M) throw new PlanError("You're not near a subway station");
+    if (!first || first[0] > limitM)
+      throw new PlanError(
+        limitM === FAR_LIMIT_M ? "You're not near a subway station" : "That place is too far from the subway",
+      );
     let picked = byDistance.slice(0, NEARBY_MAX).filter(([d]) => d <= NEARBY_M);
     if (!picked.length) picked = [first];
     return new Map(picked.map(([d, id]) => [id, walkSeconds(d)]));
@@ -200,9 +215,16 @@ export class Planner {
     return Math.min(Math.floor(headway / 2), MAX_WAIT_S);
   }
 
-  plan(origin: Origin, destination: string, when: Date, exclude: Set<string> = new Set()): Itinerary {
-    if (!this.data.stations[destination]) throw new PlanError("Unknown station");
-    const goals = this.complexOf(destination);
+  plan(origin: Origin, destination: Destination, when: Date, exclude: Set<string> = new Set()): Itinerary {
+    // To a place: each nearby station ends the trip with a walk of finish.get(station).
+    let goals = new Set<string>();
+    let finish = new Map<string, number>();
+    if (typeof destination === "string") {
+      if (!this.data.stations[destination]) throw new PlanError("Unknown station");
+      goals = this.complexOf(destination);
+    } else {
+      finish = destination;
+    }
     let origins: Map<string, number>;
     if (typeof origin === "string") {
       if (!this.data.stations[origin]) throw new PlanError("Unknown station");
@@ -234,7 +256,9 @@ export class Planner {
     while (queue.size) {
       const [cost, , state] = queue.pop();
       if (cost > (best.get(keyOf(state)) ?? Infinity)) continue; // stale entry
-      if (goals.has(state.station)) return this.build(state, prev, best, starts, when);
+      if (state.kind === "arrive" || goals.has(state.station)) return this.build(state, prev, best, starts, when);
+      const last = state.kind === "walk" ? finish.get(state.station) : undefined;
+      if (last !== undefined) push({ kind: "arrive", station: THERE }, cost + last, state);
       if (state.kind === "walk") {
         for (const [route, dir] of this.edges.get(state.station) ?? []) {
           if (exclude.has(route)) continue;
@@ -249,7 +273,7 @@ export class Planner {
         for (const [other, secs] of this.walks.get(state.station) ?? []) {
           push({ kind: "walk", station: other, ridden: state.ridden }, cost + secs, state);
         }
-      } else {
+      } else if (state.kind === "ride") {
         for (const [r, d, next, secs] of this.edges.get(state.station) ?? []) {
           if (r === state.route && d === state.dir)
             push({ kind: "ride", station: next, route: r, dir: d }, cost + secs, state);
@@ -257,11 +281,15 @@ export class Planner {
         push({ kind: "walk", station: state.station, ridden: true }, cost, state);
       }
     }
-    throw new PlanError("No subway route found between those stations right now");
+    throw new PlanError("No subway route found between those places right now");
   }
 
-  options(origin: Origin, destination: string, when: Date, limit = 3): Itinerary[] {
+  options(origin: Origin, destination: Destination, when: Date, limit = 3): Itinerary[] {
     const best = this.plan(origin, destination, when);
+    if (!best.rides.length)
+      throw new PlanError(
+        `It's about a ${Math.max(1, Math.round(best.total_s / 60))} min walk, faster than the subway`,
+      );
     const found = new Map([[best.signature, best]]);
     for (const route of new Set(best.rides.map((r) => r.route))) {
       try {
@@ -298,6 +326,14 @@ export class Planner {
     for (let s = prev.get(keyOf(goal)); s; s = prev.get(keyOf(s))) path.push(s);
     path.reverse();
     const cost = (s: State) => best.get(keyOf(s)) ?? 0;
+
+    let arrive: WalkStep | null = null;
+    if (goal.kind === "arrive") {
+      // ended with a walk from the last station to the place
+      const lastStation = path[path.length - 2]!;
+      arrive = { kind: "walk", from: lastStation.station, to: THERE, walk_s: cost(goal) - cost(lastStation) };
+      path.pop();
+    }
 
     const steps: Step[] = [];
     const startCost = starts.get(keyOf(path[0]!));
@@ -346,16 +382,24 @@ export class Planner {
         i += 1; // getting off: no time
       }
     }
+    if (arrive) steps.push(arrive);
     return new Itinerary(steps);
   }
 
   /** Same shape as GET /api/plan, so the screen draws it the same way. */
-  response(origin: Origin, destination: string, when = new Date()): PlanResponse {
+  response(
+    origin: Origin,
+    destination: Destination,
+    when = new Date(),
+    labels: { from?: string; to?: string } = {},
+  ): PlanResponse {
     const now = Math.floor(when.getTime() / 1000);
-    const options = this.options(origin, destination, when).map((it) => this.option(it, now));
+    const fromName = typeof origin === "string" ? this.name(origin) : (labels.from ?? "Your location");
+    const toName = typeof destination === "string" ? this.name(destination) : (labels.to ?? "Destination");
+    const options = this.options(origin, destination, when).map((it) => this.option(it, now, fromName, toName));
     return {
-      from_name: typeof origin === "string" ? this.name(origin) : "Your location",
-      to_name: this.name(destination),
+      from_name: fromName,
+      to_name: toName,
       generated_at: now,
       options: options.sort((a, b) => a.total_minutes - b.total_minutes),
     };
@@ -366,7 +410,7 @@ export class Planner {
     return { id, name: s?.name ?? id, lat: s?.lat ?? 0, lon: s?.lon ?? 0, offset_s: offset };
   }
 
-  private option(it: Itinerary, now: number): PlanOption {
+  private option(it: Itinerary, now: number, fromName: string, toName: string): PlanOption {
     let elapsed = 0;
     const steps: PlanStep[] = it.steps.map((step) => {
       if (step.kind === "walk") {
@@ -382,9 +426,9 @@ export class Planner {
           live: false,
           next_trains: [],
           alerts: [],
-          from_name: this.name(step.from),
-          to_name: this.name(step.to),
-          to_id: step.to,
+          from_name: step.from === HERE ? fromName : this.name(step.from),
+          to_name: step.to === THERE ? toName : this.name(step.to),
+          to_id: step.to === THERE ? null : step.to, // the last walk (to a place) has no station
         };
       }
       elapsed += step.wait_s + step.ride_s;

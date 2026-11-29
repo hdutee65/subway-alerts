@@ -141,6 +141,13 @@ export async function renderSettings(root: HTMLElement, signal: AbortSignal): Pr
         "No account, no email, no tracking. Your commutes are tied to a random key stored in this browser. ",
         "The visit counter stores one number per day and nothing about who visited.",
       ),
+      h(
+        "p",
+        { class: "muted small" },
+        "Your location and the places you search are used for that one trip and never stored. ",
+        "Address search looks up the text you type with NYC GeoSearch and OpenStreetMap (Photon), through our server, ",
+        "so they never see who searched.",
+      ),
       statsLine,
       hasDevice()
         ? h(
