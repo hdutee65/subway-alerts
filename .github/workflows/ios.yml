@@ -30,6 +30,18 @@ jobs:
       - run: npm ci
       - name: Build the web app and copy it into the iOS project
         run: npm run build:ios
+      # Capacitor's Swift package downloads prebuilt frameworks from GitHub releases, and
+      # that download sometimes fails for a minute (HTTP 5xx/618). Retry it before building.
+      - name: Fetch Swift packages (with retries)
+        working-directory: frontend/ios/App
+        run: |
+          for attempt in 1 2 3 4; do
+            xcodebuild -project App.xcodeproj -scheme App -resolvePackageDependencies \
+              -derivedDataPath build && exit 0
+            echo "Package download failed (attempt $attempt), retrying in $((attempt * 20))s"
+            sleep $((attempt * 20))
+          done
+          exit 1
       - name: Compile for iPhone (unsigned)
         working-directory: frontend/ios/App
         run: |

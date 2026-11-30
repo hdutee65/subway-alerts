@@ -23,6 +23,11 @@ In Xcode: pick a simulator or your plugged-in iPhone and press Run.
 
 Apps signed with a free team stop opening after 7 days; run again from Xcode to renew.
 
+Without opening Xcode: `sh scripts/install-iphone.sh [device-id]` (from `frontend/`) builds, signs and
+installs in one go (`xcrun devicectl list devices` shows the id; set `TEAM=` for another team).
+Run it in a normal Terminal: the first time, macOS asks for your Mac password to let `codesign`
+use the signing key, and "Always Allow" stops it asking again.
+
 ## How it differs from the web app
 
 - **Offline:** the files ship inside the app, so it always opens offline. When the API can't be reached, the planner runs on the phone as in the web app.
