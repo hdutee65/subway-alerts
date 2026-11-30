@@ -9,7 +9,8 @@ TEAM="${TEAM:-HYXY2X6Z79}"
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 cd "$(dirname "$0")/.."
 npm run build:ios
-OUT="${TMPDIR:-/tmp}/subway-alerts-device"
+# Not in $TMPDIR: macOS deletes old files there, which breaks the cached Swift packages.
+OUT="$HOME/Library/Developer/Xcode/DerivedData/subway-alerts-device"
 xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug \
   -destination "id=$DEVICE" -derivedDataPath "$OUT" -allowProvisioningUpdates \
   DEVELOPMENT_TEAM="$TEAM" -quiet build
