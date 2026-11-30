@@ -252,9 +252,30 @@ class DepartureStationOut(BaseModel):
     boards: list[BoardOut]
 
 
+class BusBoardOut(BaseModel):
+    route: str  # "M7"
+    destination: str
+    color: str | None = None
+    text_color: str | None = None
+    minutes: list[int]  # predicted minutes until the next buses (may be empty)
+    distance: str | None = None  # the first bus: "2 stops away", "approaching"
+
+
+class BusStopOut(BaseModel):
+    code: str
+    name: str
+    lat: float
+    lon: float
+    direction: str | None = None
+    walk_minutes: int
+    boards: list[BusBoardOut]
+
+
 class DeparturesOut(BaseModel):
     generated_at: int
     stations: list[DepartureStationOut]
+    bus_stops: list[BusStopOut] = Field(default_factory=list)  # needs MTA_BUS_TIME_KEY
+    buses_enabled: bool = False
 
 
 class TrainOut(BaseModel):

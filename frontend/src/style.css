@@ -705,3 +705,11 @@ button.board-station { text-decoration: underline; text-decoration-color: var(--
 .board-times strong { font-size: 1.15rem; }
 .board-times .due { color: var(--good); }
 .sheet .live-boards { margin: 8px 0 12px; max-height: 40vh; overflow-y: auto; }
+
+/* Buses on the departure board */
+.boards-sub { margin: 0 0 6px; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.bus-stop + .bus-stop { margin-top: 12px; }
+.bus-pill {
+  flex: none; min-width: 44px; padding: 3px 7px; border-radius: 6px; text-align: center;
+  font-weight: 800; font-size: 0.85rem; letter-spacing: 0.02em;
+}

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -73,6 +74,16 @@ def mta_transport(fail: bool = False) -> httpx.MockTransport:
             return httpx.Response(200, content=(FIXTURES / "nyct_ene_equipments.json").read_bytes())
         if "nyct_ene" in url:
             return httpx.Response(200, content=(FIXTURES / "nyct_ene.json").read_bytes())
+        if "bustime.mta.info" in url:
+            if request.url.params.get("key") != "test-bus-key":
+                return httpx.Response(403)
+            if "stops-for-location" in url:
+                return httpx.Response(200, content=(FIXTURES / "bustime-stops.json").read_bytes())
+            if "stop-monitoring" in url:
+                # Expected times a few minutes from now, so the board reads like live data.
+                soon = lambda m: datetime.fromtimestamp(time.time() + m * 60, UTC).isoformat()  # noqa: E731
+                body = (FIXTURES / "bustime-arrivals.json").read_text()
+                return httpx.Response(200, text=body.replace("EXPECTED_1", soon(3)).replace("EXPECTED_2", soon(14)))
         if "gtfs-lirr" in url:
             return httpx.Response(200, content=(FIXTURES / "gtfs-lirr.pb").read_bytes())
         if "gtfs-l" in url:
@@ -445,3 +456,29 @@ def test_walks_from_and_to_points_use_the_nearest_entrance(tmp_path: Path) -> No
     assert last["kind"] == "walk" and last["entrance"] is not None
     transfers = [s for s in steps[1:-1] if s["kind"] == "walk"]
     assert all(s["entrance"] is None for s in transfers)
+
+
+def test_bus_boards_near_a_point_with_a_key(tmp_path: Path) -> None:
+    client, _ = make_client(tmp_path, bus_time_key="test-bus-key")
+    d = client.get("/api/departures", params={"lat": 40.7175, "lon": -73.9566}).json()
+    assert d["buses_enabled"] is True
+    stops = d["bus_stops"]
+    assert [s["code"] for s in stops] == ["302447", "302434"]  # nearest first; the far stop is left out
+    [board] = stops[0]["boards"]
+    assert board["route"] == "B62" and board["color"] == "#00AEEF"
+    assert board["destination"] == "LONG IS CITY QUEENS PLAZA"
+    assert board["minutes"] in ([2, 13], [3, 14])  # time passes between fixture and request
+    assert board["distance"] == "2 stops away"
+    assert stops[0]["name"] == "Bedford Av/N 7 St"
+
+
+def test_no_key_means_no_buses_and_no_bus_time_calls(api: tuple[TestClient, FakePusher]) -> None:
+    client, _ = api
+    d = client.get("/api/departures", params={"lat": 40.7175, "lon": -73.9566}).json()
+    assert d["bus_stops"] == [] and d["buses_enabled"] is False
+
+
+def test_a_wrong_key_still_gives_the_train_boards(tmp_path: Path) -> None:
+    client, _ = make_client(tmp_path, bus_time_key="wrong")
+    d = client.get("/api/departures", params={"lat": 40.7175, "lon": -73.9566}).json()
+    assert d["stations"] and d["bus_stops"] == []

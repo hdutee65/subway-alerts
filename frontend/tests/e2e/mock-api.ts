@@ -74,6 +74,29 @@ export async function mockApi(
             boards: [board("L", "N", "8 Av", [0, 5, 9]), board("L", "S", "Canarsie-Rockaway Pkwy", [3, 8])],
           },
         ],
+        buses_enabled: true,
+        bus_stops: query.has("lat")
+          ? [
+              {
+                code: "305423",
+                name: "Bedford Av/N 7 St",
+                lat: 40.7178,
+                lon: -73.9573,
+                direction: "S",
+                walk_minutes: 1,
+                boards: [
+                  {
+                    route: "B62",
+                    destination: "DOWNTOWN BROOKLYN FULTON MALL",
+                    color: "#006CB7",
+                    text_color: "#FFFFFF",
+                    minutes: [4, 16],
+                    distance: "2 stops away",
+                  },
+                ],
+              },
+            ]
+          : [],
       });
     }
     if (path === "/api/trains") return json(route, { generated_at: Math.floor(Date.now() / 1000), trains: [] });

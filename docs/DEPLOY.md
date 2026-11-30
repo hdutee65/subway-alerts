@@ -24,6 +24,7 @@ Create a free Neon project, open **Connect**, turn **Connection pooling** off an
    - `VAPID_SUBJECT`: a `mailto:` address or an `https://` URL push services can use to reach you
    - `POLL_TOKEN`: a long random string, also saved as the `POLL_TOKEN` GitHub Actions secret
    - `CORS_ORIGINS=https://<your-user>.github.io`, `TRUST_PROXY=true`, `RUN_POLLER=false`
+   - `MTA_BUS_TIME_KEY` (optional): a free key from [MTA Bus Time](https://register.developer.obanyc.com/). With it, "Trains near you" also lists the next buses at the stops within a 5-minute walk; without it, buses are simply left out. Never commit it: it travels in Bus Time's query string, so the app doesn't log those URLs.
 3. Deploy, then check `https://<project>.vercel.app/health` returns `{"ok": true, ...}`.
 
 `RUN_POLLER=false` because a serverless function only runs while it handles a request, so a background loop would never fire. Step 4 drives the poll instead.

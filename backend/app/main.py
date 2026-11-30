@@ -30,6 +30,7 @@ from app.live import next_trains, prev_index, train_positions
 from app.matching import NYC, STATUS_LABELS, alert_hits_segment, line_status, watch_window
 from app.models import Commute, DailyVisits, Device, Notification, PushSubscription
 from app.mta.alerts import Alert
+from app.mta.bustime import BusArrival, BusTime, BusTimeError
 from app.mta.client import MtaClient
 from app.mta.elevators import Elevators
 from app.mta.static import Direction, Segment, SegmentError, StaticData, load_lirr, load_static
@@ -57,6 +58,8 @@ LIVE_WINDOW_S = 5 * 60  # a trip leaving within this counts as "now" (live train
 MAX_AHEAD_S = 7 * 24 * 3600  # how far ahead a trip can be planned
 DEPARTURES_RADIUS_M = 800  # stations within this walk show up under "near me"
 DEPARTURES_MAX_STATIONS = 4
+BUS_RADIUS_M = 400  # bus stops are everywhere: only the ones a few minutes away
+BUS_MAX_STOPS = 4
 
 
 def hash_token(token: str) -> str:
@@ -455,6 +458,7 @@ def create_app(
             steps=steps,
         )
 
+    bus_time = BusTime(client_http, settings.bus_time_key) if settings.bus_time_key else None
     prev = prev_index(planner.edges)
     coords = {sid: (float(s["lat"]), float(s["lon"])) for sid, s in net.stations.items()}
 
@@ -521,8 +525,60 @@ def create_app(
                     id=sid, name=info["name"], lat=info["lat"], lon=info["lon"], walk_minutes=walk, boards=boards
                 )
             )
+        bus_stops = await bus_boards(lat, lon) if lat is not None and lon is not None and not station else []
         response.headers["Cache-Control"] = "no-store"
-        return schemas.DeparturesOut(generated_at=now, stations=out)
+        return schemas.DeparturesOut(
+            generated_at=now, stations=out, bus_stops=bus_stops, buses_enabled=bus_time is not None
+        )
+
+    async def bus_boards(lat: float, lon: float) -> list[schemas.BusStopOut]:
+        """The closest bus stops (one per direction of travel) with their next buses.
+        Bus Time being down, or no key, just means no buses on the board."""
+        if bus_time is None:
+            return []
+        try:
+            stops = await bus_time.stops_near(lat, lon)
+        except BusTimeError as exc:
+            log.warning("bus stops: %s", exc)
+            return []
+        near = sorted(
+            (distance_m(lat, lon, s.lat, s.lon), s) for s in stops if distance_m(lat, lon, s.lat, s.lon) <= BUS_RADIUS_M
+        )
+        picked = near[:BUS_MAX_STOPS]
+        results = await asyncio.gather(*(bus_time.arrivals(s.code) for _, s in picked), return_exceptions=True)
+        out = []
+        for (dist, stop), arrivals in zip(picked, results, strict=True):
+            if isinstance(arrivals, BaseException):
+                log.warning("bus arrivals: %s", arrivals)
+                continue
+            colors = {r.name: r for r in stop.routes}
+            groups: dict[tuple[str, str], list[BusArrival]] = {}
+            for a in arrivals:
+                groups.setdefault((a.route, a.destination), []).append(a)
+            boards = [
+                schemas.BusBoardOut(
+                    route=route,
+                    destination=dest,
+                    color=colors[route].color if route in colors else None,
+                    text_color=colors[route].text_color if route in colors else None,
+                    minutes=[a.minutes for a in items if a.minutes is not None][:3],
+                    distance=items[0].distance,
+                )
+                for (route, dest), items in groups.items()
+            ]
+            if boards:
+                out.append(
+                    schemas.BusStopOut(
+                        code=stop.code,
+                        name=stop.name.title(),
+                        lat=stop.lat,
+                        lon=stop.lon,
+                        direction=stop.direction,
+                        walk_minutes=max(1, round(walk_seconds(dist) / 60)),
+                        boards=boards,
+                    )
+                )
+        return out
 
     @app.get("/api/trains", response_model=schemas.TrainsOut)
     async def trains(

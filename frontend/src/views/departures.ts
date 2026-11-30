@@ -3,7 +3,7 @@
 // opens when you tap a stop. Boards refresh every 30 s while they're on screen, and the
 // minutes count down in between from the time of the last answer.
 
-import { type Board, type DepartureStation, type DeparturesResponse, api } from "../api";
+import { type Board, type BusBoard, type BusStop, type DepartureStation, type DeparturesResponse, api } from "../api";
 import { bullet } from "../bullets";
 import { h } from "../dom";
 
@@ -134,5 +134,86 @@ export function stationBoard(stationId: string): HTMLElement {
           : h("p", { class: "muted small" }, "No trains due right now."),
       ];
     },
+  );
+}
+
+const HEADINGS: Record<string, string> = {
+  N: "north",
+  NE: "northeast",
+  E: "east",
+  SE: "southeast",
+  S: "south",
+  SW: "southwest",
+  W: "west",
+  NW: "northwest",
+};
+
+/** "LONG IS CITY QUEENS PLAZA" -> "Long Is City Queens Plaza" (Bus Time shouts). */
+export function titleCase(text: string): string {
+  return text.toLowerCase().replace(/(^|[\s/-])(\p{L})/gu, (_, sep: string, c: string) => sep + c.toUpperCase());
+}
+
+function busPill(board: BusBoard): HTMLElement {
+  const pill = h("span", { class: "bus-pill", "aria-label": `${board.route} bus` }, board.route);
+  pill.style.background = board.color ?? "#0039A6";
+  pill.style.color = board.text_color ?? "#FFFFFF";
+  return pill;
+}
+
+function busRow(board: BusBoard, fetchedAt: number): HTMLElement {
+  const times = board.minutes.map((m) => minutesNow(m, fetchedAt, Date.now()));
+  const [first, ...rest] = times;
+  return h(
+    "li",
+    { class: "board" },
+    busPill(board),
+    h(
+      "span",
+      { class: "board-to" },
+      h("strong", {}, titleCase(board.destination)),
+      board.distance ? h("small", { class: "muted" }, board.distance) : null,
+    ),
+    h(
+      "span",
+      { class: "board-times" },
+      first !== undefined
+        ? [
+            h("strong", { class: first <= 1 ? "due" : "" }, dueLabel(first)),
+            first > 0 ? h("small", {}, " min") : null,
+            rest.length ? h("small", { class: "muted" }, ` · ${rest.join(", ")}`) : null,
+          ]
+        : h("small", { class: "muted" }, "No time yet"),
+    ),
+  );
+}
+
+/** Bus stops near you with their next buses, under the train boards. */
+export function busBoards(stops: BusStop[], fetchedAt: number): HTMLElement | null {
+  if (!stops.length) return null;
+  return h(
+    "section",
+    { class: "boards bus-boards" },
+    h("h3", { class: "boards-sub" }, "Buses"),
+    ...stops.map((stop) =>
+      h(
+        "div",
+        { class: "bus-stop" },
+        h(
+          "header",
+          { class: "boards-head" },
+          h("strong", {}, stop.name),
+          h(
+            "span",
+            { class: "muted small" },
+            `${stop.direction ? `heading ${HEADINGS[stop.direction] ?? stop.direction} · ` : ""}🚶 ${stop.walk_minutes} min`,
+          ),
+        ),
+        h(
+          "ul",
+          { class: "board-list" },
+          stop.boards.map((b) => busRow(b, fetchedAt)),
+        ),
+      ),
+    ),
   );
 }

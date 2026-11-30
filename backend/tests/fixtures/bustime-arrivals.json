@@ -1,0 +1,86 @@
+{
+ "Siri": {
+  "ServiceDelivery": {
+   "ResponseTimestamp": "2026-11-30T18:00:00-05:00",
+   "StopMonitoringDelivery": [
+    {
+     "MonitoredStopVisit": [
+      {
+       "MonitoredVehicleJourney": {
+        "LineRef": "MTA NYCT_B62",
+        "DirectionRef": "0",
+        "PublishedLineName": [
+         "B62"
+        ],
+        "DestinationName": [
+         "LONG IS CITY QUEENS PLAZA"
+        ],
+        "MonitoredCall": {
+         "ExpectedArrivalTime": "EXPECTED_1",
+         "ArrivalProximityText": "2 stops away",
+         "Extensions": {
+          "Distances": {
+           "PresentableDistance": "2 stops away",
+           "StopsFromCall": 2
+          }
+         }
+        }
+       }
+      },
+      {
+       "MonitoredVehicleJourney": {
+        "LineRef": "MTA NYCT_B62",
+        "DirectionRef": "0",
+        "PublishedLineName": [
+         "B62"
+        ],
+        "DestinationName": [
+         "LONG IS CITY QUEENS PLAZA"
+        ],
+        "MonitoredCall": {
+         "Extensions": {
+          "Distances": {
+           "PresentableDistance": "4.1 miles away"
+          }
+         }
+        }
+       }
+      },
+      {
+       "MonitoredVehicleJourney": {
+        "LineRef": "MTA NYCT_B62",
+        "DirectionRef": "0",
+        "PublishedLineName": [
+         "B62"
+        ],
+        "DestinationName": [
+         "LONG IS CITY QUEENS PLAZA"
+        ],
+        "MonitoredCall": {
+         "ExpectedArrivalTime": "EXPECTED_2",
+         "Extensions": {
+          "Distances": {
+           "PresentableDistance": "1.2 miles away"
+          }
+         }
+        }
+       }
+      },
+      {
+       "MonitoredVehicleJourney": {
+        "LineRef": "MTA NYCT_B62",
+        "PublishedLineName": [
+         "B62"
+        ],
+        "DestinationName": [
+         "X"
+        ],
+        "MonitoredCall": {}
+       }
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

@@ -142,9 +142,31 @@ export interface DepartureStation {
   boards: Board[];
 }
 
+/** The next buses of one route and destination at a stop (MTA Bus Time). */
+export interface BusBoard {
+  route: string;
+  destination: string;
+  color: string | null;
+  text_color: string | null;
+  minutes: number[];
+  distance: string | null; // the first bus: "2 stops away"
+}
+
+export interface BusStop {
+  code: string;
+  name: string;
+  lat: number;
+  lon: number;
+  direction: string | null;
+  walk_minutes: number;
+  boards: BusBoard[];
+}
+
 export interface DeparturesResponse {
   generated_at: number;
   stations: DepartureStation[];
+  bus_stops?: BusStop[];
+  buses_enabled?: boolean;
 }
 
 /** A train's estimated position now (see backend/app/live.py). */

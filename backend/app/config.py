@@ -30,4 +30,6 @@ class Settings:
     rate_limit_per_minute: int = field(default_factory=lambda: int(os.getenv("RATE_LIMIT_PER_MINUTE", "60")))
     # Only trust X-Forwarded-For when running behind a known proxy (Render, Fly).
     trust_proxy: bool = field(default_factory=lambda: os.getenv("TRUST_PROXY", "false").lower() == "true")
+    # Free key for MTA Bus Time (register.developer.obanyc.com). Empty: no buses shown.
+    bus_time_key: str = field(default_factory=lambda: os.getenv("MTA_BUS_TIME_KEY", ""), repr=False)
     max_commutes_per_device: int = 10

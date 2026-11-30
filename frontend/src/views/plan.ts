@@ -19,7 +19,7 @@ import { loading, problem } from "./common";
 import { compassPoint, distanceLabel, walkGuide } from "./compass";
 import { type SavedPlace, addRecent, savedPlaces, setFavorite } from "../saved-places";
 import { matchStations, suggestions } from "./suggest";
-import { liveBoards, stationBoard, stationBoards } from "./departures";
+import { busBoards, liveBoards, stationBoard, stationBoards } from "./departures";
 import { startGo } from "./go";
 import { openRouteMap } from "./routemap";
 import { walkMap } from "./walkmap";
@@ -572,10 +572,13 @@ function nearMe(): HTMLElement {
           h("h2", {}, "Trains near you"),
           liveBoards(
             (signal) => api.departures(here, signal),
-            (data, fetchedAt) =>
-              data.stations.length
-                ? data.stations.map((s) => stationBoards(s, fetchedAt, pick))
-                : [h("p", { class: "muted small" }, "No stations within a 10-minute walk. Plan a trip above.")],
+            (data, fetchedAt) => {
+              const trains = data.stations.map((s) => stationBoards(s, fetchedAt, pick));
+              const buses = busBoards(data.bus_stops ?? [], fetchedAt);
+              if (!trains.length && !buses)
+                return [h("p", { class: "muted small" }, "No stations within a 10-minute walk. Plan a trip above.")];
+              return [...trains, ...(buses ? [buses] : [])];
+            },
           ),
         );
       })
