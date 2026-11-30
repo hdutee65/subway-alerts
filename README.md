@@ -18,6 +18,10 @@ Pick your train, where you get on and off, and when you ride (for example, the F
 - **Walking guide.** A small map of you, the station and nearby stations, which turns with your phone's compass, plus turn hints, distance, a progress bar, and whether you'll make the train. Transfers open into step-by-step directions.
 - **Go from anywhere to anywhere.** Type an address or a place ("Barclays Center", "350 5th Ave", "Elmont"), not just a station. Stations are suggested first; addresses come from NYC GeoSearch and landmarks from OpenStreetMap (Photon), through the API so results are cached. The trip walks from the place to the best nearby station and from the last station to the door, and the search counts both walks.
 - **Subway plus the LIRR.** Long Island Rail Road branches are part of the same route search, so a trip from Elmont or anywhere in Nassau rides the LIRR into Jamaica, Penn Station, Grand Central or Atlantic Terminal and changes to the subway there. LIRR waits come from the real timetable (the next train when you reach the platform), not an average. Where no station is close, the search widens instead of giving up and says when the walk is long.
+- **Choices, and arrive by.** Up to three routes, each tagged with what it's best at (fastest, no/fewer transfers, less walking). Pick a time to leave at, or a time to *arrive by*, and the app works out when to leave.
+- **Street map.** The whole trip full screen on a real map (MapLibre GL + OpenStreetMap tiles from OpenFreeMap): each train in its line color through every stop, walks dotted, your position live. The map library loads only when you open it.
+- **GO mode.** Start a trip and get one big instruction at a time: walk to the station, board, "3 stops to go", "get off at the next stop", with a buzz and a notification one stop before yours. Underground there's no GPS, so stops are counted from the timetable; a GPS fix at a later station moves it forward.
+- **Elevator outages.** Elevators out at the stations where you get on or off a train, from the MTA's elevator feed, with when they're due back and the MTA's own way around them.
 - **Works offline.** The same planner runs on the phone from the schedule when there's no signal (most of the subway). A parity test checks it gives the same answers as the server.
 - **iPhone app.** The same app wrapped with Capacitor for the App Store / Xcode ([docs/IOS.md](docs/IOS.md)); or add the web app to your Home Screen from Safari.
 - **Live line status** for all 26 subway routes, built from the MTA service-alerts feed.
@@ -79,7 +83,7 @@ flowchart LR
 | Feeds | `gtfs-realtime-bindings` (protobuf), Pydantic for the alerts JSON | Feed format changes fail loudly in one place |
 | Push | Web Push + VAPID via `pywebpush` | Free, works on Android, desktop and iOS 16.4+ |
 | Frontend | Vite + TypeScript (strict), no framework, ~8 KB gzipped JS | Small enough to read in one sitting; fast on a phone on a subway platform |
-| Quality | ruff, mypy `--strict`, pytest (119 tests), Vitest, Playwright (mobile + desktop), CodeQL, Dependabot | |
+| Quality | ruff, mypy `--strict`, pytest (125 tests), Vitest, Playwright (mobile + desktop), CodeQL, Dependabot | |
 | Hosting | Vercel (API, free Hobby plan), Neon (Postgres, free), GitHub Pages (PWA) | $0/month, no credit card |
 
 ## Run it locally
@@ -125,7 +129,7 @@ See [docs/DEPLOY.md](docs/DEPLOY.md): Vercel (API), Neon (free Postgres), GitHub
 
 ## Credits and disclaimer
 
-Data from the [MTA developer feeds](https://api.mta.info/). This project is not affiliated with or endorsed by the MTA. Line colors come from the MTA's public GTFS data so riders can recognize their line; the app's design, icon and maps are its own (no MTA logos or signage, no third-party map tiles). Address search uses [NYC GeoSearch](https://geosearch.planninglabs.nyc/) (NYC Planning) and [Photon](https://photon.komoot.io/) with © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors' data; only the typed text is sent to them. Alerts can be late or wrong; check official sources before you travel.
+Data from the [MTA developer feeds](https://api.mta.info/). This project is not affiliated with or endorsed by the MTA. Line colors come from the MTA's public GTFS data so riders can recognize their line; the app's design and icon are its own (no MTA logos or signage). The street map uses [OpenFreeMap](https://openfreemap.org/) tiles with © [OpenMapTiles](https://openmaptiles.org/) and © OpenStreetMap contributors' data, drawn by [MapLibre GL JS](https://maplibre.org/). Address search uses [NYC GeoSearch](https://geosearch.planninglabs.nyc/) (NYC Planning) and [Photon](https://photon.komoot.io/) with © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors' data; only the typed text is sent to them. Alerts can be late or wrong; check official sources before you travel.
 
 ## License
 

@@ -212,12 +212,23 @@ Injecting dependencies (`create_app(settings, http=..., pusher=...)`) is what ma
 
 **Honest limits.** No LIRR live data yet (the GTFS-RT feed exists), holidays use the normal timetable, and no buses: the n6 in Elmont is a NICE bus (Nassau County), not MTA.
 
-## 18. What I'd do next
+## 18. Closing the gap with real navigation apps
+
+After using Citymapper, Transit and Google Maps side by side with this app, four things mattered most for a daily rider. Each shipped as its own commit.
+
+**Route choices and "arrive by"** (`frontend/src/views/plan.ts`). The planner already returned up to three options; now each is tagged by what it beats the fastest one at (fewer transfers, less walking), not just "Fastest" on the first. *Arrive by* is the interesting part: Dijkstra only searches forward from a departure time. `planArriveBy` guesses a departure (deadline − 45 min), plans, then slides the departure by how early or late the trip lands, at most four tries, and keeps the latest one that still makes it. It has to iterate because the schedule changes through the day, so a trip's length depends on when you leave. If even leaving now is too late, it says so.
+
+**A real map** (`frontend/src/views/routemap.ts`). MapLibre GL JS draws vector tiles from OpenFreeMap (free, no key, no account). `routeGeometry` is a pure function that turns a trip into GeoJSON: one line per train through every stop (from the plan's stop coordinates), straight dotted lines for walks, points where you get on and off. It's unit-tested without a browser. Two gotchas: the library is ~300 KB gzipped, so it's a dynamic `import()` that loads only when the map opens (the first load is still ~30 KB of JS, gzipped); and MapLibre runs tile parsing in a web worker whose URL it guesses wrong once Vite bundles it, so the worker file is imported with `?url` and passed to `setWorkerUrl`.
+
+**GO mode** (`frontend/src/views/go.ts`). The hard question is "where is the rider?" when GPS doesn't work underground. `goView` combines two sources: the clock (stops reached = the timetable offsets passed since you boarded) and GPS (a fix within 150 m of a later station moves you forward, never back, because one bad fix shouldn't undo progress). Boarding is a tap, or assumed two minutes after the train's time. It's a pure function of (legs, state, now, nearStation), so tests can fast-forward time. One stop before yours: a banner, haptics in the iPhone app, and a notification if allowed. Honest limit: phones pause web pages in the background, so the screen is kept on with the Wake Lock API instead of promising alerts from a locked phone.
+
+**Elevator outages** (`backend/app/mta/elevators.py`). Two free MTA feeds: outages by equipment id, and the list of every elevator with the GTFS stop ids it serves (several for a station complex, like `L03/R20`) plus the MTA's advice for getting around it. Joining them gives "elevators out at this station id". Each ride step lists the ones at its boarding and leaving stations and whether those stations are step-free. Planned (future) outages and escalators are left out. The outage feed is cached 5 minutes; the 640 KB equipment list 12 hours. If the feed fails the plan still comes back, just without the notice.
+
+## 19. What I'd do next
 
 - Alembic migrations instead of `create_all`.
 - Email as a fallback channel for browsers without push (free tier of Resend or similar).
 - Per-station headways for a sharper long-wait rule.
-- Show elevator outages for accessibility (a separate MTA feed).
 - Structured logs and an uptime check on `/health`.
 - Buses: MTA bus GTFS for the city and NICE for Nassau, plus LIRR real-time arrivals.
 - Real street-level walking routes and station entrances (MTA publishes entrance locations; OpenStreetMap has streets).
