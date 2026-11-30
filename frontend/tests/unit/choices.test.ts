@@ -3,9 +3,9 @@ import type { PlanOption, PlanResponse, PlanStep } from "../../src/api";
 import { optionTags, planArriveBy } from "../../src/views/plan";
 
 const walk = (minutes: number): PlanStep =>
-  ({ kind: "walk", minutes, stops: [], wait_minutes: 0, live: false, next_trains: [], alerts: [] }) as PlanStep;
+  ({ kind: "walk", minutes, stops: [], wait_minutes: 0, live: false, next_trains: [], alerts: [] }) as unknown as PlanStep;
 const ride = (route: string): PlanStep =>
-  ({ kind: "ride", route, minutes: 10, stops: [], wait_minutes: 2, live: false, next_trains: [], alerts: [] }) as PlanStep;
+  ({ kind: "ride", route, minutes: 10, stops: [], wait_minutes: 2, live: false, next_trains: [], alerts: [] }) as unknown as PlanStep;
 const option = (total: number, transfers: number, walking: number, arrive = 0): PlanOption => ({
   total_minutes: total,
   arrive_at: arrive,
