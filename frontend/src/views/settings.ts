@@ -1,3 +1,4 @@
+import { clearPlaces } from "../saved-places";
 import { api, hasDevice } from "../api";
 import { clear, h, toast } from "../dom";
 import { type PushStatus, disablePush, enablePush, isIosBrowserTab, isNativeApp, pushState } from "../push";
@@ -71,7 +72,9 @@ export async function renderSettings(root: HTMLElement, signal: AbortSignal): Pr
               onclick: async () => {
                 try {
                   const { delivered } = await api.testPush();
-                  toast(delivered ? "Test sent. It should appear in a few seconds." : "The push service didn't accept it.");
+                  toast(
+                    delivered ? "Test sent. It should appear in a few seconds." : "The push service didn't accept it.",
+                  );
                 } catch (err) {
                   toast(err instanceof Error ? err.message : "Test failed", "error");
                 }
@@ -146,7 +149,19 @@ export async function renderSettings(root: HTMLElement, signal: AbortSignal): Pr
         { class: "muted small" },
         "Your location and the places you search are used for that one trip and never stored. ",
         "Address search looks up the text you type with NYC GeoSearch and OpenStreetMap (Photon), through our server, ",
-        "so they never see who searched.",
+        "so they never see who searched. Home, Work and recent places stay on this phone.",
+      ),
+      h(
+        "button",
+        {
+          class: "btn btn-ghost btn-small",
+          type: "button",
+          onclick: () => {
+            clearPlaces();
+            toast("Saved and recent places cleared");
+          },
+        },
+        "Clear saved places",
       ),
       statsLine,
       hasDevice()

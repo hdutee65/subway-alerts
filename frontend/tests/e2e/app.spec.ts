@@ -159,6 +159,31 @@ test("plans between any two places, not just stations", async ({ page }) => {
   await expect(page).toHaveURL(/#plan$/); // addresses stay out of the URL
 });
 
+test("saves Home and offers recent places for one-tap trips", async ({ page }) => {
+  await mockApi(page);
+  await page.goto("./#plan");
+  await page.getByLabel("From", { exact: true }).fill("Bedford Av (L)");
+  await page.getByLabel("To", { exact: true }).fill("Grand Central-42 St (4 5 6)");
+  await page.getByRole("button", { name: "Find the fastest route" }).click();
+  await page.getByRole("button", { name: "Home" }).click();
+  await expect(page.getByRole("button", { name: "Home ✓" })).toBeVisible();
+
+  await page.goto("./#status");
+  await page.goto("./#plan");
+  const quick = page.getByRole("group", { name: "Saved and recent places" });
+  await expect(quick.getByRole("button", { name: "Home" })).toBeVisible();
+  await expect(quick.getByRole("button", { name: /Bedford Av/ })).toBeVisible();
+
+  // Tap a recent place for the start, then Home for the destination: the trip runs.
+  await page.getByLabel("From", { exact: true }).fill("");
+  await page.getByLabel("To", { exact: true }).fill("");
+  await page.getByLabel("From", { exact: true }).focus();
+  await quick.getByRole("button", { name: /Bedford Av/ }).click();
+  await quick.getByRole("button", { name: "Home" }).click();
+  await expect(page.getByLabel("To", { exact: true })).toHaveValue("Grand Central-42 St (4 5 6)");
+  await expect(page.locator(".trip-map")).toBeVisible();
+});
+
 test("suggests stations as you type", async ({ page }) => {
   await mockApi(page);
   await page.goto("./#plan");

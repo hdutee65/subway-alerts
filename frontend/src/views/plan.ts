@@ -16,6 +16,7 @@ import { localPlanner, localStations } from "../offline/data";
 import { PlanError, bearing, distanceM } from "../offline/planner";
 import { loading, problem } from "./common";
 import { compassPoint, distanceLabel, walkGuide } from "./compass";
+import { type SavedPlace, addRecent, savedPlaces, setFavorite } from "../saved-places";
 import { matchStations, suggestions } from "./suggest";
 import { walkMap } from "./walkmap";
 import { openEditor, stations } from "./editor";
@@ -175,6 +176,51 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
     if (from.value.trim()) form.requestSubmit();
   });
   let here: Point | null = null; // set by the location button; never stored or put in the URL
+
+  // One-tap places: Home, Work and recent searches (kept on this phone only).
+  let target: HTMLInputElement | null = null; // the box a chip fills; the last one focused
+  for (const input of [from, to]) input.addEventListener("focus", () => (target = input));
+  const quick = h("div", { class: "quick-places", role: "group", "aria-label": "Saved and recent places" });
+  const fill = (place: SavedPlace) => {
+    const input = target ?? (from.value.trim() ? to : from);
+    const box = input === from ? fromSuggest : toSuggest;
+    const label = place.station ? labelOf.get(place.station) : undefined;
+    input.value = label ?? place.name;
+    box.setPlace(
+      place.lat !== undefined && place.lon !== undefined && !label
+        ? { name: place.name, detail: "", lat: place.lat, lon: place.lon }
+        : null,
+    );
+    if (input === from) here = null;
+    haptic();
+    if (from.value.trim() && to.value.trim()) form.requestSubmit();
+    else (input === from ? to : from).focus();
+  };
+  const drawQuick = () => {
+    const { home, work, recent } = savedPlaces();
+    const chip = (icon: string, text: string, place: SavedPlace) =>
+      h(
+        "button",
+        { type: "button", class: "chip", onpointerdown: (e: Event) => e.preventDefault(), onclick: () => fill(place) },
+        h("span", { "aria-hidden": "true" }, icon),
+        text,
+      );
+    const chips = [
+      home ? chip("🏠", "Home", home) : null,
+      work ? chip("💼", "Work", work) : null,
+      ...recent
+        .filter((r) => !(home && r.name === home.name) && !(work && r.name === work.name))
+        .slice(0, 4)
+        .map((r) => chip("🕘", r.name.replace(/ \(.*\)$/, ""), r)),
+    ].filter((c): c is HTMLButtonElement => c !== null);
+    quick.replaceChildren(...chips);
+    quick.hidden = chips.length === 0;
+  };
+  /** A trip end the way the rider would want it back: a station label or a named point. */
+  const keep = (end: TripEnd, name: string): SavedPlace | null => {
+    if (typeof end === "string") return { name: labelOf.get(end) ?? name, station: end };
+    return end.name ? { name: end.name, lat: end.lat, lon: end.lon } : null; // never your GPS position
+  };
   const near = h("p", { class: "near muted small", role: "status" });
   from.addEventListener("input", () => {
     if (from.value !== MY_LOCATION) here = null;
@@ -250,6 +296,7 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
       ),
       swap,
     ),
+    quick,
     near,
     error,
     go,
@@ -269,10 +316,15 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
         remember(origin, toId);
         history.replaceState(null, "", `#plan?${new URLSearchParams({ from: origin, to: toId }).toString()}`);
       } else {
-        // Locations and addresses (maybe someone's home) stay out of the URL and storage.
+        // Locations and addresses (maybe someone's home) stay out of the URL and its history.
         history.replaceState(null, "", "#plan");
       }
       clear(results);
+      const fromPlace = keep(origin, plan.from_name);
+      const toPlace = keep(toId, plan.to_name);
+      for (const place of [fromPlace, toPlace]) if (place) addRecent(place);
+      drawQuick();
+      if (toPlace) results.append(favoriteBar(toPlace, drawQuick));
       results.append(planView(plan, origin, toId));
       haptic("success");
     } catch (err) {
@@ -339,12 +391,46 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
     })();
   });
 
+  drawQuick();
   const start = initialTrip();
   if (start && labelOf.has(start.from) && labelOf.has(start.to)) {
     from.value = labelOf.get(start.from) ?? "";
     to.value = labelOf.get(start.to) ?? "";
     void search(start.from, start.to);
   }
+}
+
+/** "Save Barclays Center as 🏠 Home / 💼 Work" under a search, or which one it is already. */
+function favoriteBar(place: SavedPlace, changed: () => void): HTMLElement {
+  const bar = h("div", { class: "fav-bar" });
+  const draw = () => {
+    const { home, work } = savedPlaces();
+    const is = (p?: SavedPlace) => p?.name === place.name;
+    const button = (kind: "home" | "work", icon: string, text: string, saved: boolean) =>
+      h(
+        "button",
+        {
+          type: "button",
+          class: `chip${saved ? " chip-on" : ""}`,
+          "aria-pressed": String(saved),
+          onclick: () => {
+            setFavorite(kind, saved ? undefined : place);
+            haptic("success");
+            draw();
+            changed();
+          },
+        },
+        h("span", { "aria-hidden": "true" }, icon),
+        saved ? `${text} ✓` : text,
+      );
+    bar.replaceChildren(
+      h("span", { class: "muted small" }, `Save ${place.name.replace(/ \(.*\)$/, "")} as`),
+      button("home", "🏠", "Home", is(home)),
+      button("work", "💼", "Work", is(work)),
+    );
+  };
+  draw();
+  return bar;
 }
 
 function planView(plan: PlanResponse, origin: TripEnd, destination: TripEnd): HTMLElement {
