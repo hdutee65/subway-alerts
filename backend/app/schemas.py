@@ -167,6 +167,14 @@ class PlaceOut(BaseModel):
     lon: float
 
 
+class ElevatorOut(BaseModel):
+    station_name: str
+    serving: str  # what the elevator connects: "Street to Brooklyn-bound platform"
+    reason: str
+    until: int | None = None  # estimated return to service, unix seconds
+    alternative: str = ""  # the MTA's advice for getting around it
+
+
 class PlanStopOut(BaseModel):
     id: str
     name: str
@@ -190,6 +198,9 @@ class PlanStepOut(BaseModel):
     live: bool = False  # wait_minutes comes from live arrivals, not the schedule
     next_trains: list[int] = Field(default_factory=list)  # minutes until the next few trains
     alerts: list[AlertOut] = Field(default_factory=list)
+    # ride steps: elevators out at the station you board or leave this train at
+    elevators: list[ElevatorOut] = Field(default_factory=list)
+    accessible: list[bool] = Field(default_factory=list)  # [boarding, leaving] station is step-free
     from_name: str | None = None  # walk steps; "Your location" for the walk to the first station
     to_name: str | None = None
     to_id: str | None = None

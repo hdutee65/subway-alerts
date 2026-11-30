@@ -833,6 +833,60 @@ export function optionTags(options: PlanOption[]): string[] {
   });
 }
 
+/** Elevators out where this trip gets on or off a train, each with the MTA's way around it. */
+function elevatorNote(option: PlanOption): HTMLElement | null {
+  const seen = new Set<string>();
+  const outages = option.steps
+    .flatMap((s) => s.elevators ?? [])
+    .filter(
+      (o) =>
+        !seen.has(o.station_name + o.serving) &&
+        seen.add(o.station_name + o.serving),
+    );
+  if (!outages.length) return null;
+  return h(
+    "div",
+    { class: "banner sev-planned elevators", role: "note" },
+    h(
+      "strong",
+      {},
+      `♿ ${outages.length === 1 ? "An elevator is" : `${outages.length} elevators are`} out on this trip`,
+    ),
+    ...outages.map((o) =>
+      h(
+        "details",
+        {},
+        h(
+          "summary",
+          {},
+          `${o.station_name}: ${o.serving}`,
+          o.until
+            ? h(
+                "span",
+                { class: "muted small" },
+                ` · back about ${dayAndTime(o.until)}`,
+              )
+            : null,
+        ),
+        h(
+          "p",
+          { class: "small" },
+          o.alternative && !/not available/i.test(o.alternative)
+            ? o.alternative
+            : "The MTA lists no step-free way around this one. A nearby accessible station may be the better start or end.",
+        ),
+      ),
+    ),
+  );
+}
+
+/** "5:00 PM" today, "Tue 5:00 PM" another day. */
+export function dayAndTime(at: number, now = Date.now() / 1000): string {
+  const day = (t: number) => new Date(t * 1000).toDateString();
+  if (day(at) === day(now)) return clockTime(at);
+  return `${new Date(at * 1000).toLocaleDateString("en-US", { weekday: "short" })} ${clockTime(at)}`;
+}
+
 function optionMeta(o: PlanOption): string {
   const transfers = o.transfers
     ? `${o.transfers} transfer${o.transfers > 1 ? "s" : ""}`
@@ -942,14 +996,16 @@ function tripCard(
             {
               type: "button",
               class: "btn btn-ghost",
+              "aria-label": "Show on map",
               onclick: () => void openRouteMap(option, origin, destination),
             },
-            "🗺️ Show on map",
+            "🗺️ Map",
           ),
         )
       : null,
     farNote,
     warnings,
+    elevatorNote(option),
     tripMap(plan, option, origin, destination),
   );
 

@@ -14,12 +14,17 @@ from dataclasses import dataclass
 import httpx
 
 from app.mta.alerts import Alert, parse_alerts
+from app.mta.elevators import Elevators, join, parse_equipment
 from app.mta.trips import TripFeed, merge, parse_trip_feed
 
 log = logging.getLogger(__name__)
 
 BASE = "https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/"
 ALERTS_URL = BASE + "camsys%2Fsubway-alerts.json"
+OUTAGES_URL = BASE + "nyct%2Fnyct_ene.json"
+EQUIPMENT_URL = BASE + "nyct%2Fnyct_ene_equipments.json"
+OUTAGES_TTL_S = 300  # the MTA updates outages every few minutes
+EQUIPMENT_TTL_S = 12 * 3600  # the list of elevators (640 KB) hardly changes
 
 # Which trip feed carries each route.
 FEED_FOR_ROUTE: dict[str, str] = {
@@ -55,11 +60,11 @@ class MtaClient:
         resp.raise_for_status()
         return resp.content
 
-    async def _cached(self, key: str, url: str, parse):  # type: ignore[no-untyped-def]
+    async def _cached(self, key: str, url: str, parse, ttl: float | None = None):  # type: ignore[no-untyped-def]
         lock = self._locks.setdefault(key, asyncio.Lock())
         async with lock:  # one in-flight download per feed, others wait for its result
             hit = self._cache.get(key)
-            if hit and time.monotonic() - hit.fetched_at < self._ttl:
+            if hit and time.monotonic() - hit.fetched_at < (self._ttl if ttl is None else ttl):
                 return hit.value
             value = parse(await self._get(url))
             self._cache[key] = _Cached(time.monotonic(), value)
@@ -67,6 +72,12 @@ class MtaClient:
 
     async def alerts(self) -> tuple[int, list[Alert]]:
         result: tuple[int, list[Alert]] = await self._cached("alerts", ALERTS_URL, parse_alerts)
+        return result
+
+    async def elevators(self) -> Elevators:
+        """Elevators out of service now, by station."""
+        equipment = await self._cached("equipment", EQUIPMENT_URL, parse_equipment, EQUIPMENT_TTL_S)
+        result: Elevators = await self._cached("outages", OUTAGES_URL, lambda raw: join(raw, equipment), OUTAGES_TTL_S)
         return result
 
     async def trips(self, routes: set[str]) -> TripFeed:

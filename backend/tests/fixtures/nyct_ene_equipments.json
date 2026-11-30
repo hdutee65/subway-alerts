@@ -1,0 +1,32 @@
+[
+ {
+  "station": "Bedford Av",
+  "equipmentno": "EL999",
+  "equipmenttype": "EL",
+  "serving": "Street to Manhattan-bound platform",
+  "ADA": "Y",
+  "isactive": "Y",
+  "elevatorsgtfsstopid": "L08",
+  "alternativeroute": "Take a Canarsie-bound L to Lorimer St and change for a Manhattan-bound L."
+ },
+ {
+  "station": "14 St-Union Sq",
+  "equipmentno": "EL998",
+  "equipmenttype": "EL",
+  "serving": "Mezzanine to L platform",
+  "ADA": "Y",
+  "isactive": "Y",
+  "elevatorsgtfsstopid": "L03/R20",
+  "alternativeroute": ""
+ },
+ {
+  "station": "14 St-Union Sq",
+  "equipmentno": "ES100",
+  "equipmenttype": "ES",
+  "serving": "Escalator",
+  "ADA": "N",
+  "isactive": "Y",
+  "elevatorsgtfsstopid": "L03",
+  "alternativeroute": ""
+ }
+]

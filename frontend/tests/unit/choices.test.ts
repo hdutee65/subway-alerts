@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PlanOption, PlanResponse, PlanStep } from "../../src/api";
-import { optionTags, planArriveBy } from "../../src/views/plan";
+import { dayAndTime, optionTags, planArriveBy } from "../../src/views/plan";
 
 const walk = (minutes: number): PlanStep =>
   ({ kind: "walk", minutes, stops: [], wait_minutes: 0, live: false, next_trains: [], alerts: [] }) as unknown as PlanStep;
@@ -57,5 +57,13 @@ describe("arrive by", () => {
     const target = Math.floor(Date.now() / 1000) + 10 * 60;
     const plan = await planArriveBy("A", "B", target, fake([]));
     expect(plan.late).toBe(true);
+  });
+});
+
+describe("elevator return times", () => {
+  it("adds the weekday when it isn't today", () => {
+    const now = new Date(2026, 10, 30, 17, 0).getTime() / 1000; // Mon Nov 30, 5 PM
+    expect(dayAndTime(now + 3600, now)).not.toMatch(/^[A-Z][a-z]{2} /);
+    expect(dayAndTime(new Date(2026, 11, 1, 17, 0).getTime() / 1000, now)).toMatch(/^Tue /);
   });
 });

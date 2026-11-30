@@ -13,7 +13,7 @@ import logging
 import secrets
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Any
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
@@ -29,6 +29,7 @@ from app.matching import NYC, STATUS_LABELS, alert_hits_segment, line_status, wa
 from app.models import Commute, DailyVisits, Device, Notification, PushSubscription
 from app.mta.alerts import Alert
 from app.mta.client import MtaClient
+from app.mta.elevators import Elevators
 from app.mta.static import Direction, Segment, SegmentError, StaticData, load_lirr, load_static
 from app.mta.trips import Arrival
 from app.places import PlaceSearch
@@ -292,10 +293,10 @@ def create_app(
         if later and at is not None:
             now_dt = datetime.fromtimestamp(at, NYC)
         now = int(now_dt.timestamp())
-        try:
-            _, alerts = await client.alerts()
-        except Exception:  # noqa: BLE001 - plan from the schedule alone
-            alerts = []
+        alerts_res, lifts_res = await asyncio.gather(client.alerts(), client.elevators(), return_exceptions=True)
+        # Either feed failing still leaves a plan from the schedule alone.
+        alerts = [] if isinstance(alerts_res, BaseException) else alerts_res[1]
+        lifts = None if isinstance(lifts_res, BaseException) else lifts_res
         blocked, delayed = alert_constraints(alerts, now)
         try:
             options = planner.options(origin, destination, now_dt, blocked=blocked, delayed=delayed)
@@ -312,7 +313,7 @@ def create_app(
             generated_at=now,
             # Live waits can reorder the options, so sort by what the rider will see.
             options=sorted(
-                (plan_option(o, by_stop, active, now, from_name, to_name) for o in options),
+                (plan_option(o, by_stop, active, now, from_name, to_name, lifts) for o in options),
                 key=lambda o: o.total_minutes,
             ),
         )
@@ -321,6 +322,26 @@ def create_app(
         info = net.stations[stop]
         return schemas.PlanStopOut(id=stop, name=info["name"], lat=info["lat"], lon=info["lon"], offset_s=offset_s)
 
+    def elevator_fields(step: RideStep, lifts: Elevators | None) -> dict[str, Any]:
+        """Elevators out where you get on and off this train, and whether those stations
+        are step-free. Only subway stations are in the MTA's elevator feed."""
+        if lifts is None or net.is_rail(step.route):
+            return {}
+        ends = (step.stops[0], step.stops[-1])
+        return {
+            "elevators": [
+                schemas.ElevatorOut(
+                    station_name=o.station_name,
+                    serving=o.serving,
+                    reason=o.reason,
+                    until=o.until,
+                    alternative=o.alternative,
+                )
+                for o in lifts.at(*ends)
+            ],
+            "accessible": [s in lifts.accessible for s in ends],
+        }
+
     def plan_option(
         itinerary: Itinerary,
         by_stop: dict[tuple[str, str, Direction], list[Arrival]],
@@ -328,6 +349,7 @@ def create_app(
         now: int,
         from_name: str = "Your location",
         to_name: str = "Destination",
+        lifts: Elevators | None = None,
     ) -> schemas.PlanOptionOut:
         steps: list[schemas.PlanStepOut] = []
         elapsed = 0
@@ -383,6 +405,7 @@ def create_app(
                     live=live,
                     next_trains=upcoming,
                     alerts=[alert_out(a, now) for a in hits],
+                    **elevator_fields(step, lifts),
                 )
             )
         return schemas.PlanOptionOut(

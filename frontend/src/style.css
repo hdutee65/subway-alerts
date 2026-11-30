@@ -683,3 +683,8 @@ dialog.sheet::backdrop { background: rgb(0 0 0 / 0.45); }
 .go-next li { padding: 4px 0; }
 .go-next li span { display: inline-flex; align-items: center; gap: 6px; }
 .go-note { margin-top: 20px; }
+
+/* Elevator outages on a trip */
+.elevators details { margin-top: 6px; }
+.elevators summary { cursor: pointer; }
+.elevators p { margin: 4px 0 0 16px; }

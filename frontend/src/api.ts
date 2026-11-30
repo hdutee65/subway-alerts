@@ -113,9 +113,20 @@ export interface PlanStep {
   live: boolean;
   next_trains: number[];
   alerts: AlertOut[];
+  elevators?: ElevatorOutage[]; // ride steps: out where you get on or off (live plans only)
+  accessible?: boolean[]; // ride steps: [boarding, leaving] station is step-free
   from_name: string | null;
   to_name: string | null;
   to_id: string | null;
+}
+
+/** An elevator out of service, from the MTA's elevator feed. */
+export interface ElevatorOutage {
+  station_name: string;
+  serving: string;
+  reason: string;
+  until: number | null;
+  alternative: string;
 }
 
 export interface PlanOption {

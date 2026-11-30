@@ -69,6 +69,10 @@ def mta_transport(fail: bool = False) -> httpx.MockTransport:
             return httpx.Response(200, json=GEOSEARCH)
         if "photon" in url:
             return httpx.Response(200, json=PHOTON)
+        if "nyct_ene_equipments" in url:
+            return httpx.Response(200, content=(FIXTURES / "nyct_ene_equipments.json").read_bytes())
+        if "nyct_ene" in url:
+            return httpx.Response(200, content=(FIXTURES / "nyct_ene.json").read_bytes())
         if "gtfs-l" in url:
             return httpx.Response(200, content=(FIXTURES / "gtfs-l.pb").read_bytes())
         return httpx.Response(500)  # feeds we have no recording for
@@ -388,3 +392,21 @@ def test_plan_ahead_uses_the_schedule_at_that_time(tmp_path: Path) -> None:
     assert all(not s["live"] for o in plan["options"] for s in o["steps"])  # live trains are for now
     next_month = int(time.time()) + 30 * 24 * 3600
     assert client.get("/api/plan", params={"from": "A41", "to": "A32", "at": next_month}).status_code == 422
+
+
+def test_plan_shows_elevator_outages_where_you_get_on_and_off(api: tuple[TestClient, FakePusher]) -> None:
+    client, _ = api
+    plan = client.get("/api/plan", params={"from": "L08", "to": "L03"}).json()
+    ride = next(s for s in plan["options"][0]["steps"] if s["kind"] == "ride")
+    [lift] = ride["elevators"]
+    assert lift["serving"] == "Street to Manhattan-bound platform"
+    assert "Lorimer St" in lift["alternative"]
+    assert ride["accessible"] == [True, True]
+
+
+def test_plan_works_without_the_elevator_feed(tmp_path: Path) -> None:
+    client, _ = make_client(tmp_path, fail=True)
+    plan = client.get("/api/plan", params={"from": "L08", "to": "L03"})
+    assert plan.status_code == 200
+    ride = next(s for s in plan.json()["options"][0]["steps"] if s["kind"] == "ride")
+    assert ride["elevators"] == [] and ride["accessible"] == []
