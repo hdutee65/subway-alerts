@@ -320,6 +320,11 @@ dialog.sheet::backdrop { background: rgb(0 0 0 / 0.45); }
 .option[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent) inset; }
 .option-routes { display: flex; align-items: center; }
 .option-time { font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+.option-meta { font-size: 0.75rem; color: var(--muted); }
+.leave-mode {
+  font: inherit; font-size: 0.85rem; padding: 6px 8px; border-radius: 999px;
+  min-height: 36px; border: 1px solid var(--border); background: var(--surface); color: var(--text);
+}
 .option-tag { font-size: 0.75rem; font-weight: 700; color: var(--good); text-transform: uppercase; letter-spacing: 0.04em; }
 .chev { color: var(--muted); margin: 0 2px; font-weight: 700; }
 

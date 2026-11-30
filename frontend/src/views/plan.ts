@@ -88,6 +88,43 @@ async function findRoute(origin: TripEnd, to: TripEnd, at?: number): Promise<Pla
     throw err;
   }
 }
+/**
+ * The latest trip that still gets there by `target`. The schedule changes through the day,
+ * so start from a guess and slide the departure by how early or late the trip lands; a few
+ * tries settle it. If nothing makes it, the earliest arrival found comes back with `late`.
+ */
+export async function planArriveBy(
+  origin: TripEnd,
+  to: TripEnd,
+  target: number,
+  find: (o: TripEnd, t: TripEnd, at?: number) => Promise<PlanResponse> = findRoute,
+): Promise<PlanResponse> {
+  const now = Math.floor(Date.now() / 1000);
+  const arrival = (plan: PlanResponse) => Math.min(...plan.options.map((o) => o.arrive_at));
+  let start = target - 45 * 60;
+  let fit: PlanResponse | null = null;
+  let late: PlanResponse | null = null;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const at = Math.max(start, now);
+    const plan = await find(origin, to, at > now + LIVE_WINDOW_S ? at : undefined);
+    const slack = target - arrival(plan);
+    if (slack >= 0) {
+      if (!fit || plan.generated_at > fit.generated_at) fit = plan;
+      if (slack < ARRIVE_SLACK_S) break; // close enough to the deadline
+      start = at + slack - 60;
+    } else {
+      if (!late || arrival(plan) < arrival(late)) late = plan;
+      if (at === now) break; // even leaving now is too late
+      start = at + slack - 120;
+    }
+  }
+  if (fit) return { ...fit, options: fit.options.filter((o) => o.arrive_at <= target), arrive_by: target };
+  return { ...(late as PlanResponse), arrive_by: target, late: true };
+}
+
+const LIVE_WINDOW_S = 5 * 60; // the API uses live trains for anything sooner
+const ARRIVE_SLACK_S = 6 * 60;
+
 const SEVERITY = ["good", "planned", "delays", "suspended"] as const;
 
 function remembered(): { from: string; to: string } | null {
@@ -231,11 +268,24 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
     leaveAt.classList.toggle("leave-set", !now);
   };
   leaveAt.addEventListener("change", () => setLeave(leaveAt.value));
-  const leaveRow = h("div", { class: "leave-row" }, h("span", { class: "muted small" }, "Leave"), nowBtn, leaveAt);
-  /** The chosen departure in unix seconds, or undefined for now. */
-  const leaveTime = (): number | undefined => {
+  // "Leave at" a time, or "Arrive by" one (the planner then works out when to leave).
+  const mode = h(
+    "select",
+    { class: "leave-mode", "aria-label": "Leave at or arrive by" },
+    h("option", { value: "leave" }, "Leave at"),
+    h("option", { value: "arrive" }, "Arrive by"),
+  ) as HTMLSelectElement;
+  mode.addEventListener("change", () => {
+    leaveAt.setAttribute("aria-label", mode.value === "arrive" ? "Arrive by" : "Leave at");
+    if (mode.value === "arrive" && !leaveAt.value) leaveAt.focus();
+  });
+  const leaveRow = h("div", { class: "leave-row" }, nowBtn, mode, leaveAt);
+  /** Now (nothing), a departure, or an arrival deadline, in unix seconds. */
+  const timeChoice = (): { at?: number; arriveBy?: number } => {
     const t = leaveAt.value ? new Date(leaveAt.value).getTime() : NaN;
-    return Number.isFinite(t) && t > Date.now() + 5 * 60_000 ? Math.floor(t / 1000) : undefined;
+    if (!Number.isFinite(t)) return {};
+    if (mode.value === "arrive") return t > Date.now() ? { arriveBy: Math.floor(t / 1000) } : {};
+    return t > Date.now() + 5 * 60_000 ? { at: Math.floor(t / 1000) } : {};
   };
 
   /** A trip end the way the rider would want it back: a station label or a named point. */
@@ -335,7 +385,10 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
     results.append(loading("Finding the fastest route…"));
     go.disabled = true;
     try {
-      const plan = await findRoute(origin, toId, leaveTime());
+      const when = timeChoice();
+      const plan = when.arriveBy
+        ? await planArriveBy(origin, toId, when.arriveBy)
+        : await findRoute(origin, toId, when.at);
       if (signal.aborted || mine !== latest) return;
       if (typeof origin === "string" && typeof toId === "string") {
         remember(origin, toId);
@@ -546,6 +599,7 @@ function planView(plan: PlanResponse, origin: TripEnd, destination: TripEnd): HT
     if (option) detail.append(tripCard(plan, option, origin, destination));
   };
 
+  const tags = optionTags(plan.options);
   plan.options.forEach((option, i) => {
     const rides = option.steps.filter((s) => s.kind === "ride");
     chooser.append(
@@ -567,7 +621,8 @@ function planView(plan: PlanResponse, origin: TripEnd, destination: TripEnd): HT
           ]),
         ),
         h("strong", { class: "option-time" }, `${option.total_minutes} min`),
-        i === 0 ? h("span", { class: "option-tag" }, "Fastest") : null,
+        tags[i] ? h("span", { class: "option-tag" }, tags[i]) : null,
+        h("span", { class: "option-meta" }, optionMeta(option)),
       ),
     );
   });
@@ -580,10 +635,58 @@ function planView(plan: PlanResponse, origin: TripEnd, destination: TripEnd): HT
       ),
     );
   }
+  if (plan.arrive_by) {
+    const first = plan.options[0];
+    const leave = first ? first.arrive_at - first.total_minutes * 60 : plan.generated_at;
+    box.append(
+      plan.late
+        ? h(
+            "div",
+            { class: "banner sev-delays", role: "note" },
+            `No trip gets there by ${clockTime(plan.arrive_by)}. The earliest arrives at ${clockTime(first?.arrive_at ?? 0)}.`,
+          )
+        : h(
+            "div",
+            { class: "banner sev-good", role: "note", "data-testid": "leave-by" },
+            h("strong", {}, `Leave by ${clockTime(leave)}`),
+            ` to get there by ${clockTime(plan.arrive_by)}.`,
+          ),
+    );
+  }
   if (plan.options.length > 1) box.append(chooser);
   box.append(detail);
   show(0);
   return box;
+}
+
+const walkMinutes = (o: PlanOption) => o.steps.reduce((n, s) => n + (s.kind === "walk" ? s.minutes : 0), 0);
+
+/** What each option is best at: the first is the fastest; others earn a tag only by beating it. */
+export function optionTags(options: PlanOption[]): string[] {
+  const [first] = options;
+  if (!first) return [];
+  const fewest = Math.min(...options.map((o) => o.transfers));
+  const least = Math.min(...options.map(walkMinutes));
+  let gotTransfers = false;
+  let gotWalk = false;
+  return options.map((o, i) => {
+    if (i === 0) return "Fastest";
+    if (!gotTransfers && o.transfers === fewest && o.transfers < first.transfers) {
+      gotTransfers = true;
+      return o.transfers ? "Fewer transfers" : "No transfers";
+    }
+    if (!gotWalk && walkMinutes(o) === least && least < walkMinutes(first)) {
+      gotWalk = true;
+      return "Less walking";
+    }
+    return "";
+  });
+}
+
+function optionMeta(o: PlanOption): string {
+  const transfers = o.transfers ? `${o.transfers} transfer${o.transfers > 1 ? "s" : ""}` : "direct";
+  const walk = walkMinutes(o);
+  return walk ? `${transfers} · ${walk} min walk` : transfers;
 }
 
 function tripCard(plan: PlanResponse, option: PlanOption, origin: TripEnd, destination: TripEnd): HTMLElement {

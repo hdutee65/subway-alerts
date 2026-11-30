@@ -132,6 +132,8 @@ export interface PlanResponse {
   generated_at: number;
   options: PlanOption[];
   offline?: boolean; // planned on the phone from the schedule (no signal)
+  arrive_by?: number; // set by planArriveBy: the deadline the rider picked
+  late?: boolean; // no trip makes that deadline; these are the earliest arrivals
 }
 
 /** A searched address or landmark. */
