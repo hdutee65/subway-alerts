@@ -4,13 +4,17 @@ import { mockApi } from "./mock-api";
 test("status board shows every line and opens alerts", async ({ page }) => {
   await mockApi(page);
   await page.goto("./");
-  await expect(page.getByRole("heading", { name: "Line status" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Line status" }),
+  ).toBeVisible();
   await expect(page.getByRole("button", { name: / train / })).toHaveCount(26);
 
   const six = page.getByRole("button", { name: "6 train Delays" });
   await expect(six).toBeVisible();
   await six.click();
-  await expect(page.getByRole("heading", { name: /Lexington Avenue Local/ })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: /Lexington Avenue Local/ }),
+  ).toBeVisible();
   await expect(page.locator(".line-detail .alert-card").first()).toBeVisible();
 });
 
@@ -22,8 +26,12 @@ test("add a commute and see next trains", async ({ page }) => {
   await page.getByRole("button", { name: "+ Add a commute" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Line").selectOption("F");
-  await dialog.getByLabel("Get on at").selectOption({ label: "Jay St-MetroTech" });
-  await dialog.getByLabel("Get off at").selectOption({ label: "W 4 St-Wash Sq" });
+  await dialog
+    .getByLabel("Get on at")
+    .selectOption({ label: "Jay St-MetroTech" });
+  await dialog
+    .getByLabel("Get off at")
+    .selectOption({ label: "W 4 St-Wash Sq" });
   await dialog.getByRole("button", { name: "Sat" }).click();
   await dialog.getByLabel("From", { exact: true }).fill("08:00");
   await dialog.getByLabel("To", { exact: true }).fill("09:00");
@@ -38,10 +46,14 @@ test("add a commute and see next trains", async ({ page }) => {
       end: "09:00",
     }),
   ]);
-  await expect(page.getByText("Jay St-MetroTech → W 4 St-Wash Sq")).toBeVisible();
+  await expect(
+    page.getByText("Jay St-MetroTech → W 4 St-Wash Sq"),
+  ).toBeVisible();
 
   await page.getByRole("button", { name: "Next trains" }).click();
-  await expect(page.getByRole("list", { name: "Next trains" }).getByRole("listitem")).toHaveCount(4);
+  await expect(
+    page.getByRole("list", { name: "Next trains" }).getByRole("listitem"),
+  ).toHaveCount(4);
 });
 
 test("editor requires stations before saving", async ({ page }) => {
@@ -49,7 +61,9 @@ test("editor requires stations before saving", async ({ page }) => {
   await page.goto("./#commutes");
   await page.getByRole("button", { name: "+ Add a commute" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
-  await expect(page.getByRole("alert")).toHaveText("Pick where you get on and off for each train.");
+  await expect(page.getByRole("alert")).toHaveText(
+    "Pick where you get on and off for each train.",
+  );
   expect(state.created).toEqual([]);
 });
 
@@ -57,16 +71,25 @@ test("settings explain privacy and notification state", async ({ page }) => {
   await mockApi(page, { withCommute: true });
   await page.goto("./#settings");
   await expect(page.getByRole("heading", { name: "Privacy" })).toBeVisible();
-  await expect(page.getByText("1 visit today · 1 visit since launch")).toBeVisible();
+  await expect(
+    page.getByText("1 visit today · 1 visit since launch"),
+  ).toBeVisible();
   await expect(page.getByTestId("push-status")).not.toBeEmpty();
 });
 
 test("no horizontal scrolling on any screen", async ({ page }) => {
   await mockApi(page, { withCommute: true });
-  for (const view of ["status", "plan?from=L08&to=631", "commutes", "settings"]) {
+  for (const view of [
+    "status",
+    "plan?from=L08&to=631",
+    "commutes",
+    "settings",
+  ]) {
     await page.goto(`./#${view}`);
     await expect(page.locator("main h1")).toBeVisible();
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - window.innerWidth,
+    );
     expect(overflow, view).toBeLessThanOrEqual(0);
   }
 });
@@ -75,7 +98,9 @@ test("plan a trip and save it as a commute", async ({ page }) => {
   const state = await mockApi(page);
   await page.goto("./#plan");
   await page.getByLabel("From", { exact: true }).fill("Bedford Av (L)");
-  await page.getByLabel("To", { exact: true }).fill("Grand Central-42 St (4 5 6)");
+  await page
+    .getByLabel("To", { exact: true })
+    .fill("Grand Central-42 St (4 5 6)");
   await page.getByRole("button", { name: "Find the fastest route" }).click();
 
   const trip = page.getByRole("article");
@@ -103,30 +128,43 @@ test("plans a trip on the phone when there is no signal", async ({ page }) => {
   await mockApi(page, { noSignal: true });
   await page.goto("./#plan");
   await page.getByLabel("From", { exact: true }).fill("Bedford Av (L)");
-  await page.getByLabel("To", { exact: true }).fill("Grand Central-42 St (4 5 6)");
+  await page
+    .getByLabel("To", { exact: true })
+    .fill("Grand Central-42 St (4 5 6)");
   await page.getByRole("button", { name: "Find the fastest route" }).click();
 
-  await expect(page.getByText(/No signal, so this route was planned on your phone/)).toBeVisible();
+  await expect(
+    page.getByText(/No signal, so this route was planned on your phone/),
+  ).toBeVisible();
   const trip = page.getByRole("article");
   await expect(trip.locator(".tm-origin")).toContainText("Bedford Av");
   await expect(trip.getByText(/wait \(schedule\)/).first()).toBeVisible();
   await expect(trip.getByText("You've arrived")).toBeVisible();
 });
 
-test("starts from your location and points the way to the station", async ({ page, context }) => {
+test("starts from your location and points the way to the station", async ({
+  page,
+  context,
+}) => {
   await context.grantPermissions(["geolocation"]);
   await context.setGeolocation({ latitude: 40.718, longitude: -73.958 }); // a block from Bedford Av
   await mockApi(page, { noSignal: true });
   await page.goto("./#plan");
-  await page.getByLabel("To", { exact: true }).fill("59 St-Columbus Circle (A C B D)");
+  await page
+    .getByLabel("To", { exact: true })
+    .fill("59 St-Columbus Circle (A C B D)");
   await page.getByRole("button", { name: "Start from my location" }).click();
 
-  await expect(page.getByLabel("From", { exact: true })).toHaveValue("📍 My location");
+  await expect(page.getByLabel("From", { exact: true })).toHaveValue(
+    "📍 My location",
+  );
   await expect(page.getByText(/You're near Bedford Av/)).toBeVisible();
   const guide = page.locator(".compass-guide");
   await expect(guide).toContainText(/Head (north|south|east|west)/);
   await expect(guide).toContainText(/\d+ m · about \d+ min · there by/);
-  await expect(guide).toContainText(/Train at .* (to spare|keep moving|next one)/);
+  await expect(guide).toContainText(
+    /Train at .* (to spare|keep moving|next one)/,
+  );
   await expect(page.getByText(/Walk to Bedford Av · \d+ min/)).toBeVisible();
   // Every stop shows a countdown.
   await expect(page.locator(".tm-eta").first()).toHaveText(/in \d+ min|now/);
@@ -141,7 +179,9 @@ test("plans between any two places, not just stations", async ({ page }) => {
   // Stations come first, then addresses and landmarks.
   const options = page.getByRole("option");
   await expect(options.first()).toContainText("Atlantic Av-Barclays Ctr");
-  await page.getByRole("option", { name: /Barclays Center 620 Atlantic/ }).click();
+  await page
+    .getByRole("option", { name: /Barclays Center 620 Atlantic/ })
+    .click();
   await expect(from).toHaveValue("Barclays Center");
 
   // Typed without picking a suggestion: the best match is used.
@@ -150,20 +190,30 @@ test("plans between any two places, not just stations", async ({ page }) => {
 
   const map = page.locator(".trip-map");
   await expect(map).toContainText("Start here");
-  await expect(page.getByText(/Walk to Atlantic Av-Barclays Ctr · \d+ min/)).toBeVisible();
-  await expect(map.locator(".tm-destination")).toContainText("Empire State Building");
+  await expect(
+    page.getByText(/Walk to Atlantic Av-Barclays Ctr · \d+ min/),
+  ).toBeVisible();
+  await expect(map.locator(".tm-destination")).toContainText(
+    "Empire State Building",
+  );
   await expect(map.locator(".tm-destination")).toContainText("You've arrived");
   const lastWalk = page.locator(".tm-walkbox").last();
   await lastWalk.locator("summary").click();
-  await expect(lastWalk).toContainText(/Leave 34 St-Herald Sq and head (north|south|east|west)/);
+  await expect(lastWalk).toContainText(
+    /Leave 34 St-Herald Sq and head (north|south|east|west)/,
+  );
   await expect(page).toHaveURL(/#plan$/); // addresses stay out of the URL
 });
 
-test("saves Home and offers recent places for one-tap trips", async ({ page }) => {
+test("saves Home and offers recent places for one-tap trips", async ({
+  page,
+}) => {
   await mockApi(page);
   await page.goto("./#plan");
   await page.getByLabel("From", { exact: true }).fill("Bedford Av (L)");
-  await page.getByLabel("To", { exact: true }).fill("Grand Central-42 St (4 5 6)");
+  await page
+    .getByLabel("To", { exact: true })
+    .fill("Grand Central-42 St (4 5 6)");
   await page.getByRole("button", { name: "Find the fastest route" }).click();
   await page.getByRole("button", { name: "Home" }).click();
   await expect(page.getByRole("button", { name: "Home ✓" })).toBeVisible();
@@ -180,17 +230,23 @@ test("saves Home and offers recent places for one-tap trips", async ({ page }) =
   await page.getByLabel("From", { exact: true }).focus();
   await quick.getByRole("button", { name: /Bedford Av/ }).click();
   await quick.getByRole("button", { name: "Home" }).click();
-  await expect(page.getByLabel("To", { exact: true })).toHaveValue("Grand Central-42 St (4 5 6)");
+  await expect(page.getByLabel("To", { exact: true })).toHaveValue(
+    "Grand Central-42 St (4 5 6)",
+  );
   await expect(page.locator(".trip-map")).toBeVisible();
 });
 
 test("opens the trip on a full-screen map and closes it", async ({ page }) => {
   await mockApi(page);
   // Map tiles come from the internet; the test only checks the map opens and closes.
-  await page.route("https://tiles.openfreemap.org/**", (route) => route.abort());
+  await page.route("https://tiles.openfreemap.org/**", (route) =>
+    route.abort(),
+  );
   await page.goto("./#plan");
   await page.getByLabel("From", { exact: true }).fill("Bedford Av (L)");
-  await page.getByLabel("To", { exact: true }).fill("Grand Central-42 St (4 5 6)");
+  await page
+    .getByLabel("To", { exact: true })
+    .fill("Grand Central-42 St (4 5 6)");
   await page.getByRole("button", { name: "Find the fastest route" }).click();
   await page.getByRole("button", { name: /Show on map/ }).click();
   const map = page.getByRole("dialog", { name: "Trip map" });
@@ -200,50 +256,99 @@ test("opens the trip on a full-screen map and closes it", async ({ page }) => {
   await expect(page.getByRole("article")).toBeVisible();
 });
 
+test("GO mode walks you through the trip", async ({ page }) => {
+  await mockApi(page);
+  await page.goto("./#plan");
+  await page.getByLabel("From", { exact: true }).fill("Bedford Av (L)");
+  await page
+    .getByLabel("To", { exact: true })
+    .fill("Grand Central-42 St (4 5 6)");
+  await page.getByRole("button", { name: "Find the fastest route" }).click();
+  await page.getByRole("button", { name: /Start trip/ }).click();
+  const go = page.getByRole("dialog", { name: "Trip in progress" });
+  await expect(
+    go.getByRole("heading", { name: /Board the L train/ }),
+  ).toBeVisible();
+  await go.getByRole("button", { name: "I'm on the train" }).click();
+  await expect(
+    go.getByRole("heading", { name: /stops? to go|next stop/ }),
+  ).toBeVisible();
+  await expect(
+    go.getByRole("list", { name: "Stops on this train" }),
+  ).toContainText("Bedford Av");
+  await go.getByRole("button", { name: "I got off" }).click();
+  await expect(go.getByRole("heading", { name: /Walk to/ })).toBeVisible();
+  await go.getByRole("button", { name: "End trip" }).click();
+  await expect(go).toBeHidden();
+});
+
 test("plans a trip for later", async ({ page }) => {
   await mockApi(page);
   await page.goto("./#plan");
   await page.getByLabel("From", { exact: true }).fill("Bedford Av (L)");
-  await page.getByLabel("To", { exact: true }).fill("Grand Central-42 St (4 5 6)");
+  await page
+    .getByLabel("To", { exact: true })
+    .fill("Grand Central-42 St (4 5 6)");
   const later = new Date(Date.now() + 3 * 3600_000);
-  const local = new Date(later.getTime() - later.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  const local = new Date(later.getTime() - later.getTimezoneOffset() * 60_000)
+    .toISOString()
+    .slice(0, 16);
   await page.getByLabel("Leave at", { exact: true }).fill(local);
-  const request = page.waitForRequest((r) => r.url().includes("/api/plan") && r.url().includes("at="));
+  const request = page.waitForRequest(
+    (r) => r.url().includes("/api/plan") && r.url().includes("at="),
+  );
   await page.getByRole("button", { name: "Find the fastest route" }).click();
   const at = Number(new URL((await request).url()).searchParams.get("at"));
   expect(Math.abs(at - later.getTime() / 1000)).toBeLessThan(90);
-  await expect(page.getByRole("button", { name: "Now" })).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByRole("button", { name: "Now" })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
 });
 
-test("plans a trip to arrive by a time, and labels the choices", async ({ page }) => {
+test("plans a trip to arrive by a time, and labels the choices", async ({
+  page,
+}) => {
   await mockApi(page);
   await page.goto("./#plan");
   await page.getByLabel("From", { exact: true }).fill("Bedford Av (L)");
-  await page.getByLabel("To", { exact: true }).fill("Grand Central-42 St (4 5 6)");
+  await page
+    .getByLabel("To", { exact: true })
+    .fill("Grand Central-42 St (4 5 6)");
   await page.getByLabel("Leave at or arrive by").selectOption("arrive");
   const later = new Date(Date.now() + 3 * 3600_000);
-  const local = new Date(later.getTime() - later.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  const local = new Date(later.getTime() - later.getTimezoneOffset() * 60_000)
+    .toISOString()
+    .slice(0, 16);
   await page.getByLabel("Arrive by", { exact: true }).fill(local);
   await page.getByRole("button", { name: "Find the fastest route" }).click();
   await expect(page.getByTestId("leave-by")).toContainText("Leave by");
   await expect(page.locator(".option-tag").first()).toHaveText("Fastest");
 });
 
-test("tap a stop on the map to plan from it, and refresh a trip", async ({ page }) => {
+test("tap a stop on the map to plan from it, and refresh a trip", async ({
+  page,
+}) => {
   await mockApi(page);
   await page.goto("./#plan");
   await page.getByLabel("From", { exact: true }).fill("Bedford Av (L)");
-  await page.getByLabel("To", { exact: true }).fill("Grand Central-42 St (4 5 6)");
+  await page
+    .getByLabel("To", { exact: true })
+    .fill("Grand Central-42 St (4 5 6)");
   await page.getByRole("button", { name: "Find the fastest route" }).click();
 
-  const stop = page.locator(".trip-map .tm-mid:not([hidden]) .stop-btn").first();
+  const stop = page
+    .locator(".trip-map .tm-mid:not([hidden]) .stop-btn")
+    .first();
   const name = (await stop.innerText()).trim();
   await stop.click();
   const sheet = page.getByRole("dialog", { name });
   await expect(sheet).toBeVisible();
   await sheet.getByRole("button", { name: "Start here" }).click();
   await expect(sheet).toBeHidden();
-  await expect(page.getByLabel("From", { exact: true })).toHaveValue(new RegExp(`^${name}`));
+  await expect(page.getByLabel("From", { exact: true })).toHaveValue(
+    new RegExp(`^${name}`),
+  );
 
   const plans = page.waitForRequest((r) => r.url().includes("/api/plan"));
   await page.getByRole("button", { name: "Refresh this trip" }).click();
@@ -254,14 +359,23 @@ test("suggests stations as you type", async ({ page }) => {
   await mockApi(page);
   await page.goto("./#plan");
   await page.getByLabel("To", { exact: true }).fill("bedford");
-  await expect(page.getByRole("option").first()).toContainText("Bedford Av (L)");
+  await expect(page.getByRole("option").first()).toContainText(
+    "Bedford Av (L)",
+  );
 });
 
 test.describe("with the service worker", () => {
   test.use({ serviceWorkers: "allow" });
 
-  test("works offline after one visit", async ({ page, context, browserName }) => {
-    test.skip(browserName !== "chromium", "service worker checks run in Chromium");
+  test("works offline after one visit", async ({
+    page,
+    context,
+    browserName,
+  }) => {
+    test.skip(
+      browserName !== "chromium",
+      "service worker checks run in Chromium",
+    );
     await mockApi(page);
     await page.goto("./#plan");
     // Wait for the service worker to keep a copy of the app and the schedule data.
@@ -273,7 +387,8 @@ test.describe("with the service worker", () => {
             const cache = keys[0] ? await caches.open(keys[0]) : null;
             const urls = cache ? (await cache.keys()).map((r) => r.url) : [];
             return (
-              urls.some((u) => u.includes("subway-") && u.endsWith(".json")) && urls.some((u) => u.endsWith(".js"))
+              urls.some((u) => u.includes("subway-") && u.endsWith(".json")) &&
+              urls.some((u) => u.endsWith(".js"))
             );
           }),
         { timeout: 15_000 },
@@ -283,10 +398,14 @@ test.describe("with the service worker", () => {
     await context.setOffline(true);
     await page.reload();
     await page.getByLabel("From", { exact: true }).fill("Bedford Av (L)");
-    await page.getByLabel("To", { exact: true }).fill("Grand Central-42 St (4 5 6)");
+    await page
+      .getByLabel("To", { exact: true })
+      .fill("Grand Central-42 St (4 5 6)");
     await page.getByRole("button", { name: "Find the fastest route" }).click();
     await expect(page.getByText(/No signal/)).toBeVisible();
-    await expect(page.getByRole("article").getByText("You've arrived")).toBeVisible();
+    await expect(
+      page.getByRole("article").getByText("You've arrived"),
+    ).toBeVisible();
     await context.setOffline(false);
   });
 });
