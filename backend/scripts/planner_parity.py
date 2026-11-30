@@ -12,7 +12,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from app.mta.static import load_static
-from app.planner import PLACE_LIMIT_M, Planner
+from app.planner import Planner
 
 NY = ZoneInfo("America/New_York")
 OUT = Path(__file__).resolve().parents[2] / "frontend/tests/unit/fixtures/planner-parity.json"
@@ -66,7 +66,7 @@ def main() -> None:
                 }
             )
         for (lat, lon), (to_lat, to_lon) in PLACES:
-            start, end = planner.nearby(lat, lon, PLACE_LIMIT_M), planner.nearby(to_lat, to_lon, PLACE_LIMIT_M)
+            start, end = planner.nearby(lat, lon), planner.nearby(to_lat, to_lon)
             opts = planner.options(start, end, when)
             cases.append(
                 {

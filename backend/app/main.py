@@ -32,7 +32,7 @@ from app.mta.client import MtaClient
 from app.mta.static import Direction, Segment, SegmentError, StaticData, load_static
 from app.mta.trips import Arrival
 from app.places import PlaceSearch
-from app.planner import HERE, PLACE_LIMIT_M, THERE, Itinerary, PlanError, Planner, RideStep, alert_constraints
+from app.planner import HERE, THERE, Itinerary, PlanError, Planner, RideStep, alert_constraints
 from app.poller import Poller, PollResult, to_spec
 from app.push import Pusher, PushMessage, WebPusher
 from app.ratelimit import RateLimitMiddleware, TokenBucketLimiter
@@ -220,6 +220,7 @@ def create_app(
         return schemas.StatusOut(feed_timestamp=ts, lines=lines)
 
     planner = Planner(static)
+    net = planner.static
     places = PlaceSearch(client_http)
 
     @app.get("/api/places", response_model=list[schemas.PlaceOut])
@@ -262,21 +263,19 @@ def create_app(
             if from_station:
                 origin = from_station
             elif lat is not None and lon is not None:
-                # A typed place may be farther from the subway than someone asking from
-                # where they stand (who would get "you're not near a station").
-                origin = planner.nearby(lat, lon, PLACE_LIMIT_M) if from_label else planner.nearby(lat, lon)
+                origin = planner.nearby(lat, lon)
             else:
                 raise HTTPException(422, "Pick a starting station or share your location")
             if to_station:
                 destination = to_station
             elif to_lat is not None and to_lon is not None:
-                destination = planner.nearby(to_lat, to_lon, PLACE_LIMIT_M)
+                destination = planner.nearby(to_lat, to_lon)
             else:
                 raise HTTPException(422, "Pick where you're going")
         except PlanError as exc:
             raise HTTPException(422, str(exc)) from exc
-        from_name = static.station_name(origin) if isinstance(origin, str) else from_label or "Your location"
-        to_name = static.station_name(destination) if isinstance(destination, str) else to_label or "Destination"
+        from_name = net.station_name(origin) if isinstance(origin, str) else from_label or "Your location"
+        to_name = net.station_name(destination) if isinstance(destination, str) else to_label or "Destination"
         now_dt = datetime.now(NYC)
         now = int(now_dt.timestamp())
         try:
@@ -305,7 +304,7 @@ def create_app(
         )
 
     def stop_out(stop: str, offset_s: int = 0) -> schemas.PlanStopOut:
-        info = static.stations[stop]
+        info = net.stations[stop]
         return schemas.PlanStopOut(id=stop, name=info["name"], lat=info["lat"], lon=info["lon"], offset_s=offset_s)
 
     def plan_option(
@@ -327,8 +326,8 @@ def create_app(
                     schemas.PlanStepOut(
                         kind="walk",
                         minutes=minutes,
-                        from_name=from_name if step.from_station == HERE else static.station_name(step.from_station),
-                        to_name=to_name if step.to_station == THERE else static.station_name(step.to_station),
+                        from_name=from_name if step.from_station == HERE else net.station_name(step.from_station),
+                        to_name=to_name if step.to_station == THERE else net.station_name(step.to_station),
                         # The station to walk to; the last walk (to a place) has none.
                         to_id=None if step.to_station == THERE else step.to_station,
                     )
@@ -354,7 +353,11 @@ def create_app(
                     minutes=max(1, round(step.ride_s / 60)),
                     route=step.route,
                     direction=step.direction,
-                    toward=static.station_name(terminal) if terminal else None,
+                    toward=net.station_name(terminal) if terminal else None,
+                    mode="lirr" if net.is_rail(step.route) else "subway",
+                    route_name=net.routes.get(step.route, {}).get("name"),
+                    color=net.routes.get(step.route, {}).get("color"),
+                    text_color=net.routes.get(step.route, {}).get("text_color"),
                     stops=[stop_out(s, off) for s, off in zip(step.stops, step.offsets, strict=True)],
                     wait_minutes=round(wait_s / 60),
                     live=live,

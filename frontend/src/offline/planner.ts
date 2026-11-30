@@ -8,7 +8,7 @@ import type { PlanOption, PlanResponse, PlanStep, PlanStop } from "../api";
 export type Direction = "N" | "S";
 
 export interface Subway {
-  routes: Record<string, { name: string; color: string; text_color: string; sort: number }>;
+  routes: Record<string, { name: string; color: string; text_color: string; sort: number; mode?: string }>;
   stations: Record<string, { name: string; lat: number; lon: number; routes: string[] }>;
   patterns: Record<string, string[][]>;
   headways: Record<string, Partial<Record<Direction, Record<string, (number | null)[]>>>>;
@@ -22,10 +22,9 @@ export const HERE = "@here"; // your location, or a typed place you start from
 export const THERE = "@there"; // a typed place you're going to
 const WALK_SPEED_MPS = 1.25;
 const DETOUR = 1.3;
-const NEARBY_M = 1200;
-const NEARBY_MAX = 6;
-const FAR_LIMIT_M = 3000;
-export const PLACE_LIMIT_M = 8000; // a typed place may be farther out (Elmont to Jamaica is ~6 km)
+const NEARBY_M = 1200; // always consider stations this close
+const NEARBY_MAX = 8;
+const REACH_LIMIT_M = 8000; // past this, walking to a station isn't a real option
 
 export class PlanError extends Error {}
 
@@ -194,18 +193,33 @@ export class Planner {
     return out;
   }
 
-  nearby(lat: number, lon: number, limitM = FAR_LIMIT_M): Map<string, number> {
+  /** Stations near a point with the walk to each; see Planner.nearby in planner.py. */
+  nearby(lat: number, lon: number, limitM = REACH_LIMIT_M): Map<string, number> {
     const byDistance = Object.entries(this.data.stations)
       .map(([id, s]) => [distanceM(lat, lon, s.lat, s.lon), id] as const)
       .sort((x, y) => x[0] - y[0] || (x[1] < y[1] ? -1 : 1));
     const first = byDistance[0];
-    if (!first || first[0] > limitM)
-      throw new PlanError(
-        limitM === FAR_LIMIT_M ? "You're not near a subway station" : "That place is too far from the subway",
-      );
-    let picked = byDistance.slice(0, NEARBY_MAX).filter(([d]) => d <= NEARBY_M);
-    if (!picked.length) picked = [first];
-    return new Map(picked.map(([d, id]) => [id, walkSeconds(d)]));
+    if (!first || first[0] > limitM) throw new PlanError("That's too far from the subway and the LIRR to walk");
+    // The radius widens with the distance to the closest station.
+    const radius = Math.min(limitM, Math.max(NEARBY_M, first[0] * 1.5 + 500));
+    const picked = new Map<string, number>();
+    for (const [d, id] of byDistance.slice(0, NEARBY_MAX)) if (d <= radius) picked.set(id, d);
+    if (first[0] > NEARBY_M) {
+      // Sparse area: the closest subway and the closest LIRR station always make the list.
+      for (const rail of [false, true]) {
+        const closest = byDistance.find(([, id]) => this.isRailStation(id) === rail);
+        if (closest && closest[0] <= limitM && !picked.has(closest[1])) picked.set(closest[1], closest[0]);
+      }
+    }
+    return new Map([...picked].map(([id, d]) => [id, walkSeconds(d)]));
+  }
+
+  isRail(route: string): boolean {
+    return this.data.routes[route]?.mode === "lirr";
+  }
+
+  isRailStation(station: string): boolean {
+    return (this.data.stations[station]?.routes ?? []).some((r) => this.isRail(r));
   }
 
   expectedWait(route: string, dir: Direction, when: Date): number | null {

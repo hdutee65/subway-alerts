@@ -13,7 +13,7 @@ import { clear, h, toast } from "../dom";
 import { clockTime, minutesLabel, stationLabels } from "../format";
 import { haptic } from "../native";
 import { localPlanner, localStations } from "../offline/data";
-import { PLACE_LIMIT_M, PlanError, bearing, distanceM } from "../offline/planner";
+import { PlanError, bearing, distanceM } from "../offline/planner";
 import { loading, problem } from "./common";
 import { compassPoint, distanceLabel, walkGuide } from "./compass";
 import { matchStations, suggestions } from "./suggest";
@@ -75,12 +75,8 @@ async function findRoute(origin: TripEnd, to: TripEnd): Promise<PlanResponse> {
   }
   const planner = await localPlanner();
   try {
-    // Your location must be near the subway; a typed place may be a longer walk out.
-    const start =
-      typeof origin === "string"
-        ? origin
-        : planner.nearby(origin.lat, origin.lon, origin.name ? PLACE_LIMIT_M : undefined);
-    const end = typeof to === "string" ? to : planner.nearby(to.lat, to.lon, PLACE_LIMIT_M);
+    const start = typeof origin === "string" ? origin : planner.nearby(origin.lat, origin.lon);
+    const end = typeof to === "string" ? to : planner.nearby(to.lat, to.lon);
     const names = {
       from: typeof origin === "string" ? undefined : origin.name,
       to: typeof to === "string" ? undefined : to.name,

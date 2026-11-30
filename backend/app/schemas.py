@@ -181,6 +181,10 @@ class PlanStepOut(BaseModel):
     route: str | None = None
     direction: str | None = None
     toward: str | None = None  # terminal station name, like the sign on the train
+    mode: str = "subway"  # ride steps: "subway" or "lirr"
+    route_name: str | None = None  # "Hempstead Branch"; subway lines go by their letter
+    color: str | None = None  # line color from the GTFS
+    text_color: str | None = None
     stops: list[PlanStopOut] = Field(default_factory=list)  # ride: every stop, boarding first
     wait_minutes: int = 0
     live: bool = False  # wait_minutes comes from live arrivals, not the schedule

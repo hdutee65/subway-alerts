@@ -11,7 +11,6 @@ from app.mta.alerts import Alert, InformedEntity
 from app.mta.static import StaticData
 from app.planner import (
     HERE,
-    PLACE_LIMIT_M,
     THERE,
     PlanError,
     Planner,
@@ -174,20 +173,13 @@ def test_destination_within_walking_distance(planner: Planner) -> None:
     assert it.rides == [] and it.total_s == 200
 
 
-def test_far_from_the_subway(planner: Planner) -> None:
-    with pytest.raises(PlanError):
-        planner.nearby(40.45, -74.25)  # southern Staten Island, no subway stations nearby
-
-
 BARCLAYS_CENTER = (40.6825, -73.9753)
 EMPIRE_STATE = (40.7484, -73.9857)
 ELMONT = (40.7076, -73.7093)  # Nassau County, about 6 km from the nearest subway station
 
 
 def test_place_to_place_walks_at_both_ends(planner: Planner) -> None:
-    it = planner.plan(
-        planner.nearby(*BARCLAYS_CENTER, PLACE_LIMIT_M), planner.nearby(*EMPIRE_STATE, PLACE_LIMIT_M), WEEKDAY_RUSH
-    )
+    it = planner.plan(planner.nearby(*BARCLAYS_CENTER), planner.nearby(*EMPIRE_STATE), WEEKDAY_RUSH)
     first, last = it.steps[0], it.steps[-1]
     assert isinstance(first, WalkStep) and first.from_station == HERE
     assert isinstance(last, WalkStep) and last.to_station == THERE
@@ -203,15 +195,28 @@ def test_destination_place_picks_the_best_exit(planner: Planner) -> None:
     assert it.steps[-1] == WalkStep("L10", THERE, 60)
 
 
-def test_a_place_outside_the_city(planner: Planner) -> None:
-    with pytest.raises(PlanError):
-        planner.nearby(*ELMONT)  # too far to call "your location near the subway"
-    start = planner.nearby(*ELMONT, PLACE_LIMIT_M)  # but fine as a typed place
-    it = planner.plan(start, "A24", WEEKDAY_RUSH)
+def test_elmont_always_gets_a_route(planner: Planner) -> None:
+    # Elmont (Nassau County) has no station within 1.2 km. The search widens instead of
+    # giving up, and the walk to the subway counts in the trip time.
+    start = planner.nearby(*ELMONT)
+    it = planner.plan(start, planner.nearby(*EMPIRE_STATE), WEEKDAY_RUSH)
     assert isinstance(it.steps[0], WalkStep) and it.steps[0].walk_s > 30 * 60
+    assert it.rides and it.steps[-1].to_station == THERE  # type: ignore[union-attr]
+
+
+def test_widens_the_search_when_no_station_is_close(planner: Planner) -> None:
+    # Out in Nassau the closest station is over 1.2 km away; the radius grows with it
+    # instead of giving up or offering a single station.
+    start = planner.nearby(*ELMONT)
+    assert len(start) >= 3
+
+
+def test_too_far_from_any_station(planner: Planner) -> None:
+    with pytest.raises(PlanError, match="too far"):
+        planner.nearby(40.45, -73.85)  # in the ocean, 14 km south of Rockaway
 
 
 def test_places_next_to_each_other_say_walk(planner: Planner) -> None:
-    near = planner.nearby(*BARCLAYS_CENTER, PLACE_LIMIT_M)
+    near = planner.nearby(*BARCLAYS_CENTER)
     with pytest.raises(PlanError, match="walk"):
         planner.options(near, near, WEEKDAY_RUSH)

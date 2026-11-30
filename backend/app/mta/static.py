@@ -48,6 +48,10 @@ class StaticData:
         # [from station, to station, min seconds] walking transfers inside station complexes.
         self.transfers: list[list] = raw.get("transfers", [])  # type: ignore[type-arg]
 
+    def is_rail(self, route: str) -> bool:
+        """Commuter rail (the LIRR, coming next) rather than the subway."""
+        return self.routes.get(route, {}).get("mode") == "lirr"
+
     def station_name(self, stop_id: str) -> str:
         return str(self.stations.get(stop_id, {}).get("name", stop_id))
 

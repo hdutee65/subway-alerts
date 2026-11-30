@@ -48,16 +48,16 @@ from app.mta.static import Direction, StaticData
 TRANSFER_PENALTY_S = 120  # changing trains: stairs, crowds, and riders prefer fewer changes
 DELAY_PENALTY_S = 300  # a line with reported delays probably runs slower than scheduled
 MAX_WAIT_S = 15 * 60
+RAIL_MAX_WAIT_S = 30 * 60  # LIRR trains can be an hour apart; riders check the timetable
 
 # Starting from a GPS position instead of a station.
 HERE = "@here"  # pseudo-station id for "your location" (or a typed place) in walk steps
 THERE = "@there"  # pseudo-station id for a destination place in walk steps
 WALK_SPEED_MPS = 1.25  # about 4.5 km/h
 DETOUR = 1.3  # streets are longer than a straight line; a grid averages about 1.27x
-NEARBY_M = 1200  # consider stations up to this far (straight line)
-NEARBY_MAX = 6
-FAR_LIMIT_M = 3000  # beyond this the rider isn't near the subway
-PLACE_LIMIT_M = 8000  # a typed place may be farther out (Elmont to Jamaica is ~6 km)
+NEARBY_M = 1200  # always consider stations up to this far (straight line)
+NEARBY_MAX = 8
+REACH_LIMIT_M = 8000  # past this, walking to a station isn't a real option
 
 BlockedFn = Callable[[str, Direction, str, str], bool]
 
@@ -147,27 +147,37 @@ class Planner:
         name = self.static.station_name(station)
         return {station} | {o for o in self.walks.get(station, {}) if self.static.station_name(o) == name}
 
-    def nearby(self, lat: float, lon: float, limit_m: float = FAR_LIMIT_M) -> dict[str, int]:
-        """Stations to start from, with the walking time to each.
+    def nearby(self, lat: float, lon: float, limit_m: float = REACH_LIMIT_M) -> dict[str, int]:
+        """Stations to start from (or end at), with the walking time to each.
 
         Not just the closest one: the second-closest station may be on a faster line, so
-        the search gets all of them and the walk becomes part of the trip's cost."""
+        the search gets all of them and the walk becomes part of the trip's cost. The
+        radius widens with the distance to the closest station (1.2 km in the city, more
+        out in Nassau). Where stations are that sparse, the closest subway and the closest
+        LIRR station also make the list, so if one isn't running at that hour (or at all,
+        like Belmont Park on a non-race day) the other still gives a trip."""
         by_distance = sorted((distance_m(lat, lon, s["lat"], s["lon"]), sid) for sid, s in self.static.stations.items())
         if not by_distance or by_distance[0][0] > limit_m:
-            raise PlanError(
-                "You're not near a subway station"
-                if limit_m == FAR_LIMIT_M
-                else "That place is too far from the subway"
-            )
-        picked = [(d, sid) for d, sid in by_distance[:NEARBY_MAX] if d <= NEARBY_M] or by_distance[:1]
-        return {sid: walk_seconds(d) for d, sid in picked}
+            raise PlanError("That's too far from the subway and the LIRR to walk")
+        radius = min(limit_m, max(NEARBY_M, by_distance[0][0] * 1.5 + 500))
+        picked = {sid: d for d, sid in by_distance[:NEARBY_MAX] if d <= radius}
+        if by_distance[0][0] <= NEARBY_M:
+            return {sid: walk_seconds(d) for sid, d in picked.items()}  # in the city: plenty nearby
+        for rail in (False, True):
+            closest = next((x for x in by_distance if self.is_rail_station(x[1]) == rail), None)
+            if closest and closest[0] <= limit_m:
+                picked.setdefault(closest[1], closest[0])
+        return {sid: walk_seconds(d) for sid, d in picked.items()}
+
+    def is_rail_station(self, station: str) -> bool:
+        return any(self.static.is_rail(r) for r in self.static.stations[station].get("routes", []))
 
     def expected_wait(self, route: str, direction: Direction, when: datetime) -> int | None:
         """Half the scheduled gap between trains, or None if the line isn't running then."""
         headway = self.static.scheduled_headway(route, direction, when)
         if headway is None:
             return None
-        return min(headway // 2, MAX_WAIT_S)
+        return min(headway // 2, RAIL_MAX_WAIT_S if self.static.is_rail(route) else MAX_WAIT_S)
 
     def plan(
         self,
