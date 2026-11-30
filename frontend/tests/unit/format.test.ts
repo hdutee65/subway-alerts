@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  entranceText,
   agoLabel,
   clockTime,
   base64UrlToBytes,
@@ -43,7 +44,13 @@ describe("splitBullets", () => {
     expect(splitBullets("Uptown [F] trains are delayed")).toEqual(["Uptown ", { route: "F" }, " trains are delayed"]);
   });
   it("handles adjacent bullets and the SIR", () => {
-    expect(splitBullets("[A][D] slow, [SIR] ok")).toEqual([{ route: "A" }, { route: "D" }, " slow, ", { route: "SI" }, " ok"]);
+    expect(splitBullets("[A][D] slow, [SIR] ok")).toEqual([
+      { route: "A" },
+      { route: "D" },
+      " slow, ",
+      { route: "SI" },
+      " ok",
+    ]);
   });
   it("leaves plain text alone", () => {
     expect(splitBullets("no bullets [here]")).toEqual(["no bullets [here]"]);
@@ -79,5 +86,16 @@ describe("stationLabels", () => {
 describe("clockTime", () => {
   it("shows New York time", () => {
     expect(clockTime(Date.UTC(2026, 11, 1, 13, 5) / 1000)).toBe("8:05 AM");
+  });
+});
+
+describe("station entrances", () => {
+  it("says which door to use, and when it's step-free", () => {
+    expect(entranceText({ lat: 0, lon: 0, kind: "stairs", side: "northeast" }, false)).toBe(
+      "Go in by the stairs on the northeast side.",
+    );
+    expect(entranceText({ lat: 0, lon: 0, kind: "elevator", side: null }, true)).toBe(
+      "Leave by the elevator (step-free).",
+    );
   });
 });

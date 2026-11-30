@@ -13,7 +13,7 @@
 import type { PlanOption, PlanResponse, PlanStep, PlanStop, TripEnd } from "../api";
 import { bullet, isLirr, routeColor, routeLabel } from "../bullets";
 import { h } from "../dom";
-import { clockTime, minutesLabel } from "../format";
+import { clockTime, entranceText, minutesLabel } from "../format";
 import { haptic } from "../native";
 import { distanceM } from "../offline/planner";
 
@@ -38,8 +38,16 @@ export function goLegs(plan: PlanResponse, option: PlanOption, destination?: Tri
     if (step.kind === "walk") {
       const next = option.steps.slice(i + 1).find((s) => s.kind === "ride");
       const end = destination && typeof destination !== "string" ? destination : null;
-      const target =
-        next?.stops[0] ?? (end ? { id: "", name: plan.to_name, lat: end.lat, lon: end.lon, offset_s: 0 } : null);
+      const station = next?.stops[0];
+      // Walking to a station: aim for its entrance nearest to you when the plan has one.
+      const door = step.entrance && step.to_id ? step.entrance : null;
+      const target = station
+        ? door
+          ? { ...station, lat: door.lat, lon: door.lon }
+          : station
+        : end
+          ? { id: "", name: plan.to_name, lat: end.lat, lon: end.lon, offset_s: 0 }
+          : null;
       legs.push({ kind: "walk", step, start: t, end: t + step.minutes * 60, target });
       t += step.minutes * 60;
       return;
@@ -190,7 +198,12 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
       const last = state.leg === legs.length - 1;
       const to = view.leg.target?.name ?? plan.to_name;
       instruction.textContent = last ? `Walk to ${to}` : `Walk to ${to} station`;
-      detail.textContent = step.minutes ? `About ${minutesLabel(step.minutes)}` : "It's right here";
+      detail.textContent = [
+        step.minutes ? `About ${minutesLabel(step.minutes)}` : "It's right here",
+        step.entrance ? entranceText(step.entrance, !step.to_id) : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
       action.textContent = last ? "I've arrived" : "I'm at the station";
       action.onclick = advance;
       if (near && view.leg.target && near === view.leg.target.id && !last) advance();

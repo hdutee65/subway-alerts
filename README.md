@@ -23,6 +23,7 @@ Pick your train, where you get on and off, and when you ride (for example, the F
 - **GO mode.** Start a trip and get one big instruction at a time: walk to the station, board, "3 stops to go", "get off at the next stop", with a buzz and a notification one stop before yours. Underground there's no GPS, so stops are counted from the timetable; a GPS fix at a later station moves it forward.
 - **Live departure boards.** "Trains near you" shows the next trains of every line at the stations within a short walk, like the platform countdown clocks, refreshed every 30 s. Tap any stop (on a trip or a board) for its own board.
 - **Live trains on the map.** The trains on your trip's lines move on the map, estimated from each train's next predicted stop; the ones going your way are labeled.
+- **The right entrance.** Walks from an address go to the station entrance nearest to you, and the last walk leaves by the exit nearest to where you're going ("Go in by the stairs on the south side", step-free ones marked), from the MTA's open data on all 2,100 entrances. The map, the walking guide and GO mode all aim for that door.
 - **Elevator outages.** Elevators out at the stations where you get on or off a train, from the MTA's elevator feed, with when they're due back and the MTA's own way around them.
 - **Works offline.** The same planner runs on the phone from the schedule when there's no signal (most of the subway). A parity test checks it gives the same answers as the server.
 - **iPhone app.** The same app wrapped with Capacitor for the App Store / Xcode ([docs/IOS.md](docs/IOS.md)); or add the web app to your Home Screen from Safari.
@@ -85,7 +86,7 @@ flowchart LR
 | Feeds | `gtfs-realtime-bindings` (protobuf), Pydantic for the alerts JSON | Feed format changes fail loudly in one place |
 | Push | Web Push + VAPID via `pywebpush` | Free, works on Android, desktop and iOS 16.4+ |
 | Frontend | Vite + TypeScript (strict), no framework, ~8 KB gzipped JS | Small enough to read in one sitting; fast on a phone on a subway platform |
-| Quality | ruff, mypy `--strict`, pytest (130 tests), Vitest, Playwright (mobile + desktop), CodeQL, Dependabot | |
+| Quality | ruff, mypy `--strict`, pytest (135 tests), Vitest, Playwright (mobile + desktop), CodeQL, Dependabot | |
 | Hosting | Vercel (API, free Hobby plan), Neon (Postgres, free), GitHub Pages (PWA) | $0/month, no credit card |
 
 ## Run it locally
@@ -131,7 +132,7 @@ See [docs/DEPLOY.md](docs/DEPLOY.md): Vercel (API), Neon (free Postgres), GitHub
 
 ## Credits and disclaimer
 
-Data from the [MTA developer feeds](https://api.mta.info/). This project is not affiliated with or endorsed by the MTA. Line colors come from the MTA's public GTFS data so riders can recognize their line; the app's design and icon are its own (no MTA logos or signage). The street map uses [OpenFreeMap](https://openfreemap.org/) tiles with © [OpenMapTiles](https://openmaptiles.org/) and © OpenStreetMap contributors' data, drawn by [MapLibre GL JS](https://maplibre.org/). Address search uses [NYC GeoSearch](https://geosearch.planninglabs.nyc/) (NYC Planning) and [Photon](https://photon.komoot.io/) with © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors' data; only the typed text is sent to them. Alerts can be late or wrong; check official sources before you travel.
+Data from the [MTA developer feeds](https://api.mta.info/) and the MTA's [subway entrances](https://data.ny.gov/d/i9wp-a4ja) open data. This project is not affiliated with or endorsed by the MTA. Line colors come from the MTA's public GTFS data so riders can recognize their line; the app's design and icon are its own (no MTA logos or signage). The street map uses [OpenFreeMap](https://openfreemap.org/) tiles with © [OpenMapTiles](https://openmaptiles.org/) and © OpenStreetMap contributors' data, drawn by [MapLibre GL JS](https://maplibre.org/). Address search uses [NYC GeoSearch](https://geosearch.planninglabs.nyc/) (NYC Planning) and [Photon](https://photon.komoot.io/) with © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors' data; only the typed text is sent to them. Alerts can be late or wrong; check official sources before you travel.
 
 ## License
 

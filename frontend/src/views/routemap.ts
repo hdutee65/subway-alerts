@@ -47,6 +47,20 @@ export function routeGeometry(option: PlanOption, origin: TripEnd, destination: 
     }
   };
   for (const step of option.steps) {
+    const door = step.kind === "walk" ? step.entrance : null;
+    if (door) {
+      // Walk to the entrance (the rest is inside the station), or start from the exit.
+      const at: Position = [door.lon, door.lat];
+      if (step.to_id) {
+        walkTo(at);
+        here = null;
+      } else here = at;
+      stops.push({
+        type: "Feature",
+        properties: { name: "", role: "entrance" },
+        geometry: { type: "Point", coordinates: at },
+      });
+    }
     if (step.kind !== "ride" || step.stops.length < 2) continue;
     const coords = step.stops.map((s): Position => [s.lon, s.lat]);
     const first = coords[0] as Position;
@@ -271,9 +285,10 @@ export async function openRouteMap(option: PlanOption, origin: TripEnd, destinat
         type: "circle",
         source: "trip-stops",
         paint: {
-          "circle-radius": 7,
+          // Entrances are small dots; stations where you get on and off are big rings.
+          "circle-radius": ["case", ["==", ["get", "role"], "entrance"], 4, 7],
           "circle-color": "#ffffff",
-          "circle-stroke-width": 4,
+          "circle-stroke-width": ["case", ["==", ["get", "role"], "entrance"], 2, 4],
           "circle-stroke-color": ["coalesce", ["get", "color"], "#15191e"],
         },
       });

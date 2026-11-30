@@ -429,3 +429,16 @@ def test_trains_needs_a_subway_line(api: tuple[TestClient, FakePusher]) -> None:
     client, _ = api
     assert client.get("/api/trains", params={"routes": "L"}).json()["trains"] is not None
     assert client.get("/api/trains", params={"routes": "LI2,NOPE"}).status_code == 422
+
+
+def test_walks_from_and_to_points_use_the_nearest_entrance(tmp_path: Path) -> None:
+    client, _ = make_client(tmp_path)
+    plan = client.get(
+        "/api/plan", params={"lat": 40.7190, "lon": -73.9560, "to_lat": 40.7680, "to_lon": -73.9819}
+    ).json()
+    steps = plan["options"][0]["steps"]
+    first, last = steps[0], steps[-1]
+    assert first["kind"] == "walk" and first["entrance"]["kind"]
+    assert last["kind"] == "walk" and last["entrance"] is not None
+    transfers = [s for s in steps[1:-1] if s["kind"] == "walk"]
+    assert all(s["entrance"] is None for s in transfers)

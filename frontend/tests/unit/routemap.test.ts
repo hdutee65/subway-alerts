@@ -68,3 +68,33 @@ describe("trip map geometry", () => {
     expect(fromStation.lines.features.map((f) => f.properties.kind)).toEqual(["ride", "walk", "ride"]);
   });
 });
+
+describe("entrances on the trip map", () => {
+  it("walks to the entrance and starts the last walk from the exit", () => {
+    const withDoors: PlanOption = {
+      ...option,
+      steps: option.steps.map((s, i) =>
+        i === 0
+          ? { ...s, to_id: "L08", entrance: { lat: 40.7178, lon: -73.9575, kind: "stairs", side: "north" } }
+          : i === option.steps.length - 1
+            ? { ...s, to_id: null, entrance: { lat: 40.7525, lon: -73.9772, kind: "stairs", side: "west" } }
+            : s,
+      ),
+    };
+    const geo = routeGeometry(
+      withDoors,
+      { lat: 40.715, lon: -73.955, name: "Home" },
+      { lat: 40.754, lon: -73.98, name: "Office" },
+    );
+    const walks = geo.lines.features.filter((f) => f.properties.kind === "walk");
+    expect(walks[0]?.geometry.coordinates).toEqual([
+      [-73.955, 40.715],
+      [-73.9575, 40.7178],
+    ]);
+    expect(walks[walks.length - 1]?.geometry.coordinates).toEqual([
+      [-73.9772, 40.7525],
+      [-73.98, 40.754],
+    ]);
+    expect(geo.stops.features.filter((f) => f.properties.role === "entrance")).toHaveLength(2);
+  });
+});

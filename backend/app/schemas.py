@@ -175,6 +175,13 @@ class ElevatorOut(BaseModel):
     alternative: str = ""  # the MTA's advice for getting around it
 
 
+class EntranceOut(BaseModel):
+    lat: float
+    lon: float
+    kind: str  # "stairs", "elevator", "escalator", ...
+    side: str | None = None  # which side of the station: "northeast"
+
+
 class PlanStopOut(BaseModel):
     id: str
     name: str
@@ -204,6 +211,8 @@ class PlanStepOut(BaseModel):
     from_name: str | None = None  # walk steps; "Your location" for the walk to the first station
     to_name: str | None = None
     to_id: str | None = None
+    # walk steps from or to a point: the station entrance to use (nearest to that point)
+    entrance: EntranceOut | None = None
 
 
 class PlanOptionOut(BaseModel):

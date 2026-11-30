@@ -115,6 +115,7 @@ export interface PlanStep {
   alerts: AlertOut[];
   elevators?: ElevatorOutage[]; // ride steps: out where you get on or off (live plans only)
   accessible?: boolean[]; // ride steps: [boarding, leaving] station is step-free
+  entrance?: Entrance | null; // walks from or to a point: the station entrance to use
   from_name: string | null;
   to_name: string | null;
   to_id: string | null;
@@ -156,6 +157,14 @@ export interface LiveTrain {
   next_stop: string;
   eta_s: number;
   at_station: boolean;
+}
+
+/** A station entrance (MTA open data), nearest to where the walk starts or ends. */
+export interface Entrance {
+  lat: number;
+  lon: number;
+  kind: string; // "stairs", "elevator", "escalator", ...
+  side: string | null; // "northeast"
 }
 
 /** An elevator out of service, from the MTA's elevator feed. */

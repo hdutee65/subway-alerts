@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 from app import schemas
 from app.config import Settings
 from app.db import Database
+from app.entrances import load_entrances, side_of
 from app.live import next_trains, prev_index, train_positions
 from app.matching import NYC, STATUS_LABELS, alert_hits_segment, line_status, watch_window
 from app.models import Commute, DailyVisits, Device, Notification, PushSubscription
@@ -241,6 +242,7 @@ def create_app(
     planner = Planner(static.merged(load_lirr()))
     net = planner.static
     places = PlaceSearch(client_http)
+    entrances = load_entrances()
 
     @app.get("/api/places", response_model=list[schemas.PlaceOut])
     async def search_places(
@@ -295,6 +297,8 @@ def create_app(
                 raise HTTPException(422, "Pick where you're going")
         except PlanError as exc:
             raise HTTPException(422, str(exc)) from exc
+        start = (lat, lon) if not from_station and lat is not None and lon is not None else None
+        end = (to_lat, to_lon) if not to_station and to_lat is not None and to_lon is not None else None
         from_name = net.station_name(origin) if isinstance(origin, str) else from_label or "Your location"
         to_name = net.station_name(destination) if isinstance(destination, str) else to_label or "Destination"
         now_dt = datetime.now(NYC)
@@ -326,7 +330,7 @@ def create_app(
             generated_at=now,
             # Live waits can reorder the options, so sort by what the rider will see.
             options=sorted(
-                (plan_option(o, by_stop, active, now, from_name, to_name, lifts) for o in options),
+                (plan_option(o, by_stop, active, now, from_name, to_name, lifts, start, end) for o in options),
                 key=lambda o: o.total_minutes,
             ),
         )
@@ -334,6 +338,25 @@ def create_app(
     def stop_out(stop: str, offset_s: int = 0) -> schemas.PlanStopOut:
         info = net.stations[stop]
         return schemas.PlanStopOut(id=stop, name=info["name"], lat=info["lat"], lon=info["lon"], offset_s=offset_s)
+
+    def entrance_for(
+        frm: str, to: str, start: tuple[float, float] | None, end: tuple[float, float] | None
+    ) -> schemas.EntranceOut | None:
+        """For the walk from where you are: the station's entrance nearest to you. For the
+        walk to where you're going: the exit nearest to it. Transfers stay inside."""
+        if frm == HERE and start and to in net.stations:
+            station, point, leaving = to, start, False
+        elif to == THERE and end and frm in net.stations:
+            station, point, leaving = frm, end, True
+        else:
+            return None
+        e = entrances.nearest(planner.complex_of(station), point[0], point[1], leaving=leaving)
+        if e is None:
+            return None
+        info = net.stations[station]
+        return schemas.EntranceOut(
+            lat=e.lat, lon=e.lon, kind=e.kind, side=side_of(info["lat"], info["lon"], e.lat, e.lon)
+        )
 
     def elevator_fields(step: RideStep, lifts: Elevators | None) -> dict[str, Any]:
         """Elevators out where you get on and off this train, and whether those stations
@@ -363,6 +386,8 @@ def create_app(
         from_name: str = "Your location",
         to_name: str = "Destination",
         lifts: Elevators | None = None,
+        start: tuple[float, float] | None = None,
+        end: tuple[float, float] | None = None,
     ) -> schemas.PlanOptionOut:
         steps: list[schemas.PlanStepOut] = []
         elapsed = 0
@@ -379,6 +404,7 @@ def create_app(
                         to_name=to_name if step.to_station == THERE else net.station_name(step.to_station),
                         # The station to walk to; the last walk (to a place) has none.
                         to_id=None if step.to_station == THERE else step.to_station,
+                        entrance=entrance_for(step.from_station, step.to_station, start, end),
                     )
                 )
                 continue

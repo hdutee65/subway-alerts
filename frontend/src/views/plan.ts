@@ -11,7 +11,7 @@ import {
 } from "../api";
 import { bullet, isLirr, routeColor, routeLabel, routeName, setRoutes } from "../bullets";
 import { clear, h, toast } from "../dom";
-import { clockTime, minutesLabel, stationLabels } from "../format";
+import { clockTime, entranceText, minutesLabel, stationLabels } from "../format";
 import { haptic } from "../native";
 import { localPlanner, localStations } from "../offline/data";
 import { PlanError, bearing, distanceM } from "../offline/planner";
@@ -1186,6 +1186,12 @@ function walkBox(
     ),
   );
 
+  // Walk to (or from) the right entrance, not the middle of the station.
+  const door = step.entrance;
+  if (door && kind === "street") {
+    if (step.to_id && target) target = { ...target, lat: door.lat, lon: door.lon };
+    else if (!step.to_id && from) from = { ...from, lat: door.lat, lon: door.lon };
+  }
   if (live && target?.lat) {
     // The first train leaves after the walk plus the wait; the guide says if you're on pace.
     const catchAt = plan.generated_at + (step.minutes + (next?.wait_minutes ?? 0)) * 60;
@@ -1202,6 +1208,8 @@ function walkBox(
           dir: compassPoint(bearing(from.lat, from.lon, target.lat, target.lon)),
         }
       : null;
+  const doorLine = door && kind === "street" ? h("li", { class: "entrance" }, entranceText(door, !step.to_id)) : null;
+  if (doorLine && !step.to_id) steps.append(doorLine); // leaving: which exit comes first
   if (samePlace) {
     steps.append(h("li", {}, `Stay inside ${step.to_name ?? "the station"}: it's one station complex.`));
   } else if (kind === "street" && where) {
@@ -1223,6 +1231,7 @@ function walkBox(
       ),
     );
   }
+  if (doorLine && step.to_id) steps.append(doorLine); // arriving: head that way, then which door
   if (!samePlace && from?.lat && target?.lat) {
     // A little map of the two ends, so you can see which way to go.
     box.append(walkMap({ ...target, name: step.to_name ?? target.name }, from, [], false).svg);

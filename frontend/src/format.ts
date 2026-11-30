@@ -1,3 +1,4 @@
+import type { Entrance } from "./api";
 // Small pure helpers, unit tested in tests/unit/format.test.ts.
 
 export const DAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
@@ -98,4 +99,12 @@ export function base64UrlToBytes(value: string): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(new ArrayBuffer(raw.length));
   for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
   return out;
+}
+
+/** "Go in by the stairs on the northeast side." / "Leave by the elevator on the south side (step-free)." */
+export function entranceText(door: Entrance, leaving: boolean): string {
+  const what = door.kind === "station house" ? "the station house" : `the ${door.kind}`;
+  const where = door.side ? ` on the ${door.side} side` : "";
+  const stepFree = door.kind === "elevator" || door.kind === "ramp" ? " (step-free)" : "";
+  return `${leaving ? "Leave" : "Go in"} by ${what}${where}${stepFree}.`;
 }
