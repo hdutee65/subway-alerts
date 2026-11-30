@@ -3,6 +3,7 @@ feeds, and Web Push by a fake that records what would have been sent."""
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -377,3 +378,13 @@ def test_plan_between_places(tmp_path: Path) -> None:
     resp = client.get("/api/plan", params=near)
     assert resp.status_code == 422 and "walk" in resp.json()["detail"]
     assert client.get("/api/plan", params={"from": "A41"}).status_code == 422
+
+
+def test_plan_ahead_uses_the_schedule_at_that_time(tmp_path: Path) -> None:
+    client, _ = make_client(tmp_path)
+    later = int(time.time()) + 6 * 3600
+    plan = client.get("/api/plan", params={"from": "A41", "to": "A32", "at": later}).json()
+    assert plan["generated_at"] == later  # the trip leaves then
+    assert all(not s["live"] for o in plan["options"] for s in o["steps"])  # live trains are for now
+    next_month = int(time.time()) + 30 * 24 * 3600
+    assert client.get("/api/plan", params={"from": "A41", "to": "A32", "at": next_month}).status_code == 422

@@ -40,6 +40,10 @@ from app.ratelimit import RateLimitMiddleware, TokenBucketLimiter
 log = logging.getLogger(__name__)
 
 
+LIVE_WINDOW_S = 5 * 60  # a trip leaving within this counts as "now" (live trains)
+MAX_AHEAD_S = 7 * 24 * 3600  # how far ahead a trip can be planned
+
+
 def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
@@ -250,6 +254,7 @@ def create_app(
         to_lon: Lon = None,
         from_label: Label = None,
         to_label: Label = None,
+        at: Annotated[int | None, Query(description="leave at this time (unix seconds), default now")] = None,
     ) -> schemas.PlanOut:
         """Fastest subway trips leaving now. Each end is a station (`from`, `to`) or a
         point in NYC (`lat`/`lon`, `to_lat`/`to_lon`): your location or a place from
@@ -279,6 +284,13 @@ def create_app(
         from_name = net.station_name(origin) if isinstance(origin, str) else from_label or "Your location"
         to_name = net.station_name(destination) if isinstance(destination, str) else to_label or "Destination"
         now_dt = datetime.now(NYC)
+        # Leaving later: plan from the schedule at that time. Live trains only describe the
+        # next half hour or so, so they're used only when leaving (about) now.
+        later = at is not None and at > now_dt.timestamp() + LIVE_WINDOW_S
+        if at is not None and not now_dt.timestamp() - 3600 <= at <= now_dt.timestamp() + MAX_AHEAD_S:
+            raise HTTPException(422, "Pick a time within the next week")
+        if later and at is not None:
+            now_dt = datetime.fromtimestamp(at, NYC)
         now = int(now_dt.timestamp())
         try:
             _, alerts = await client.alerts()
@@ -291,7 +303,7 @@ def create_app(
             raise HTTPException(404 if "Unknown" in str(exc) else 422, str(exc)) from exc
 
         first_routes = {o.rides[0].route for o in options if o.rides}
-        trips = await client.trips(first_routes) if first_routes else None
+        trips = await client.trips(first_routes) if first_routes and not later else None
         by_stop = trips.by_stop() if trips else {}
         active = [a for a in alerts if a.is_active(now)]
         return schemas.PlanOut(

@@ -62,12 +62,12 @@ function locate(): Promise<Point> {
  * from the schedule. Only network failures fall back: a real answer like "unknown
  * station" from the server is shown as is.
  */
-async function findRoute(origin: TripEnd, to: TripEnd): Promise<PlanResponse> {
+async function findRoute(origin: TripEnd, to: TripEnd, at?: number): Promise<PlanResponse> {
   if (navigator.onLine !== false) {
     const timeout = new AbortController();
     const timer = setTimeout(() => timeout.abort(), API_TIMEOUT_MS);
     try {
-      return await api.plan(origin, to, timeout.signal);
+      return await api.plan(origin, to, timeout.signal, at);
     } catch (err) {
       if (err instanceof ApiError) throw err;
     } finally {
@@ -82,7 +82,7 @@ async function findRoute(origin: TripEnd, to: TripEnd): Promise<PlanResponse> {
       from: typeof origin === "string" ? undefined : origin.name,
       to: typeof to === "string" ? undefined : to.name,
     };
-    return { ...planner.response(start, end, new Date(), names), offline: true };
+    return { ...planner.response(start, end, at ? new Date(at * 1000) : new Date(), names), offline: true };
   } catch (err) {
     if (err instanceof PlanError) throw new ApiError(422, err.message);
     throw err;
@@ -216,6 +216,28 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
     quick.replaceChildren(...chips);
     quick.hidden = chips.length === 0;
   };
+  // Leave now, or at a time you pick (the schedule then, instead of live trains).
+  const leaveAt = h("input", { type: "datetime-local", class: "leave-at", "aria-label": "Leave at" });
+  const nowBtn = h(
+    "button",
+    { type: "button", class: "chip chip-on", "aria-pressed": "true", onclick: () => setLeave("") },
+    "Now",
+  );
+  const setLeave = (value: string) => {
+    leaveAt.value = value;
+    const now = !value;
+    nowBtn.classList.toggle("chip-on", now);
+    nowBtn.setAttribute("aria-pressed", String(now));
+    leaveAt.classList.toggle("leave-set", !now);
+  };
+  leaveAt.addEventListener("change", () => setLeave(leaveAt.value));
+  const leaveRow = h("div", { class: "leave-row" }, h("span", { class: "muted small" }, "Leave"), nowBtn, leaveAt);
+  /** The chosen departure in unix seconds, or undefined for now. */
+  const leaveTime = (): number | undefined => {
+    const t = leaveAt.value ? new Date(leaveAt.value).getTime() : NaN;
+    return Number.isFinite(t) && t > Date.now() + 5 * 60_000 ? Math.floor(t / 1000) : undefined;
+  };
+
   /** A trip end the way the rider would want it back: a station label or a named point. */
   const keep = (end: TripEnd, name: string): SavedPlace | null => {
     if (typeof end === "string") return { name: labelOf.get(end) ?? name, station: end };
@@ -297,6 +319,7 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
       swap,
     ),
     quick,
+    leaveRow,
     near,
     error,
     go,
@@ -310,7 +333,7 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
     results.append(loading("Finding the fastest route…"));
     go.disabled = true;
     try {
-      const plan = await findRoute(origin, toId);
+      const plan = await findRoute(origin, toId, leaveTime());
       if (signal.aborted) return;
       if (typeof origin === "string" && typeof toId === "string") {
         remember(origin, toId);
@@ -657,6 +680,7 @@ function stopTimes(step: PlanStep, departs: number): number[] {
 export function untilLabel(at: number, now: number): string {
   if (at - now < -30) return "";
   const mins = Math.round((at - now) / 60);
+  if (mins >= 60) return `in ${Math.floor(mins / 60)} h${mins % 60 ? ` ${mins % 60} min` : ""}`;
   return mins <= 0 ? "now" : `in ${minutesLabel(mins)}`;
 }
 

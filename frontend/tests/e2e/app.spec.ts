@@ -184,6 +184,21 @@ test("saves Home and offers recent places for one-tap trips", async ({ page }) =
   await expect(page.locator(".trip-map")).toBeVisible();
 });
 
+test("plans a trip for later", async ({ page }) => {
+  await mockApi(page);
+  await page.goto("./#plan");
+  await page.getByLabel("From", { exact: true }).fill("Bedford Av (L)");
+  await page.getByLabel("To", { exact: true }).fill("Grand Central-42 St (4 5 6)");
+  const later = new Date(Date.now() + 3 * 3600_000);
+  const local = new Date(later.getTime() - later.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  await page.getByLabel("Leave at").fill(local);
+  const request = page.waitForRequest((r) => r.url().includes("/api/plan") && r.url().includes("at="));
+  await page.getByRole("button", { name: "Find the fastest route" }).click();
+  const at = Number(new URL((await request).url()).searchParams.get("at"));
+  expect(Math.abs(at - later.getTime() / 1000)).toBeLessThan(90);
+  await expect(page.getByRole("button", { name: "Now" })).toHaveAttribute("aria-pressed", "false");
+});
+
 test("suggests stations as you type", async ({ page }) => {
   await mockApi(page);
   await page.goto("./#plan");

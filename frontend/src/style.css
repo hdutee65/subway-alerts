@@ -583,3 +583,17 @@ dialog.sheet::backdrop { background: rgb(0 0 0 / 0.45); }
 .chip:active { transform: scale(0.97); }
 .chip-on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .fav-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px; }
+
+/* Leave now / leave at */
+.leave-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0 4px; }
+.leave-at {
+  min-height: 36px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.9rem;
+}
+.leave-at.leave-set { border-color: var(--accent); color: var(--accent); font-weight: 600; }

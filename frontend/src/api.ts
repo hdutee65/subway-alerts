@@ -244,8 +244,10 @@ export const api = {
   places: (q: string, signal?: AbortSignal) =>
     request<Place[]>(`/api/places?${new URLSearchParams({ q }).toString()}`, { signal }),
   /** Each end is a station id, or a point: your location (no name) or a place (named). */
-  plan: (from: TripEnd, to: TripEnd, signal?: AbortSignal) => {
+  /** `at`: leave at this time (unix seconds) instead of now. */
+  plan: (from: TripEnd, to: TripEnd, signal?: AbortSignal, at?: number) => {
     const params = new URLSearchParams();
+    if (at) params.set("at", String(at));
     if (typeof from === "string") params.set("from", from);
     else {
       params.set("lat", from.lat.toFixed(5));
