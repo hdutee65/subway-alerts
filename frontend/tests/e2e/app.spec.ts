@@ -184,6 +184,22 @@ test("saves Home and offers recent places for one-tap trips", async ({ page }) =
   await expect(page.locator(".trip-map")).toBeVisible();
 });
 
+test("opens the trip on a full-screen map and closes it", async ({ page }) => {
+  await mockApi(page);
+  // Map tiles come from the internet; the test only checks the map opens and closes.
+  await page.route("https://tiles.openfreemap.org/**", (route) => route.abort());
+  await page.goto("./#plan");
+  await page.getByLabel("From", { exact: true }).fill("Bedford Av (L)");
+  await page.getByLabel("To", { exact: true }).fill("Grand Central-42 St (4 5 6)");
+  await page.getByRole("button", { name: "Find the fastest route" }).click();
+  await page.getByRole("button", { name: /Show on map/ }).click();
+  const map = page.getByRole("dialog", { name: "Trip map" });
+  await expect(map).toBeVisible();
+  await map.getByRole("button", { name: "Close map" }).click();
+  await expect(map).toBeHidden();
+  await expect(page.getByRole("article")).toBeVisible();
+});
+
 test("plans a trip for later", async ({ page }) => {
   await mockApi(page);
   await page.goto("./#plan");

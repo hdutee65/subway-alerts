@@ -18,6 +18,7 @@ import { loading, problem } from "./common";
 import { compassPoint, distanceLabel, walkGuide } from "./compass";
 import { type SavedPlace, addRecent, savedPlaces, setFavorite } from "../saved-places";
 import { matchStations, suggestions } from "./suggest";
+import { openRouteMap } from "./routemap";
 import { walkMap } from "./walkmap";
 import { openEditor, stations } from "./editor";
 import { alertCard } from "./status";
@@ -755,6 +756,15 @@ function tripCard(plan: PlanResponse, option: PlanOption, origin: TripEnd, desti
       "aria-label": `Route taking ${option.total_minutes} minutes`,
     },
     hero,
+    h(
+      "button",
+      {
+        type: "button",
+        class: "btn btn-ghost map-open",
+        onclick: () => void openRouteMap(option, origin, destination),
+      },
+      "🗺️ Show on map",
+    ),
     farNote,
     warnings,
     tripMap(plan, option, origin, destination),

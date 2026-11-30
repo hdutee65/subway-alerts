@@ -1,0 +1,65 @@
+import { describe, expect, it } from "vitest";
+import type { PlanOption, PlanStep } from "../../src/api";
+import { routeGeometry } from "../../src/views/routemap";
+
+const stop = (id: string, lat: number, lon: number) => ({ id, name: id, lat, lon, offset_s: 0 });
+const step = (s: Partial<PlanStep>): PlanStep =>
+  ({ minutes: 5, stops: [], wait_minutes: 0, live: false, next_trains: [], alerts: [], ...s }) as unknown as PlanStep;
+
+// Walk from a typed place to Bedford Av, L to Union Sq, 4 to Grand Central, walk to a place.
+const option: PlanOption = {
+  total_minutes: 30,
+  arrive_at: 0,
+  transfers: 1,
+  worst_severity: 0,
+  steps: [
+    step({ kind: "walk", minutes: 4 }),
+    step({
+      kind: "ride",
+      route: "L",
+      color: "#A7A9AC",
+      stops: [stop("L08", 40.717, -73.957), stop("L06", 40.719, -73.98), stop("L03", 40.735, -73.99)],
+    }),
+    step({ kind: "walk", minutes: 2 }),
+    step({ kind: "ride", route: "4", color: "#00933C", stops: [stop("635", 40.735, -73.991), stop("631", 40.752, -73.977)] }),
+    step({ kind: "walk", minutes: 3 }),
+  ],
+};
+
+describe("trip map geometry", () => {
+  const geo = routeGeometry(
+    option,
+    { lat: 40.715, lon: -73.955, name: "Home" },
+    { lat: 40.754, lon: -73.98, name: "Office" },
+  );
+  const lines = geo.lines.features;
+
+  it("draws each train through its stops, in its color, with walks between", () => {
+    expect(lines.map((f) => f.properties.kind)).toEqual(["walk", "ride", "walk", "ride", "walk"]);
+    expect(lines[1]?.properties.color).toBe("#A7A9AC");
+    expect(lines[1]?.geometry.coordinates).toHaveLength(3);
+    expect(lines[2]?.geometry.coordinates).toEqual([
+      [-73.99, 40.735],
+      [-73.991, 40.735],
+    ]);
+  });
+
+  it("marks where you get on and off, and both ends", () => {
+    const roles = geo.stops.features.map((f) => f.properties.role);
+    expect(roles.filter((r) => r === "board")).toHaveLength(2);
+    expect(roles).toContain("start");
+    expect(roles).toContain("end");
+  });
+
+  it("fits every point in the bounds", () => {
+    expect(geo.bounds).toEqual([
+      [-73.991, 40.715],
+      [-73.955, 40.754],
+    ]);
+  });
+
+  it("starts at the first station when the trip starts at one", () => {
+    const fromStation = routeGeometry(option, "L08", "631");
+    expect(fromStation.lines.features.map((f) => f.properties.kind)).toEqual(["ride", "walk", "ride"]);
+  });
+});
