@@ -1,5 +1,6 @@
 import {
   ApiError,
+  type DepartureStation,
   type PlanOption,
   type PlanResponse,
   type PlanStep,
@@ -18,6 +19,7 @@ import { loading, problem } from "./common";
 import { compassPoint, distanceLabel, walkGuide } from "./compass";
 import { type SavedPlace, addRecent, savedPlaces, setFavorite } from "../saved-places";
 import { matchStations, suggestions } from "./suggest";
+import { liveBoards, stationBoard, stationBoards } from "./departures";
 import { startGo } from "./go";
 import { openRouteMap } from "./routemap";
 import { walkMap } from "./walkmap";
@@ -169,7 +171,8 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
   );
   const formBox = h("div", {}, loading("Loading stations…"));
   const results = h("section", { class: "plan-results", "aria-live": "polite" });
-  root.append(formBox, results);
+  const nearBox = nearMe();
+  root.append(formBox, results, nearBox);
 
   let data: StationsResponse;
   try {
@@ -485,7 +488,7 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
   });
 
   // Tap a stop on the route map: lines there, and plan from or to it.
-  results.addEventListener("stop-pick", (e) => {
+  root.addEventListener("stop-pick", (e) => {
     const stop = (e as CustomEvent<PlanStop>).detail;
     const label = labelOf.get(stop.id) ?? stop.name;
     const use = (input: HTMLInputElement) => {
@@ -517,6 +520,7 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
               : null,
           )
         : null,
+      stop.id && !stop.id.startsWith("@") ? stationBoard(stop.id) : null,
       h(
         "div",
         { class: "sheet-actions" },
@@ -544,6 +548,48 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
     to.value = labelOf.get(start.to) ?? "";
     void search(start.from, start.to);
   }
+}
+
+/**
+ * "Trains near me": departure boards for the stations within a short walk. Opens by itself
+ * when location is already allowed; otherwise it waits for a tap, so the app never asks
+ * for location just for being opened. Tapping a station opens its stop sheet.
+ */
+function nearMe(): HTMLElement {
+  const box = h("section", { class: "card near-me" });
+  const open = () => {
+    box.replaceChildren(h("h2", {}, "Trains near you"), h("p", { class: "muted small" }, "Finding you…"));
+    locate()
+      .then((here) => {
+        const pick = (s: DepartureStation) =>
+          box.dispatchEvent(
+            new CustomEvent("stop-pick", {
+              bubbles: true,
+              detail: { id: s.id, name: s.name, lat: s.lat, lon: s.lon, offset_s: 0 },
+            }),
+          );
+        box.replaceChildren(
+          h("h2", {}, "Trains near you"),
+          liveBoards(
+            (signal) => api.departures(here, signal),
+            (data, fetchedAt) =>
+              data.stations.length
+                ? data.stations.map((s) => stationBoards(s, fetchedAt, pick))
+                : [h("p", { class: "muted small" }, "No stations within a 10-minute walk. Plan a trip above.")],
+          ),
+        );
+      })
+      .catch((err: Error) => {
+        box.replaceChildren(h("h2", {}, "Trains near you"), h("p", { class: "muted small" }, err.message), button());
+      });
+  };
+  const button = () => h("button", { type: "button", class: "btn btn-ghost", onclick: open }, "📍 Show trains near me");
+  box.append(button());
+  void navigator.permissions
+    ?.query({ name: "geolocation" })
+    .then((p) => p.state === "granted" && open())
+    .catch(() => undefined);
+  return box;
 }
 
 /** "Save Barclays Center as 🏠 Home / 💼 Work" under a search, or which one it is already. */

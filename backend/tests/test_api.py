@@ -410,3 +410,22 @@ def test_plan_works_without_the_elevator_feed(tmp_path: Path) -> None:
     assert plan.status_code == 200
     ride = next(s for s in plan.json()["options"][0]["steps"] if s["kind"] == "ride")
     assert ride["elevators"] == [] and ride["accessible"] == []
+
+
+def test_departures_near_a_point_and_at_a_station(api: tuple[TestClient, FakePusher]) -> None:
+    client, _ = api
+    near = client.get("/api/departures", params={"lat": 40.7175, "lon": -73.9566}).json()
+    assert near["stations"][0]["id"] == "L08"  # Bedford Av is closest
+    assert near["stations"][0]["walk_minutes"] >= 1
+    jamaica = client.get("/api/departures", params={"station": "LI102"}).json()
+    assert [s["id"] for s in jamaica["stations"]] == ["LI102"]
+    for board in jamaica["stations"][0]["boards"]:
+        assert board["mode"] == "lirr" and not board["live"] and board["minutes"]
+    assert client.get("/api/departures", params={"station": "NOPE"}).status_code == 404
+    assert client.get("/api/departures").status_code == 422
+
+
+def test_trains_needs_a_subway_line(api: tuple[TestClient, FakePusher]) -> None:
+    client, _ = api
+    assert client.get("/api/trains", params={"routes": "L"}).json()["trains"] is not None
+    assert client.get("/api/trains", params={"routes": "LI2,NOPE"}).status_code == 422

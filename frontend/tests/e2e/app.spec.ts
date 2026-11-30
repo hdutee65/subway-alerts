@@ -218,6 +218,23 @@ test("GO mode walks you through the trip", async ({ page }) => {
   await expect(go).toBeHidden();
 });
 
+test("shows the next trains near you and at any stop you tap", async ({ page, context }) => {
+  await context.grantPermissions(["geolocation"]);
+  await context.setGeolocation({ latitude: 40.718, longitude: -73.958 });
+  await mockApi(page);
+  await page.goto("./#plan");
+  // Location is already allowed, so the boards open by themselves.
+  const near = page.locator(".near-me");
+  await expect(near.getByRole("heading", { name: "Trains near you" })).toBeVisible();
+  await expect(near.getByText("8 Av")).toBeVisible();
+  await expect(near.getByText("Now")).toBeVisible();
+  await near.getByRole("button", { name: "Bedford Av" }).click();
+  const sheet = page.getByRole("dialog", { name: "Bedford Av" });
+  await expect(sheet.getByText("Canarsie-Rockaway Pkwy")).toBeVisible();
+  await sheet.getByRole("button", { name: "Start here" }).click();
+  await expect(page.getByLabel("From", { exact: true })).toHaveValue("Bedford Av (L)");
+});
+
 test("plans a trip for later", async ({ page }) => {
   await mockApi(page);
   await page.goto("./#plan");

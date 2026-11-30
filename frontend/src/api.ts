@@ -120,6 +120,44 @@ export interface PlanStep {
   to_id: string | null;
 }
 
+/** One line and direction on a departure board (see backend /api/departures). */
+export interface Board {
+  route: string;
+  direction: "N" | "S";
+  toward: string | null;
+  mode: "subway" | "lirr";
+  color: string | null;
+  text_color: string | null;
+  minutes: number[];
+  live: boolean;
+}
+
+export interface DepartureStation {
+  id: string;
+  name: string;
+  lat: number;
+  lon: number;
+  walk_minutes: number | null;
+  boards: Board[];
+}
+
+export interface DeparturesResponse {
+  generated_at: number;
+  stations: DepartureStation[];
+}
+
+/** A train's estimated position now (see backend/app/live.py). */
+export interface LiveTrain {
+  trip_id: string;
+  route: string;
+  direction: "N" | "S";
+  lat: number;
+  lon: number;
+  next_stop: string;
+  eta_s: number;
+  at_station: boolean;
+}
+
 /** An elevator out of service, from the MTA's elevator feed. */
 export interface ElevatorOutage {
   station_name: string;
@@ -275,6 +313,20 @@ export const api = {
     }
     return request<PlanResponse>(`/api/plan?${params.toString()}`, { signal });
   },
+  /** Next trains at a station (and its complex), or at the stations near a point. */
+  departures: (at: string | { lat: number; lon: number }, signal?: AbortSignal) => {
+    const params =
+      typeof at === "string"
+        ? new URLSearchParams({ station: at })
+        : new URLSearchParams({ lat: at.lat.toFixed(5), lon: at.lon.toFixed(5) });
+    return request<DeparturesResponse>(`/api/departures?${params.toString()}`, { signal });
+  },
+  /** Where each train on these subway lines is now. */
+  trains: (routes: string[], signal?: AbortSignal) =>
+    request<{ generated_at: number; trains: LiveTrain[] }>(
+      `/api/trains?${new URLSearchParams({ routes: routes.join(",") }).toString()}`,
+      { signal },
+    ),
   commutes: () => request<Commute[]>("/api/commutes", {}, true),
   createCommute: (c: CommuteIn) => request<Commute>("/api/commutes", { method: "POST", ...json(c) }, true),
   updateCommute: (id: number, c: CommuteIn) =>

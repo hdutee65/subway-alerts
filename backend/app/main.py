@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 from app import schemas
 from app.config import Settings
 from app.db import Database
+from app.live import next_trains, prev_index, train_positions
 from app.matching import NYC, STATUS_LABELS, alert_hits_segment, line_status, watch_window
 from app.models import Commute, DailyVisits, Device, Notification, PushSubscription
 from app.mta.alerts import Alert
@@ -33,7 +34,17 @@ from app.mta.elevators import Elevators
 from app.mta.static import Direction, Segment, SegmentError, StaticData, load_lirr, load_static
 from app.mta.trips import Arrival
 from app.places import PlaceSearch
-from app.planner import HERE, THERE, Itinerary, PlanError, Planner, RideStep, alert_constraints
+from app.planner import (
+    HERE,
+    THERE,
+    Itinerary,
+    PlanError,
+    Planner,
+    RideStep,
+    alert_constraints,
+    distance_m,
+    walk_seconds,
+)
 from app.poller import Poller, PollResult, to_spec
 from app.push import Pusher, PushMessage, WebPusher
 from app.ratelimit import RateLimitMiddleware, TokenBucketLimiter
@@ -43,6 +54,8 @@ log = logging.getLogger(__name__)
 
 LIVE_WINDOW_S = 5 * 60  # a trip leaving within this counts as "now" (live trains)
 MAX_AHEAD_S = 7 * 24 * 3600  # how far ahead a trip can be planned
+DEPARTURES_RADIUS_M = 800  # stations within this walk show up under "near me"
+DEPARTURES_MAX_STATIONS = 4
 
 
 def hash_token(token: str) -> str:
@@ -414,6 +427,104 @@ def create_app(
             transfers=itinerary.transfers,
             worst_severity=worst,
             steps=steps,
+        )
+
+    prev = prev_index(planner.edges)
+    coords = {sid: (float(s["lat"]), float(s["lon"])) for sid, s in net.stations.items()}
+
+    @app.get("/api/departures", response_model=schemas.DeparturesOut)
+    async def departures(
+        client: MtaDep,
+        response: Response,
+        station: Annotated[str | None, Query(max_length=10)] = None,
+        lat: Lat = None,
+        lon: Lon = None,
+    ) -> schemas.DeparturesOut:
+        """Departure boards: the next trains of every line and direction at a station (and
+        the rest of its complex), or at the stations within a walk of a point. The subway
+        comes from live arrivals; the LIRR from its timetable."""
+        now = int(datetime.now(NYC).timestamp())
+        walks: dict[str, int | None] = {}
+        if station:
+            if station not in net.stations:
+                raise HTTPException(404, "Unknown station")
+            walks = dict.fromkeys(sorted(planner.complex_of(station)))
+        elif lat is not None and lon is not None:
+            near = sorted(
+                (distance_m(lat, lon, s["lat"], s["lon"]), sid)
+                for sid, s in net.stations.items()
+                if distance_m(lat, lon, s["lat"], s["lon"]) <= DEPARTURES_RADIUS_M
+            )
+            walks = {sid: max(1, round(walk_seconds(d) / 60)) for d, sid in near[:DEPARTURES_MAX_STATIONS]}
+        else:
+            raise HTTPException(422, "Pick a station or share your location")
+        routes = {r for sid in walks for r in net.stations[sid]["routes"] if not net.is_rail(r)}
+        trips = await client.trips(routes) if routes else None
+        by_stop = trips.by_stop() if trips else {}
+        at = datetime.fromtimestamp(now, NYC)
+        out = []
+        for sid, walk in walks.items():
+            info = net.stations[sid]
+            boards: list[schemas.BoardOut] = []
+            for route in info["routes"]:
+                rail = net.is_rail(route)
+                for direction in ("N", "S"):
+                    if rail:
+                        minutes = [s // 60 for s in net.departures(sid, route, direction, at)]
+                    else:
+                        minutes = next_trains(by_stop, sid, [route], now).get((route, direction), [])
+                    terminal = planner.terminal(route, direction, sid)
+                    if not minutes or terminal == sid:
+                        continue
+                    meta = net.routes.get(route, {})
+                    boards.append(
+                        schemas.BoardOut(
+                            route=route,
+                            direction=direction,
+                            toward=net.station_name(terminal) if terminal else None,
+                            mode="lirr" if rail else "subway",
+                            color=meta.get("color"),
+                            text_color=meta.get("text_color"),
+                            minutes=minutes,
+                            live=not rail,
+                        )
+                    )
+            boards.sort(key=lambda b: b.minutes[0])
+            out.append(
+                schemas.DepartureStationOut(
+                    id=sid, name=info["name"], lat=info["lat"], lon=info["lon"], walk_minutes=walk, boards=boards
+                )
+            )
+        response.headers["Cache-Control"] = "no-store"
+        return schemas.DeparturesOut(generated_at=now, stations=out)
+
+    @app.get("/api/trains", response_model=schemas.TrainsOut)
+    async def trains(
+        client: MtaDep,
+        routes: Annotated[str, Query(max_length=60, description="comma-separated subway routes")],
+    ) -> schemas.TrainsOut:
+        """Where each train on these lines is now, estimated from its next predicted stop."""
+        wanted = {r for r in routes.split(",") if r in net.routes and not net.is_rail(r)}
+        if not wanted:
+            raise HTTPException(422, "Pick at least one subway line")
+        now = int(datetime.now(NYC).timestamp())
+        feed = await client.trips(wanted)
+        found = train_positions(feed.arrivals, now, prev, coords, wanted)
+        return schemas.TrainsOut(
+            generated_at=now,
+            trains=[
+                schemas.TrainOut(
+                    trip_id=t.trip_id,
+                    route=t.route,
+                    direction=t.direction,
+                    lat=t.lat,
+                    lon=t.lon,
+                    next_stop=t.next_stop,
+                    eta_s=t.eta_s,
+                    at_station=t.at_station,
+                )
+                for t in found
+            ],
         )
 
     @app.post("/api/visit", status_code=204)

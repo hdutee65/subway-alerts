@@ -38,7 +38,10 @@ export async function mockApi(
     const query = new URL(req.url()).searchParams;
     if (path === "/api/places") {
       const q = (query.get("q") ?? "").toLowerCase();
-      return json(route, PLACES.filter((p) => p.name.toLowerCase().includes(q)));
+      return json(
+        route,
+        PLACES.filter((p) => p.name.toLowerCase().includes(q)),
+      );
     }
     if (path === "/api/plan") {
       // Barclays Center to the Empire State Building when the trip is between places.
@@ -48,6 +51,32 @@ export async function mockApi(
       const options = recorded.options.map((o) => ({ ...o, arrive_at: o.arrive_at + shift }));
       return json(route, { ...recorded, generated_at: recorded.generated_at + shift, options });
     }
+    if (path === "/api/departures") {
+      const board = (route: string, direction: string, toward: string, minutes: number[]) => ({
+        route,
+        direction,
+        toward,
+        mode: "subway",
+        color: null,
+        text_color: null,
+        minutes,
+        live: true,
+      });
+      return json(route, {
+        generated_at: Math.floor(Date.now() / 1000),
+        stations: [
+          {
+            id: "L08",
+            name: "Bedford Av",
+            lat: 40.717304,
+            lon: -73.956872,
+            walk_minutes: query.has("lat") ? 2 : null,
+            boards: [board("L", "N", "8 Av", [0, 5, 9]), board("L", "S", "Canarsie-Rockaway Pkwy", [3, 8])],
+          },
+        ],
+      });
+    }
+    if (path === "/api/trains") return json(route, { generated_at: Math.floor(Date.now() / 1000), trains: [] });
     if (path === "/api/meta") return json(route, { vapid_public_key: "", push_enabled: false });
     if (path === "/api/visit") return route.fulfill({ status: 204 });
     if (path === "/api/stats") return json(route, { visits_today: 1, visits_total: 1, days_counted: 1 });

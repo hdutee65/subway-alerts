@@ -219,3 +219,46 @@ class PlanOut(BaseModel):
     to_name: str
     generated_at: int
     options: list[PlanOptionOut]
+
+
+class BoardOut(BaseModel):
+    """One line and direction on a departure board."""
+
+    route: str
+    direction: str
+    toward: str | None = None
+    mode: str = "subway"
+    color: str | None = None
+    text_color: str | None = None
+    minutes: list[int]  # until the next few trains
+    live: bool  # from the real-time feed (else the LIRR timetable)
+
+
+class DepartureStationOut(BaseModel):
+    id: str
+    name: str
+    lat: float
+    lon: float
+    walk_minutes: int | None = None  # from the position asked about
+    boards: list[BoardOut]
+
+
+class DeparturesOut(BaseModel):
+    generated_at: int
+    stations: list[DepartureStationOut]
+
+
+class TrainOut(BaseModel):
+    trip_id: str
+    route: str
+    direction: str
+    lat: float
+    lon: float
+    next_stop: str
+    eta_s: int
+    at_station: bool
+
+
+class TrainsOut(BaseModel):
+    generated_at: int
+    trains: list[TrainOut]

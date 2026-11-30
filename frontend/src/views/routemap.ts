@@ -5,7 +5,7 @@
 // so it loads only when someone opens the map, and the strip map in the trip card still
 // works offline.
 
-import type { PlanOption, TripEnd } from "../api";
+import { type LiveTrain, type PlanOption, type TripEnd, api } from "../api";
 import { routeColor } from "../bullets";
 import { h } from "../dom";
 
@@ -100,6 +100,87 @@ export function routeGeometry(option: PlanOption, origin: TripEnd, destination: 
       [Math.max(...lons), Math.max(...lats)],
     ],
   };
+}
+
+const TRAINS_REFRESH_MS = 15_000;
+
+/** Trains on the trip's lines as GeoJSON points. Ones going the trip's way are drawn
+ * solid, the others faded, so "my train" stands out. */
+export function trainFeatures(
+  trains: LiveTrain[],
+  option: PlanOption,
+): { type: "FeatureCollection"; features: Feature[] } {
+  const rides = option.steps.filter((s) => s.kind === "ride" && s.route);
+  const color = new Map(rides.map((r) => [r.route ?? "", r.color ?? routeColor(r.route ?? "")]));
+  const mine = new Set(rides.map((r) => `${r.route}|${r.direction}`));
+  return {
+    type: "FeatureCollection",
+    features: trains
+      .filter((t) => color.has(t.route))
+      .map((t) => ({
+        type: "Feature",
+        properties: {
+          route: t.route,
+          color: color.get(t.route) ?? "#4d5357",
+          mine: mine.has(`${t.route}|${t.direction}`) ? 1 : 0,
+        },
+        geometry: { type: "Point", coordinates: [t.lon, t.lat] },
+      })),
+  };
+}
+
+/** Live trains on the map, refreshed every 15 s until the map closes. */
+interface TrainMap {
+  addSource(id: string, source: object): void;
+  addLayer(layer: object): void;
+  getSource(id: string): unknown;
+}
+function followTrains(m: TrainMap, option: PlanOption, overlay: HTMLElement): void {
+  const routes = [
+    ...new Set(option.steps.filter((s) => s.kind === "ride" && s.mode !== "lirr" && s.route).map((s) => s.route ?? "")),
+  ];
+  if (!routes.length) return;
+  const empty = { type: "FeatureCollection", features: [] };
+  m.addSource("trains", { type: "geojson", data: empty });
+  m.addLayer({
+    id: "trains",
+    type: "circle",
+    source: "trains",
+    paint: {
+      "circle-radius": ["case", ["==", ["get", "mine"], 1], 9, 6],
+      "circle-color": ["get", "color"],
+      "circle-opacity": ["case", ["==", ["get", "mine"], 1], 1, 0.45],
+      "circle-stroke-width": 2,
+      "circle-stroke-color": "#ffffff",
+      "circle-stroke-opacity": ["case", ["==", ["get", "mine"], 1], 1, 0.45],
+    },
+  });
+  m.addLayer({
+    id: "train-labels",
+    type: "symbol",
+    source: "trains",
+    filter: ["==", ["get", "mine"], 1],
+    layout: {
+      "text-field": ["get", "route"],
+      "text-font": ["Noto Sans Bold"],
+      "text-size": 11,
+      "text-allow-overlap": true,
+    },
+    paint: { "text-color": "#ffffff" },
+  });
+  const load = () => {
+    if (!overlay.isConnected) return clearInterval(timer);
+    if (document.visibilityState !== "visible") return;
+    api
+      .trains(routes)
+      .then(({ trains }) => {
+        const source = m.getSource("trains") as { setData(d: object): void } | undefined;
+        source?.setData(trainFeatures(trains, option));
+      })
+      .catch(() => undefined); // the route is still drawn; trains come back on the next try
+  };
+  const timer = setInterval(load, TRAINS_REFRESH_MS);
+  load();
 }
 
 const prefersDark = () => window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
@@ -214,6 +295,7 @@ export async function openRouteMap(option: PlanOption, origin: TripEnd, destinat
           "text-halo-width": 2,
         },
       });
+      followTrains(m, option, overlay);
     });
   } catch {
     status.textContent = "The map needs a connection. The step-by-step route below works offline.";

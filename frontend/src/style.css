@@ -688,3 +688,20 @@ dialog.sheet::backdrop { background: rgb(0 0 0 / 0.45); }
 .elevators details { margin-top: 6px; }
 .elevators summary { cursor: pointer; }
 .elevators p { margin: 4px 0 0 16px; }
+
+/* Departure boards (views/departures.ts) */
+.near-me { margin-top: 12px; }
+.near-me h2 { margin: 0 0 8px; font-size: 1rem; }
+.boards + .boards { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.boards-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.board-station { font: inherit; font-weight: 700; padding: 0; border: 0; background: none; color: var(--text); text-align: left; cursor: pointer; }
+button.board-station { text-decoration: underline; text-decoration-color: var(--border); text-underline-offset: 3px; }
+.board-list { list-style: none; margin: 0; padding: 0; }
+.board { display: flex; align-items: center; gap: 10px; padding: 7px 0; }
+.board + .board { border-top: 1px solid var(--border); }
+.board-to { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.board-to strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-times { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.board-times strong { font-size: 1.15rem; }
+.board-times .due { color: var(--good); }
+.sheet .live-boards { margin: 8px 0 12px; max-height: 40vh; overflow-y: auto; }

@@ -21,6 +21,8 @@ Pick your train, where you get on and off, and when you ride (for example, the F
 - **Choices, and arrive by.** Up to three routes, each tagged with what it's best at (fastest, no/fewer transfers, less walking). Pick a time to leave at, or a time to *arrive by*, and the app works out when to leave.
 - **Street map.** The whole trip full screen on a real map (MapLibre GL + OpenStreetMap tiles from OpenFreeMap): each train in its line color through every stop, walks dotted, your position live. The map library loads only when you open it.
 - **GO mode.** Start a trip and get one big instruction at a time: walk to the station, board, "3 stops to go", "get off at the next stop", with a buzz and a notification one stop before yours. Underground there's no GPS, so stops are counted from the timetable; a GPS fix at a later station moves it forward.
+- **Live departure boards.** "Trains near you" shows the next trains of every line at the stations within a short walk, like the platform countdown clocks, refreshed every 30 s. Tap any stop (on a trip or a board) for its own board.
+- **Live trains on the map.** The trains on your trip's lines move on the map, estimated from each train's next predicted stop; the ones going your way are labeled.
 - **Elevator outages.** Elevators out at the stations where you get on or off a train, from the MTA's elevator feed, with when they're due back and the MTA's own way around them.
 - **Works offline.** The same planner runs on the phone from the schedule when there's no signal (most of the subway). A parity test checks it gives the same answers as the server.
 - **iPhone app.** The same app wrapped with Capacitor for the App Store / Xcode ([docs/IOS.md](docs/IOS.md)); or add the web app to your Home Screen from Safari.
@@ -83,7 +85,7 @@ flowchart LR
 | Feeds | `gtfs-realtime-bindings` (protobuf), Pydantic for the alerts JSON | Feed format changes fail loudly in one place |
 | Push | Web Push + VAPID via `pywebpush` | Free, works on Android, desktop and iOS 16.4+ |
 | Frontend | Vite + TypeScript (strict), no framework, ~8 KB gzipped JS | Small enough to read in one sitting; fast on a phone on a subway platform |
-| Quality | ruff, mypy `--strict`, pytest (125 tests), Vitest, Playwright (mobile + desktop), CodeQL, Dependabot | |
+| Quality | ruff, mypy `--strict`, pytest (130 tests), Vitest, Playwright (mobile + desktop), CodeQL, Dependabot | |
 | Hosting | Vercel (API, free Hobby plan), Neon (Postgres, free), GitHub Pages (PWA) | $0/month, no credit card |
 
 ## Run it locally
