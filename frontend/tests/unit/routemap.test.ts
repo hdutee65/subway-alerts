@@ -21,7 +21,12 @@ const option: PlanOption = {
       stops: [stop("L08", 40.717, -73.957), stop("L06", 40.719, -73.98), stop("L03", 40.735, -73.99)],
     }),
     step({ kind: "walk", minutes: 2 }),
-    step({ kind: "ride", route: "4", color: "#00933C", stops: [stop("635", 40.735, -73.991), stop("631", 40.752, -73.977)] }),
+    step({
+      kind: "ride",
+      route: "4",
+      color: "#00933C",
+      stops: [stop("635", 40.735, -73.991), stop("631", 40.752, -73.977)],
+    }),
     step({ kind: "walk", minutes: 3 }),
   ],
 };

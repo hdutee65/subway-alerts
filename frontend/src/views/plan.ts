@@ -8,14 +8,7 @@ import {
   type TripEnd,
   api,
 } from "../api";
-import {
-  bullet,
-  isLirr,
-  routeColor,
-  routeLabel,
-  routeName,
-  setRoutes,
-} from "../bullets";
+import { bullet, isLirr, routeColor, routeLabel, routeName, setRoutes } from "../bullets";
 import { clear, h, toast } from "../dom";
 import { clockTime, minutesLabel, stationLabels } from "../format";
 import { haptic } from "../native";
@@ -23,12 +16,7 @@ import { localPlanner, localStations } from "../offline/data";
 import { PlanError, bearing, distanceM } from "../offline/planner";
 import { loading, problem } from "./common";
 import { compassPoint, distanceLabel, walkGuide } from "./compass";
-import {
-  type SavedPlace,
-  addRecent,
-  savedPlaces,
-  setFavorite,
-} from "../saved-places";
+import { type SavedPlace, addRecent, savedPlaces, setFavorite } from "../saved-places";
 import { matchStations, suggestions } from "./suggest";
 import { startGo } from "./go";
 import { openRouteMap } from "./routemap";
@@ -47,8 +35,7 @@ interface Point {
 }
 /** A point with a name is a typed place; without one it's the phone's own location. */
 type NamedPoint = Point & { name?: string };
-const gps = (end: TripEnd): Point | null =>
-  typeof end === "string" || end.name ? null : end;
+const gps = (end: TripEnd): Point | null => (typeof end === "string" || end.name ? null : end);
 
 /** Ask the phone where it is. GPS works without a data connection. */
 function locate(): Promise<Point> {
@@ -77,11 +64,7 @@ function locate(): Promise<Point> {
  * from the schedule. Only network failures fall back: a real answer like "unknown
  * station" from the server is shown as is.
  */
-async function findRoute(
-  origin: TripEnd,
-  to: TripEnd,
-  at?: number,
-): Promise<PlanResponse> {
+async function findRoute(origin: TripEnd, to: TripEnd, at?: number): Promise<PlanResponse> {
   if (navigator.onLine !== false) {
     const timeout = new AbortController();
     const timer = setTimeout(() => timeout.abort(), API_TIMEOUT_MS);
@@ -95,24 +78,13 @@ async function findRoute(
   }
   const planner = await localPlanner();
   try {
-    const start =
-      typeof origin === "string"
-        ? origin
-        : planner.nearby(origin.lat, origin.lon);
+    const start = typeof origin === "string" ? origin : planner.nearby(origin.lat, origin.lon);
     const end = typeof to === "string" ? to : planner.nearby(to.lat, to.lon);
     const names = {
       from: typeof origin === "string" ? undefined : origin.name,
       to: typeof to === "string" ? undefined : to.name,
     };
-    return {
-      ...planner.response(
-        start,
-        end,
-        at ? new Date(at * 1000) : new Date(),
-        names,
-      ),
-      offline: true,
-    };
+    return { ...planner.response(start, end, at ? new Date(at * 1000) : new Date(), names), offline: true };
   } catch (err) {
     if (err instanceof PlanError) throw new ApiError(422, err.message);
     throw err;
@@ -127,25 +99,16 @@ export async function planArriveBy(
   origin: TripEnd,
   to: TripEnd,
   target: number,
-  find: (
-    o: TripEnd,
-    t: TripEnd,
-    at?: number,
-  ) => Promise<PlanResponse> = findRoute,
+  find: (o: TripEnd, t: TripEnd, at?: number) => Promise<PlanResponse> = findRoute,
 ): Promise<PlanResponse> {
   const now = Math.floor(Date.now() / 1000);
-  const arrival = (plan: PlanResponse) =>
-    Math.min(...plan.options.map((o) => o.arrive_at));
+  const arrival = (plan: PlanResponse) => Math.min(...plan.options.map((o) => o.arrive_at));
   let start = target - 45 * 60;
   let fit: PlanResponse | null = null;
   let late: PlanResponse | null = null;
   for (let attempt = 0; attempt < 4; attempt++) {
     const at = Math.max(start, now);
-    const plan = await find(
-      origin,
-      to,
-      at > now + LIVE_WINDOW_S ? at : undefined,
-    );
+    const plan = await find(origin, to, at > now + LIVE_WINDOW_S ? at : undefined);
     const slack = target - arrival(plan);
     if (slack >= 0) {
       if (!fit || plan.generated_at > fit.generated_at) fit = plan;
@@ -157,12 +120,7 @@ export async function planArriveBy(
       start = at + slack - 120;
     }
   }
-  if (fit)
-    return {
-      ...fit,
-      options: fit.options.filter((o) => o.arrive_at <= target),
-      arrive_by: target,
-    };
+  if (fit) return { ...fit, options: fit.options.filter((o) => o.arrive_at <= target), arrive_by: target };
   return { ...(late as PlanResponse), arrive_by: target, late: true };
 }
 
@@ -173,10 +131,7 @@ const SEVERITY = ["good", "planned", "delays", "suspended"] as const;
 
 function remembered(): { from: string; to: string } | null {
   try {
-    const saved = JSON.parse(localStorage.getItem(LAST_TRIP) ?? "null") as {
-      from?: string;
-      to?: string;
-    } | null;
+    const saved = JSON.parse(localStorage.getItem(LAST_TRIP) ?? "null") as { from?: string; to?: string } | null;
     return saved?.from && saved.to ? { from: saved.from, to: saved.to } : null;
   } catch {
     return null;
@@ -199,10 +154,7 @@ function initialTrip(): { from: string; to: string } | null {
   return from && to ? { from, to } : remembered();
 }
 
-export async function renderPlan(
-  root: HTMLElement,
-  signal: AbortSignal,
-): Promise<void> {
+export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promise<void> {
   root.append(
     h(
       "header",
@@ -216,10 +168,7 @@ export async function renderPlan(
     ),
   );
   const formBox = h("div", {}, loading("Loading stations…"));
-  const results = h("section", {
-    class: "plan-results",
-    "aria-live": "polite",
-  });
+  const results = h("section", { class: "plan-results", "aria-live": "polite" });
   root.append(formBox, results);
 
   let data: StationsResponse;
@@ -236,11 +185,7 @@ export async function renderPlan(
   const network = await localPlanner().catch(() => null);
   if (network) {
     const all = localStations(network);
-    data = {
-      ...data,
-      routes: { ...all.routes, ...data.routes },
-      stations: { ...all.stations, ...data.stations },
-    };
+    data = { ...data, routes: { ...all.routes, ...data.routes }, stations: { ...all.stations, ...data.stations } };
     setRoutes(all.routes);
   }
   if (signal.aborted) return;
@@ -267,13 +212,8 @@ export async function renderPlan(
 
   // One-tap places: Home, Work and recent searches (kept on this phone only).
   let target: HTMLInputElement | null = null; // the box a chip fills; the last one focused
-  for (const input of [from, to])
-    input.addEventListener("focus", () => (target = input));
-  const quick = h("div", {
-    class: "quick-places",
-    role: "group",
-    "aria-label": "Saved and recent places",
-  });
+  for (const input of [from, to]) input.addEventListener("focus", () => (target = input));
+  const quick = h("div", { class: "quick-places", role: "group", "aria-label": "Saved and recent places" });
   const fill = (place: SavedPlace) => {
     const input = target ?? (from.value.trim() ? to : from);
     const box = input === from ? fromSuggest : toSuggest;
@@ -294,12 +234,7 @@ export async function renderPlan(
     const chip = (icon: string, text: string, place: SavedPlace) =>
       h(
         "button",
-        {
-          type: "button",
-          class: "chip",
-          onpointerdown: (e: Event) => e.preventDefault(),
-          onclick: () => fill(place),
-        },
+        { type: "button", class: "chip", onpointerdown: (e: Event) => e.preventDefault(), onclick: () => fill(place) },
         h("span", { "aria-hidden": "true" }, icon),
         text,
       );
@@ -307,10 +242,7 @@ export async function renderPlan(
       home ? chip("🏠", "Home", home) : null,
       work ? chip("💼", "Work", work) : null,
       ...recent
-        .filter(
-          (r) =>
-            !(home && r.name === home.name) && !(work && r.name === work.name),
-        )
+        .filter((r) => !(home && r.name === home.name) && !(work && r.name === work.name))
         .slice(0, 4)
         .map((r) => chip("🕘", r.name.replace(/ \(.*\)$/, ""), r)),
     ].filter((c): c is HTMLButtonElement => c !== null);
@@ -318,19 +250,10 @@ export async function renderPlan(
     quick.hidden = chips.length === 0;
   };
   // Leave now, or at a time you pick (the schedule then, instead of live trains).
-  const leaveAt = h("input", {
-    type: "datetime-local",
-    class: "leave-at",
-    "aria-label": "Leave at",
-  });
+  const leaveAt = h("input", { type: "datetime-local", class: "leave-at", "aria-label": "Leave at" });
   const nowBtn = h(
     "button",
-    {
-      type: "button",
-      class: "chip chip-on",
-      "aria-pressed": "true",
-      onclick: () => setLeave(""),
-    },
+    { type: "button", class: "chip chip-on", "aria-pressed": "true", onclick: () => setLeave("") },
     "Now",
   );
   const setLeave = (value: string) => {
@@ -349,10 +272,7 @@ export async function renderPlan(
     h("option", { value: "arrive" }, "Arrive by"),
   ) as HTMLSelectElement;
   mode.addEventListener("change", () => {
-    leaveAt.setAttribute(
-      "aria-label",
-      mode.value === "arrive" ? "Arrive by" : "Leave at",
-    );
+    leaveAt.setAttribute("aria-label", mode.value === "arrive" ? "Arrive by" : "Leave at");
     if (mode.value === "arrive" && !leaveAt.value) leaveAt.focus();
   });
   const leaveRow = h("div", { class: "leave-row" }, nowBtn, mode, leaveAt);
@@ -360,15 +280,13 @@ export async function renderPlan(
   const timeChoice = (): { at?: number; arriveBy?: number } => {
     const t = leaveAt.value ? new Date(leaveAt.value).getTime() : NaN;
     if (!Number.isFinite(t)) return {};
-    if (mode.value === "arrive")
-      return t > Date.now() ? { arriveBy: Math.floor(t / 1000) } : {};
+    if (mode.value === "arrive") return t > Date.now() ? { arriveBy: Math.floor(t / 1000) } : {};
     return t > Date.now() + 5 * 60_000 ? { at: Math.floor(t / 1000) } : {};
   };
 
   /** A trip end the way the rider would want it back: a station label or a named point. */
   const keep = (end: TripEnd, name: string): SavedPlace | null => {
-    if (typeof end === "string")
-      return { name: labelOf.get(end) ?? name, station: end };
+    if (typeof end === "string") return { name: labelOf.get(end) ?? name, station: end };
     return end.name ? { name: end.name, lat: end.lat, lon: end.lon } : null; // never your GPS position
   };
   const near = h("p", { class: "near muted small", role: "status" });
@@ -389,20 +307,14 @@ export async function renderPlan(
           here = await locate();
           from.value = MY_LOCATION;
           const planner = await localPlanner().catch(() => null);
-          const closest = planner
-            ? [...planner.nearby(here.lat, here.lon)].sort(
-                (a, b) => a[1] - b[1],
-              )[0]
-            : null;
+          const closest = planner ? [...planner.nearby(here.lat, here.lon)].sort((a, b) => a[1] - b[1])[0] : null;
           near.textContent = closest
             ? `You're near ${planner?.name(closest[0])} · about ${Math.max(1, Math.round(closest[1] / 60))} min walk`
             : "Got your location.";
-          if (labels.has(to.value.trim()) || toSuggest.place())
-            form.requestSubmit();
+          if (labels.has(to.value.trim()) || toSuggest.place()) form.requestSubmit();
           else to.focus();
         } catch (err) {
-          near.textContent =
-            err instanceof Error ? err.message : "Couldn't find your location.";
+          near.textContent = err instanceof Error ? err.message : "Couldn't find your location.";
         } finally {
           locateBtn.disabled = false;
         }
@@ -411,11 +323,7 @@ export async function renderPlan(
     h("span", { "aria-hidden": "true" }, "◎"),
   );
   const error = h("p", { class: "form-error", role: "alert" });
-  const go = h(
-    "button",
-    { class: "btn btn-primary btn-block", type: "submit" },
-    "Find the fastest route",
-  );
+  const go = h("button", { class: "btn btn-primary btn-block", type: "submit" }, "Find the fastest route");
   const swap = h(
     "button",
     {
@@ -480,11 +388,7 @@ export async function renderPlan(
       if (signal.aborted || mine !== latest) return;
       if (typeof origin === "string" && typeof toId === "string") {
         remember(origin, toId);
-        history.replaceState(
-          null,
-          "",
-          `#plan?${new URLSearchParams({ from: origin, to: toId }).toString()}`,
-        );
+        history.replaceState(null, "", `#plan?${new URLSearchParams({ from: origin, to: toId }).toString()}`);
       } else {
         // Locations and addresses (maybe someone's home) stay out of the URL and its history.
         history.replaceState(null, "", "#plan");
@@ -534,13 +438,11 @@ export async function renderPlan(
     picked: () => NamedPoint | null,
   ): Promise<{ end: TripEnd } | { problem: string }> => {
     const text = input.value.trim();
-    if (!text)
-      return { problem: "Enter where you're starting and where you're going." };
+    if (!text) return { problem: "Enter where you're starting and where you're going." };
     const station = labels.get(text);
     if (station) return { end: station };
     const place = picked();
-    if (place)
-      return { end: { lat: place.lat, lon: place.lon, name: place.name } };
+    if (place) return { end: { lat: place.lat, lon: place.lon, name: place.name } };
     const [only, ...more] = matchStations(stationNames, text);
     const onlyId = only && !more.length ? labels.get(only) : undefined;
     if (only && onlyId) {
@@ -548,16 +450,9 @@ export async function renderPlan(
       return { end: onlyId };
     }
     if (navigator.onLine === false)
-      return {
-        problem:
-          "No signal: pick a station from the list, or use your location.",
-      };
+      return { problem: "No signal: pick a station from the list, or use your location." };
     const best = (await api.places(text).catch(() => []))[0];
-    if (!best)
-      return {
-        problem:
-          "Couldn't find that. Try a station, an address, or a place like “Barclays Center”.",
-      };
+    if (!best) return { problem: "Couldn't find that. Try a station, an address, or a place like “Barclays Center”." };
     input.value = best.name;
     return { end: { lat: best.lat, lon: best.lon, name: best.name } };
   };
@@ -566,10 +461,7 @@ export async function renderPlan(
     e.preventDefault();
     error.textContent = "";
     void (async () => {
-      const a =
-        here && from.value === MY_LOCATION
-          ? { end: here }
-          : await resolve(from, fromSuggest.place);
+      const a = here && from.value === MY_LOCATION ? { end: here } : await resolve(from, fromSuggest.place);
       if ("problem" in a) {
         error.textContent = a.problem;
         from.focus();
@@ -609,12 +501,7 @@ export async function renderPlan(
     const lines = data.stations[stop.id]?.routes ?? [];
     const sheet = h(
       "div",
-      {
-        class: "sheet",
-        role: "dialog",
-        "aria-modal": "true",
-        "aria-label": stop.name,
-      },
+      { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": stop.name },
       h("strong", { class: "sheet-title" }, stop.name),
       lines.length
         ? h(
@@ -625,11 +512,7 @@ export async function renderPlan(
             lines.some(isLirr)
               ? [
                   bullet(lines.find(isLirr) ?? "", "md"),
-                  h(
-                    "span",
-                    { class: "muted small" },
-                    lines.filter(isLirr).map(routeName).join(", "),
-                  ),
+                  h("span", { class: "muted small" }, lines.filter(isLirr).map(routeName).join(", ")),
                 ]
               : null,
           )
@@ -637,23 +520,11 @@ export async function renderPlan(
       h(
         "div",
         { class: "sheet-actions" },
-        h(
-          "button",
-          { type: "button", class: "btn btn-ghost", onclick: () => use(from) },
-          "Start here",
-        ),
-        h(
-          "button",
-          { type: "button", class: "btn btn-primary", onclick: () => use(to) },
-          "Go here",
-        ),
+        h("button", { type: "button", class: "btn btn-ghost", onclick: () => use(from) }, "Start here"),
+        h("button", { type: "button", class: "btn btn-primary", onclick: () => use(to) }, "Go here"),
       ),
     );
-    const backdrop = h(
-      "div",
-      { class: "sheet-backdrop", onclick: () => close() },
-      sheet,
-    );
+    const backdrop = h("div", { class: "sheet-backdrop", onclick: () => close() }, sheet);
     sheet.addEventListener("click", (ev) => ev.stopPropagation());
     const onKey = (ev: KeyboardEvent) => ev.key === "Escape" && close();
     const close = () => {
@@ -681,12 +552,7 @@ function favoriteBar(place: SavedPlace, changed: () => void): HTMLElement {
   const draw = () => {
     const { home, work } = savedPlaces();
     const is = (p?: SavedPlace) => p?.name === place.name;
-    const button = (
-      kind: "home" | "work",
-      icon: string,
-      text: string,
-      saved: boolean,
-    ) =>
+    const button = (kind: "home" | "work", icon: string, text: string, saved: boolean) =>
       h(
         "button",
         {
@@ -704,11 +570,7 @@ function favoriteBar(place: SavedPlace, changed: () => void): HTMLElement {
         saved ? `${text} ✓` : text,
       );
     bar.replaceChildren(
-      h(
-        "span",
-        { class: "muted small" },
-        `Save ${place.name.replace(/ \(.*\)$/, "")} as`,
-      ),
+      h("span", { class: "muted small" }, `Save ${place.name.replace(/ \(.*\)$/, "")} as`),
       button("home", "🏠", "Home", is(home)),
       button("work", "💼", "Work", is(work)),
     );
@@ -717,22 +579,13 @@ function favoriteBar(place: SavedPlace, changed: () => void): HTMLElement {
   return bar;
 }
 
-function planView(
-  plan: PlanResponse,
-  origin: TripEnd,
-  destination: TripEnd,
-): HTMLElement {
+function planView(plan: PlanResponse, origin: TripEnd, destination: TripEnd): HTMLElement {
   const box = h("div", { class: "plan" });
-  const chooser = h("div", {
-    class: "options",
-    role: "group",
-    "aria-label": "Route options",
-  });
+  const chooser = h("div", { class: "options", role: "group", "aria-label": "Route options" });
   const detail = h("div", {});
 
   const show = (index: number) => {
-    for (const [i, btn] of [...chooser.children].entries())
-      btn.setAttribute("aria-pressed", String(i === index));
+    for (const [i, btn] of [...chooser.children].entries()) btn.setAttribute("aria-pressed", String(i === index));
     clear(detail);
     const option = plan.options[index];
     if (option) detail.append(tripCard(plan, option, origin, destination));
@@ -776,9 +629,7 @@ function planView(
   }
   if (plan.arrive_by) {
     const first = plan.options[0];
-    const leave = first
-      ? first.arrive_at - first.total_minutes * 60
-      : plan.generated_at;
+    const leave = first ? first.arrive_at - first.total_minutes * 60 : plan.generated_at;
     box.append(
       plan.late
         ? h(
@@ -788,11 +639,7 @@ function planView(
           )
         : h(
             "div",
-            {
-              class: "banner sev-good",
-              role: "note",
-              "data-testid": "leave-by",
-            },
+            { class: "banner sev-good", role: "note", "data-testid": "leave-by" },
             h("strong", {}, `Leave by ${clockTime(leave)}`),
             ` to get there by ${clockTime(plan.arrive_by)}.`,
           ),
@@ -804,8 +651,7 @@ function planView(
   return box;
 }
 
-const walkMinutes = (o: PlanOption) =>
-  o.steps.reduce((n, s) => n + (s.kind === "walk" ? s.minutes : 0), 0);
+const walkMinutes = (o: PlanOption) => o.steps.reduce((n, s) => n + (s.kind === "walk" ? s.minutes : 0), 0);
 
 /** What each option is best at: the first is the fastest; others earn a tag only by beating it. */
 export function optionTags(options: PlanOption[]): string[] {
@@ -817,11 +663,7 @@ export function optionTags(options: PlanOption[]): string[] {
   let gotWalk = false;
   return options.map((o, i) => {
     if (i === 0) return "Fastest";
-    if (
-      !gotTransfers &&
-      o.transfers === fewest &&
-      o.transfers < first.transfers
-    ) {
+    if (!gotTransfers && o.transfers === fewest && o.transfers < first.transfers) {
       gotTransfers = true;
       return o.transfers ? "Fewer transfers" : "No transfers";
     }
@@ -838,11 +680,7 @@ function elevatorNote(option: PlanOption): HTMLElement | null {
   const seen = new Set<string>();
   const outages = option.steps
     .flatMap((s) => s.elevators ?? [])
-    .filter(
-      (o) =>
-        !seen.has(o.station_name + o.serving) &&
-        seen.add(o.station_name + o.serving),
-    );
+    .filter((o) => !seen.has(o.station_name + o.serving) && seen.add(o.station_name + o.serving));
   if (!outages.length) return null;
   return h(
     "div",
@@ -860,13 +698,7 @@ function elevatorNote(option: PlanOption): HTMLElement | null {
           "summary",
           {},
           `${o.station_name}: ${o.serving}`,
-          o.until
-            ? h(
-                "span",
-                { class: "muted small" },
-                ` · back about ${dayAndTime(o.until)}`,
-              )
-            : null,
+          o.until ? h("span", { class: "muted small" }, ` · back about ${dayAndTime(o.until)}`) : null,
         ),
         h(
           "p",
@@ -888,19 +720,12 @@ export function dayAndTime(at: number, now = Date.now() / 1000): string {
 }
 
 function optionMeta(o: PlanOption): string {
-  const transfers = o.transfers
-    ? `${o.transfers} transfer${o.transfers > 1 ? "s" : ""}`
-    : "direct";
+  const transfers = o.transfers ? `${o.transfers} transfer${o.transfers > 1 ? "s" : ""}` : "direct";
   const walk = walkMinutes(o);
   return walk ? `${transfers} · ${walk} min walk` : transfers;
 }
 
-function tripCard(
-  plan: PlanResponse,
-  option: PlanOption,
-  origin: TripEnd,
-  destination: TripEnd,
-): HTMLElement {
+function tripCard(plan: PlanResponse, option: PlanOption, origin: TripEnd, destination: TripEnd): HTMLElement {
   const rides = option.steps.filter((s) => s.kind === "ride");
   const firstColor = routeColor(rides[0]?.route ?? "");
   const lastColor = routeColor(rides[rides.length - 1]?.route ?? "");
@@ -910,28 +735,18 @@ function tripCard(
     h(
       "div",
       { class: "trip-hero-top" },
-      h(
-        "span",
-        { class: "trip-minutes" },
-        String(option.total_minutes),
-        h("small", {}, " min"),
-      ),
+      h("span", { class: "trip-minutes" }, String(option.total_minutes), h("small", {}, " min")),
       h(
         "span",
         { class: "trip-routes", "aria-hidden": "true" },
-        rides.flatMap((r, j) => [
-          j ? h("span", { class: "chev" }, "›") : null,
-          bullet(r.route ?? "", "md"),
-        ]),
+        rides.flatMap((r, j) => [j ? h("span", { class: "chev" }, "›") : null, bullet(r.route ?? "", "md")]),
       ),
     ),
     h(
       "p",
       { class: "trip-sub" },
       `Arrive ${clockTime(option.arrive_at)} · `,
-      option.transfers
-        ? `${option.transfers} transfer${option.transfers > 1 ? "s" : ""}`
-        : "No transfers",
+      option.transfers ? `${option.transfers} transfer${option.transfers > 1 ? "s" : ""}` : "No transfers",
     ),
     timeline(plan, option),
   );
@@ -942,10 +757,7 @@ function tripCard(
     option.worst_severity >= 2
       ? h(
           "div",
-          {
-            class: `banner sev-${SEVERITY[option.worst_severity] ?? "delays"}`,
-            role: "note",
-          },
+          { class: `banner sev-${SEVERITY[option.worst_severity] ?? "delays"}`, role: "note" },
           option.worst_severity >= 3
             ? "Part of this route has suspended service. Check the alerts below."
             : "There are delays on this route. Check the alerts below.",
@@ -957,9 +769,7 @@ function tripCard(
   const last = option.steps[option.steps.length - 1];
   const longWalk = [
     typeof origin !== "string" && first?.kind === "walk" ? first : null,
-    typeof destination !== "string" && last?.kind === "walk" && last !== first
-      ? last
-      : null,
+    typeof destination !== "string" && last?.kind === "walk" && last !== first ? last : null,
   ].find((s) => s && s.minutes >= LONG_WALK_MIN);
   const farNote = longWalk
     ? h(
@@ -973,10 +783,7 @@ function tripCard(
 
   const card = h(
     "article",
-    {
-      class: "trip",
-      "aria-label": `Route taking ${option.total_minutes} minutes`,
-    },
+    { class: "trip", "aria-label": `Route taking ${option.total_minutes} minutes` },
     hero,
     option.steps.some((s) => s.kind === "ride")
       ? h(
@@ -984,11 +791,7 @@ function tripCard(
           { class: "trip-go" },
           h(
             "button",
-            {
-              type: "button",
-              class: "btn btn-primary",
-              onclick: () => startGo(plan, option, destination),
-            },
+            { type: "button", class: "btn btn-primary", onclick: () => startGo(plan, option, destination) },
             "▶ Start trip",
           ),
           h(
@@ -1047,14 +850,8 @@ function tripCard(
               type: "button",
               onclick: () => {
                 const url = location.href;
-                if (navigator.share)
-                  void navigator
-                    .share({ title: "Subway trip", url })
-                    .catch(() => undefined);
-                else
-                  void navigator.clipboard
-                    ?.writeText(url)
-                    .then(() => toast("Link copied"));
+                if (navigator.share) void navigator.share({ title: "Subway trip", url }).catch(() => undefined);
+                else void navigator.clipboard?.writeText(url).then(() => toast("Link copied"));
               },
             },
             "Share",
@@ -1090,11 +887,7 @@ function timeline(plan: PlanResponse, option: PlanOption): HTMLElement {
   );
 }
 
-function piece(
-  kind: string,
-  minutes: number,
-  ...children: HTMLElement[]
-): HTMLElement {
+function piece(kind: string, minutes: number, ...children: HTMLElement[]): HTMLElement {
   const el = h("span", { class: `bar-${kind}` }, ...children);
   el.style.flexGrow = String(Math.max(1, minutes));
   return el;
@@ -1106,13 +899,9 @@ const MAX_VISIBLE_STOPS = 6;
  * the response has no per-stop times. */
 function stopTimes(step: PlanStep, departs: number): number[] {
   const n = step.stops.length;
-  const hasOffsets = step.stops.some(
-    (s) => typeof s.offset_s === "number" && s.offset_s > 0,
-  );
+  const hasOffsets = step.stops.some((s) => typeof s.offset_s === "number" && s.offset_s > 0);
   return step.stops.map((s, i) =>
-    hasOffsets
-      ? departs + s.offset_s
-      : departs + Math.round((step.minutes * 60 * i) / Math.max(1, n - 1)),
+    hasOffsets ? departs + s.offset_s : departs + Math.round((step.minutes * 60 * i) / Math.max(1, n - 1)),
   );
 }
 
@@ -1120,29 +909,21 @@ function stopTimes(step: PlanStep, departs: number): number[] {
 export function untilLabel(at: number, now: number): string {
   if (at - now < -30) return "";
   const mins = Math.round((at - now) / 60);
-  if (mins >= 60)
-    return `in ${Math.floor(mins / 60)} h${mins % 60 ? ` ${mins % 60} min` : ""}`;
+  if (mins >= 60) return `in ${Math.floor(mins / 60)} h${mins % 60 ? ` ${mins % 60} min` : ""}`;
   return mins <= 0 ? "now" : `in ${minutesLabel(mins)}`;
 }
 
 /** The route as a strip map: clock times on the left, one colored line per train, and the
  * stations as dots on it. Boarding and arrival stations get black NYC-style signs. Every
  * stop counts down ("in 4 min") while the trip is on screen. */
-function tripMap(
-  plan: PlanResponse,
-  option: PlanOption,
-  origin: TripEnd,
-  destination: TripEnd,
-): HTMLElement {
+function tripMap(plan: PlanResponse, option: PlanOption, origin: TripEnd, destination: TripEnd): HTMLElement {
   const map = h("ol", { class: "trip-map" });
   const rides = option.steps.filter((s) => s.kind === "ride");
   const endsOnFoot = option.steps[option.steps.length - 1]?.kind === "walk";
   let t = plan.generated_at; // running clock, unix seconds
   let lastStop: PlanStop | null = null;
   const spot = (end: TripEnd, name: string): PlanStop | null =>
-    typeof end === "string"
-      ? null
-      : { id: "", name, lat: end.lat, lon: end.lon, offset_s: 0 };
+    typeof end === "string" ? null : { id: "", name, lat: end.lat, lon: end.lon, offset_s: 0 };
   const startSpot = spot(origin, plan.from_name);
   const endSpot = spot(destination, plan.to_name);
   const here = gps(origin);
@@ -1162,8 +943,7 @@ function tripMap(
   option.steps.forEach((step, index) => {
     if (step.kind === "walk") {
       t += step.minutes * 60;
-      const next =
-        option.steps.slice(index + 1).find((s) => s.kind === "ride") ?? null;
+      const next = option.steps.slice(index + 1).find((s) => s.kind === "ride") ?? null;
       const first = index === 0 && startSpot !== null; // from your location or a place to a station
       const last = step.to_id === null && endSpot !== null; // from the last station to a place
       const guided = first && here !== null;
@@ -1230,9 +1010,7 @@ function tripMap(
             : h(
                 "span",
                 { class: "muted small" },
-                step.wait_minutes
-                  ? `About ${step.wait_minutes} min wait (schedule)`
-                  : "Trains come often",
+                step.wait_minutes ? `About ${step.wait_minutes} min wait (schedule)` : "Trains come often",
               ),
       ),
     );
@@ -1247,22 +1025,14 @@ function tripMap(
           { class: "tm-chip tm-ride-chip" },
           `${hops} stop${hops > 1 ? "s" : ""} · ${minutesLabel(step.minutes)}`,
         ),
-        step.alerts.length
-          ? h("div", { class: "alert-list" }, step.alerts.map(alertCard))
-          : null,
+        step.alerts.length ? h("div", { class: "alert-list" }, step.alerts.map(alertCard)) : null,
       ),
     );
-    rows[rows.length - 1]
-      ?.querySelector(".tm-rail")
-      ?.append(h("span", { class: "tm-train" }));
+    rows[rows.length - 1]?.querySelector(".tm-rail")?.append(h("span", { class: "tm-train" }));
 
     const middle = stops.slice(1, -1);
     const midRows = middle.map((s, i) =>
-      row(
-        "tm-mid",
-        times[i + 1] ?? null,
-        stopButton(s, h("span", { class: "tm-mid-name" }, s.name)),
-      ),
+      row("tm-mid", times[i + 1] ?? null, stopButton(s, h("span", { class: "tm-mid-name" }, s.name))),
     );
     if (midRows.length > MAX_VISIBLE_STOPS) {
       const hidden = midRows.slice(2, -1);
@@ -1291,21 +1061,12 @@ function tripMap(
       row(
         `tm-stop tm-alight${isEnd ? " tm-destination" : ""}`,
         arrives,
-        stopButton(
-          stops[stops.length - 1],
-          sign(stops[stops.length - 1]?.name ?? "", isLast),
-        ),
+        stopButton(stops[stops.length - 1], sign(stops[stops.length - 1]?.name ?? "", isLast)),
         h(
           "span",
           { class: "tm-instruction" },
           isEnd ? "You've arrived 🎉" : "Get off here",
-          hops > 1
-            ? h(
-                "span",
-                { class: "muted small" },
-                ` · stop ${hops} after boarding`,
-              )
-            : null,
+          hops > 1 ? h("span", { class: "muted small" }, ` · stop ${hops} after boarding`) : null,
         ),
       ),
     );
@@ -1381,15 +1142,8 @@ function walkBox(
 
   if (live && target?.lat) {
     // The first train leaves after the walk plus the wait; the guide says if you're on pace.
-    const catchAt =
-      plan.generated_at + (step.minutes + (next?.wait_minutes ?? 0)) * 60;
-    box.append(
-      walkGuide(target, live, {
-        catchAt,
-        route: next?.route ?? "",
-        toward: next?.toward ?? null,
-      }),
-    );
+    const catchAt = plan.generated_at + (step.minutes + (next?.wait_minutes ?? 0)) * 60;
+    box.append(walkGuide(target, live, { catchAt, route: next?.route ?? "", toward: next?.toward ?? null }));
     return box;
   }
 
@@ -1399,19 +1153,11 @@ function walkBox(
     from?.lat && target?.lat
       ? {
           meters: distanceM(from.lat, from.lon, target.lat, target.lon),
-          dir: compassPoint(
-            bearing(from.lat, from.lon, target.lat, target.lon),
-          ),
+          dir: compassPoint(bearing(from.lat, from.lon, target.lat, target.lon)),
         }
       : null;
   if (samePlace) {
-    steps.append(
-      h(
-        "li",
-        {},
-        `Stay inside ${step.to_name ?? "the station"}: it's one station complex.`,
-      ),
-    );
+    steps.append(h("li", {}, `Stay inside ${step.to_name ?? "the station"}: it's one station complex.`));
   } else if (kind === "street" && where) {
     steps.append(
       h(
@@ -1433,28 +1179,13 @@ function walkBox(
   }
   if (!samePlace && from?.lat && target?.lat) {
     // A little map of the two ends, so you can see which way to go.
-    box.append(
-      walkMap({ ...target, name: step.to_name ?? target.name }, from, [], false)
-        .svg,
-    );
+    box.append(walkMap({ ...target, name: step.to_name ?? target.name }, from, [], false).svg);
   }
-  if (route)
-    steps.append(
-      h("li", {}, "Follow the signs for the ", bullet(route, "sm"), " train."),
-    );
+  if (route) steps.append(h("li", {}, "Follow the signs for the ", bullet(route, "sm"), " train."));
   if (next?.mode === "lirr") {
     const stop = next.stops[next.stops.length - 1]?.name;
-    steps.append(
-      h(
-        "li",
-        {},
-        `Check the departure board for a train that stops at ${stop ?? "your stop"}.`,
-      ),
-    );
-  } else if (next?.toward)
-    steps.append(
-      h("li", {}, `Go to the platform for trains toward ${next.toward}.`),
-    );
+    steps.append(h("li", {}, `Check the departure board for a train that stops at ${stop ?? "your stop"}.`));
+  } else if (next?.toward) steps.append(h("li", {}, `Go to the platform for trains toward ${next.toward}.`));
   steps.append(
     h(
       "li",
@@ -1468,11 +1199,7 @@ function walkBox(
   return box;
 }
 
-function row(
-  kind: string,
-  time: number | null,
-  ...body: (HTMLElement | null)[]
-): HTMLElement {
+function row(kind: string, time: number | null, ...body: (HTMLElement | null)[]): HTMLElement {
   return h(
     "li",
     { class: kind, "data-at": time === null ? undefined : String(time) },
@@ -1482,21 +1209,14 @@ function row(
       time === null ? "" : clockTime(time).replace(/ [AP]M$/, ""),
       time === null ? null : h("small", { class: "tm-eta" }),
     ),
-    h(
-      "span",
-      { class: "tm-rail", "aria-hidden": "true" },
-      h("span", { class: "tm-dot" }),
-    ),
+    h("span", { class: "tm-rail", "aria-hidden": "true" }, h("span", { class: "tm-dot" })),
     h("div", { class: "tm-body" }, ...body),
   );
 }
 
 /** Station names at the ends of the trip look like the black signs in NYC stations. */
 /** A stop on the map you can tap: the plan screen opens a sheet for it (see "stop-pick"). */
-function stopButton(
-  stop: PlanStop | undefined,
-  label: HTMLElement,
-): HTMLElement {
+function stopButton(stop: PlanStop | undefined, label: HTMLElement): HTMLElement {
   if (!stop?.id) return label;
   return h(
     "button",
@@ -1505,9 +1225,7 @@ function stopButton(
       class: "stop-btn",
       "aria-label": `${stop.name}: plan from or to here`,
       onclick: (e: Event) =>
-        e.currentTarget?.dispatchEvent(
-          new CustomEvent("stop-pick", { bubbles: true, detail: stop }),
-        ),
+        e.currentTarget?.dispatchEvent(new CustomEvent("stop-pick", { bubbles: true, detail: stop })),
     },
     label,
   );
