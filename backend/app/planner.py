@@ -40,7 +40,7 @@ import math
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from app.mta.alerts import Alert, InformedEntity, Severity
 from app.mta.static import Direction, StaticData
@@ -172,8 +172,17 @@ class Planner:
     def is_rail_station(self, station: str) -> bool:
         return any(self.static.is_rail(r) for r in self.static.stations[station].get("routes", []))
 
-    def expected_wait(self, route: str, direction: Direction, when: datetime) -> int | None:
-        """Half the scheduled gap between trains, or None if the line isn't running then."""
+    def expected_wait(
+        self, route: str, direction: Direction, when: datetime, station: str = "", elapsed: int = 0
+    ) -> int | None:
+        """How long until a train comes, or None if the line isn't running then.
+
+        Subway: half the scheduled gap between trains (they come often, and riders don't
+        time them). LIRR: the next departure in the timetable once you reach the platform,
+        `elapsed` seconds into the trip. Waiting for a fixed timetable keeps Dijkstra
+        correct: reaching a station earlier never means leaving it later."""
+        if station and self.static.timetable and self.static.is_rail(route):
+            return self.static.next_departure(station, route, direction, when + timedelta(seconds=elapsed))
         headway = self.static.scheduled_headway(route, direction, when)
         if headway is None:
             return None
@@ -242,7 +251,7 @@ class Planner:
                 for route, direction, _, _ in self.edges.get(station, []):
                     if route in excluded:
                         continue
-                    wait = self.expected_wait(route, direction, when)
+                    wait = self.expected_wait(route, direction, when, station, cost)
                     if wait is None:
                         continue
                     extra = (TRANSFER_PENALTY_S if ridden else 0) + (
@@ -280,7 +289,8 @@ class Planner:
                 alt = self.plan(origin, destination, when, blocked=blocked, delayed=delayed, exclude={route})
             except PlanError:
                 continue
-            found.setdefault(alt.signature, alt)
+            if not any(a == b for a, b in itertools.pairwise(alt.signature)):  # no U-turns on one line
+                found.setdefault(alt.signature, alt)
         # Alternatives much slower than the best trip aren't worth showing.
         cutoff = best.total_s * 1.5 + 300
         ranked = sorted(
@@ -326,7 +336,7 @@ class Planner:
                 i += 1
             elif here[0] == "walk" and nxt[0] == "ride":
                 route, direction = nxt[2], nxt[3]
-                wait = self.expected_wait(route, direction, when) or 0
+                wait = self.expected_wait(route, direction, when, nxt[1], best[here]) or 0
                 stops = [nxt[1]]
                 offsets = [0]
                 ride_s = 0
@@ -340,7 +350,11 @@ class Planner:
                 i = j
             else:  # getting off: ride -> walk, no time
                 i += 1
-        if arrive:
+        if arrive and steps and isinstance(steps[-1], WalkStep):
+            # Two walks in a row (a passage to another station, then out to the place) are
+            # one walk to the rider.
+            steps[-1] = WalkStep(steps[-1].from_station, THERE, steps[-1].walk_s + arrive.walk_s)
+        elif arrive:
             steps.append(arrive)
         return Itinerary(tuple(steps))
 

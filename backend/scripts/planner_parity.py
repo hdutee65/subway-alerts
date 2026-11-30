@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from app.mta.static import load_static
+from app.mta.static import load_lirr, load_static
 from app.planner import Planner
 
 NY = ZoneInfo("America/New_York")
@@ -30,6 +30,8 @@ TRIPS = [
     ("D43", "201"),  # Coney Island -> Wakefield
     ("723", "902"),  # Grand Central -> Times Sq shuttle
     ("H11", "J27"),  # Far Rockaway -> Broadway Junction
+    ("LI359", "A24"),  # Elmont-UBS Arena (LIRR) -> Columbus Circle: LIRR, then subway
+    ("LI102", "LI237"),  # Jamaica -> Penn Station on the LIRR
 ]
 LOCATIONS = [((40.7180, -73.9580), "A24"), ((40.7527, -73.9772), "A41")]
 # Typed places at both ends: Barclays Center -> Empire State Building, Elmont -> Jay St.
@@ -37,7 +39,7 @@ PLACES = [((40.6825, -73.9753), (40.7484, -73.9857)), ((40.7076, -73.7093), (40.
 
 
 def main() -> None:
-    planner = Planner(load_static())
+    planner = Planner(load_static().merged(load_lirr()))  # same network as the API
     cases = []
     for label, when in TIMES.items():
         for origin, dest in TRIPS:

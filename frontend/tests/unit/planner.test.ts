@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { HERE, Planner, type Subway, THERE, bearing, distanceM, nyClock } from "../../src/offline/planner";
+import { HERE, Planner, type Subway, THERE, bearing, distanceM, mergeData, nyClock } from "../../src/offline/planner";
 
-const data = JSON.parse(readFileSync(resolve(__dirname, "../../../backend/app/data/subway.json"), "utf8")) as Subway;
+const read = (name: string) =>
+  JSON.parse(readFileSync(resolve(__dirname, `../../../backend/app/data/${name}`), "utf8")) as Subway;
+const data = mergeData(read("subway.json"), read("lirr.json")); // the same network as the API
 const cases = JSON.parse(readFileSync(resolve(__dirname, "fixtures/planner-parity.json"), "utf8")) as {
   from?: string;
   lat?: number;
@@ -79,7 +81,16 @@ describe("planning between typed places", () => {
     const start = planner.nearby(40.7076, -73.7093);
     expect(start.size).toBeGreaterThanOrEqual(3);
     const plan = planner.response(start, empire, rush, { from: "Elmont", to: "Empire State Building" });
-    expect(plan.options[0]!.steps[0]!.minutes).toBeGreaterThan(30);
+    expect(plan.options[0]!.steps[0]!.kind).toBe("walk"); // no station close by: the walk counts
+  });
+
+  it("takes the LIRR from Elmont and lists the next trains from the timetable", () => {
+    const plan = planner.response(planner.nearby(40.7076, -73.7093), empire, rush, { from: "Elmont" });
+    const ride = plan.options[0]!.steps.find((s) => s.kind === "ride")!;
+    expect(ride.mode).toBe("lirr");
+    expect(ride.route_name).toMatch(/Branch/);
+    expect(ride.next_trains.length).toBeGreaterThan(0);
+    expect(plan.options[0]!.total_minutes).toBeLessThan(120);
   });
 
   it("refuses only when nothing is in walking reach", () => {
@@ -96,11 +107,11 @@ describe("geometry helpers", () => {
   });
 
   it("reads the New York day and hour", () => {
-    expect(nyClock(new Date("2026-12-05T17:00:00Z"))).toEqual({
+    expect(nyClock(new Date("2026-12-05T17:00:00Z"))).toMatchObject({
       day: "Saturday",
       hour: 12,
     });
-    expect(nyClock(new Date("2026-12-01T07:00:00Z"))).toEqual({
+    expect(nyClock(new Date("2026-12-01T07:00:00Z"))).toMatchObject({
       day: "Weekday",
       hour: 2,
     });

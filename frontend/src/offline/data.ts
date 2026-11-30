@@ -1,18 +1,22 @@
-// Loads the schedule data (about 90 KB) the browser planner needs. It is a build asset
-// next to the app, so the service worker keeps a copy and planning works with no signal.
+// Loads the schedule data the browser planner needs: the subway (about 90 KB) and the
+// LIRR with its timetable (about 50 KB gzipped). They are build assets next to the app,
+// so the service worker keeps a copy and planning works with no signal.
+import lirrUrl from "../../../backend/app/data/lirr.json?url";
 import subwayUrl from "../../../backend/app/data/subway.json?url";
 import type { StationsResponse } from "../api";
-import { Planner, type Subway } from "./planner";
+import { Planner, type Subway, mergeData } from "./planner";
 
 let cache: Promise<Planner> | null = null;
 
+const load = (url: string) =>
+  fetch(url).then((resp) => {
+    if (!resp.ok) throw new Error("Couldn't load the offline schedule");
+    return resp.json() as Promise<Subway>;
+  });
+
 export function localPlanner(): Promise<Planner> {
-  cache ??= fetch(subwayUrl)
-    .then((resp) => {
-      if (!resp.ok) throw new Error("Couldn't load the offline schedule");
-      return resp.json() as Promise<Subway>;
-    })
-    .then((data) => new Planner(data))
+  cache ??= Promise.all([load(subwayUrl), load(lirrUrl)])
+    .then(([subway, lirr]) => new Planner(mergeData(subway, lirr)))
     .catch((err: unknown) => {
       cache = null;
       throw err;

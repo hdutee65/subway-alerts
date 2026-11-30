@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from app.mta.alerts import Alert, InformedEntity
-from app.mta.static import StaticData
+from app.mta.static import StaticData, load_lirr
 from app.planner import (
     HERE,
     THERE,
@@ -27,7 +27,7 @@ WEEKDAY_2AM = datetime(2026, 12, 1, 2, 0, tzinfo=NY)
 
 @pytest.fixture(scope="module")
 def planner(static: StaticData) -> Planner:
-    return Planner(static)
+    return Planner(static.merged(load_lirr()))
 
 
 def test_direct_trip_needs_no_transfer(planner: Planner, static: StaticData) -> None:
@@ -195,13 +195,23 @@ def test_destination_place_picks_the_best_exit(planner: Planner) -> None:
     assert it.steps[-1] == WalkStep("L10", THERE, 60)
 
 
-def test_elmont_always_gets_a_route(planner: Planner) -> None:
-    # Elmont (Nassau County) has no station within 1.2 km. The search widens instead of
-    # giving up, and the walk to the subway counts in the trip time.
+def test_elmont_takes_the_lirr_not_a_two_hour_walk(planner: Planner) -> None:
+    # Elmont (Nassau County) has no subway. The closest stations are LIRR ones, and the
+    # trip into Manhattan should ride the LIRR rather than walk 6 km to Jamaica-179 St.
     start = planner.nearby(*ELMONT)
+    assert "LI359" in start  # Elmont-UBS Arena
+    assert any(not planner.is_rail_station(s) for s in start)  # the closest subway too
     it = planner.plan(start, planner.nearby(*EMPIRE_STATE), WEEKDAY_RUSH)
-    assert isinstance(it.steps[0], WalkStep) and it.steps[0].walk_s > 30 * 60
-    assert it.rides and it.steps[-1].to_station == THERE  # type: ignore[union-attr]
+    assert planner.static.is_rail(it.rides[0].route)
+    assert isinstance(it.steps[0], WalkStep) and it.steps[0].walk_s < 40 * 60
+    assert it.total_s < 2 * 3600
+
+
+def test_lirr_connects_to_the_subway_at_jamaica(planner: Planner) -> None:
+    # Elmont-UBS Arena to Sutphin Blvd (E J Z): LIRR to Jamaica, walk across.
+    it = planner.plan("LI359", "G06", WEEKDAY_RUSH)
+    assert planner.static.is_rail(it.rides[0].route)
+    assert WalkStep("LI102", "G06", 293) in it.steps  # the walk from the LIRR at Jamaica
 
 
 def test_widens_the_search_when_no_station_is_close(planner: Planner) -> None:
@@ -216,7 +226,22 @@ def test_too_far_from_any_station(planner: Planner) -> None:
         planner.nearby(40.45, -73.85)  # in the ocean, 14 km south of Rockaway
 
 
+def test_never_waits_more_than_half_an_hour_for_the_lirr(planner: Planner) -> None:
+    wait = planner.expected_wait("LI2", "S", WEEKDAY_2AM)
+    assert wait is None or wait <= 30 * 60
+
+
 def test_places_next_to_each_other_say_walk(planner: Planner) -> None:
     near = planner.nearby(*BARCLAYS_CENTER)
     with pytest.raises(PlanError, match="walk"):
         planner.options(near, near, WEEKDAY_RUSH)
+
+
+def test_lirr_waits_for_the_next_train_in_the_timetable(planner: Planner) -> None:
+    times = planner.static.timetable["Weekday"]["LI359|LI10|S"]  # Elmont-UBS Arena, westbound
+    first = times[0]
+    before = WEEKDAY_2AM.replace(hour=first // 60, minute=first % 60) - timedelta(minutes=10)
+    assert planner.expected_wait("LI10", "S", before, "LI359") == 10 * 60
+    assert planner.static.departures("LI359", "LI10", "S", before)[0] == 10 * 60
+    late = WEEKDAY_2AM.replace(hour=23, minute=59)
+    assert all(t // 60 < 23 * 60 + 59 for t in times) == (planner.expected_wait("LI10", "S", late, "LI359") is None)

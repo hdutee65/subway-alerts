@@ -8,7 +8,7 @@ import {
   type TripEnd,
   api,
 } from "../api";
-import { bullet, routeColor, routeLabel } from "../bullets";
+import { bullet, routeColor, routeLabel, setRoutes } from "../bullets";
 import { clear, h, toast } from "../dom";
 import { clockTime, minutesLabel, stationLabels } from "../format";
 import { haptic } from "../native";
@@ -146,6 +146,13 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
     clear(formBox);
     formBox.append(problem(err, () => location.reload()));
     return;
+  }
+  // The planner also knows the LIRR: add its stations to the list and its branches to the bullets.
+  const network = await localPlanner().catch(() => null);
+  if (network) {
+    const all = localStations(network);
+    data = { ...data, routes: { ...all.routes, ...data.routes }, stations: { ...all.stations, ...data.stations } };
+    setRoutes(all.routes);
   }
   if (signal.aborted) return;
 
@@ -468,7 +475,7 @@ function tripCard(plan: PlanResponse, option: PlanOption, origin: TripEnd, desti
   );
 
   const legs = rides
-    .filter((r) => r.route && r.stops.length >= 2)
+    .filter((r) => r.route && r.stops.length >= 2 && r.mode !== "lirr") // alerts cover the subway
     .map((r) => ({
       route: r.route ?? "",
       origin: r.stops[0]?.id ?? "",
@@ -637,20 +644,35 @@ function tripMap(plan: PlanResponse, option: PlanOption, origin: TripEnd, destin
           { class: "tm-instruction" },
           "Take the ",
           bullet(route, "sm"),
-          step.toward ? ` toward ${step.toward}` : "",
+          step.mode === "lirr" && step.route_name ? ` ${step.route_name}` : "",
+          // LIRR trains on one branch end at different terminals: name where to get off.
+          step.mode === "lirr"
+            ? ` to ${stops[stops.length - 1]?.name ?? "your stop"}`
+            : step.toward
+              ? ` toward ${step.toward}`
+              : "",
         ),
-        step.live && step.next_trains.length
+        step.mode === "lirr"
           ? h(
               "span",
-              { class: "tm-live" },
-              h("span", { class: "live-dot", "aria-hidden": "true" }),
-              `Live · next trains ${step.next_trains.map(minutesLabel).join(", ")}`,
-            )
-          : h(
-              "span",
               { class: "muted small" },
-              step.wait_minutes ? `About ${step.wait_minutes} min wait (schedule)` : "Trains come often",
-            ),
+              step.next_trains.length
+                ? `Timetable · trains at ${step.next_trains.map((m) => clockTime(plan.generated_at + m * 60)).join(", ")}`
+                : "Timetable train",
+              " · LIRR fares are separate from the subway",
+            )
+          : step.live && step.next_trains.length
+            ? h(
+                "span",
+                { class: "tm-live" },
+                h("span", { class: "live-dot", "aria-hidden": "true" }),
+                `Live · next trains ${step.next_trains.map(minutesLabel).join(", ")}`,
+              )
+            : h(
+                "span",
+                { class: "muted small" },
+                step.wait_minutes ? `About ${step.wait_minutes} min wait (schedule)` : "Trains come often",
+              ),
       ),
     );
 
@@ -821,7 +843,10 @@ function walkBox(
     box.append(walkMap({ ...target, name: step.to_name ?? target.name }, from, [], false).svg);
   }
   if (route) steps.append(h("li", {}, "Follow the signs for the ", bullet(route, "sm"), " train."));
-  if (next?.toward) steps.append(h("li", {}, `Go to the platform for trains toward ${next.toward}.`));
+  if (next?.mode === "lirr") {
+    const stop = next.stops[next.stops.length - 1]?.name;
+    steps.append(h("li", {}, `Check the departure board for a train that stops at ${stop ?? "your stop"}.`));
+  } else if (next?.toward) steps.append(h("li", {}, `Go to the platform for trains toward ${next.toward}.`));
   steps.append(
     h(
       "li",

@@ -200,12 +200,24 @@ Injecting dependencies (`create_app(settings, http=..., pusher=...)`) is what ma
 - *Why a backend proxy instead of calling the geocoder from the browser?* Caching, a proper User-Agent, one place to swap providers, and the rider's IP never reaches a third party.
 - *Why not Google Places?* It needs a billing account; these two are free and keyless, and the city's own data is the best source for NYC addresses.
 
-## 17. What I'd do next
+## 17. No station nearby, and the LIRR (`backend/scripts/build_lirr.py`)
+
+**Never give up.** `nearby()` used to take stations within 1.2 km or just the single closest one, and refused past 3 km. Now the radius grows with the distance to the closest station (`max(1.2 km, 1.5 × closest + 500 m)`, up to 8 stations and 8 km). Where stations are that sparse, the closest subway station and the closest LIRR station are always included, so if one isn't running at that hour the other still gives a trip. Dijkstra still picks; the walk is part of the cost.
+
+**The LIRR as more lines.** `build_lirr.py` turns the LIRR's GTFS into the same shape as the subway data, with ids prefixed `LI` (the LIRR's stop "1" would clash with the subway's 1 train). The planner merges the two (`StaticData.merged`), and walking transfers are generated to any subway station within 400 m (Jamaica to Sutphin Blvd, Penn Station, Atlantic Terminal, Woodside...). The LIRR feed has no weekday/weekend services, only dated ones, so the busiest date of each day type stands in for it.
+
+**Timetable waits.** Half the headway is a fine guess for a train every 5 minutes but wrong for one every 70: at Elmont-UBS Arena the Port Jefferson branch averaged "5 minutes" at its busiest stop but has one westbound train all morning. So the LIRR ships its timetable (minutes after midnight per station, branch and direction; 155 KB, 49 KB gzipped) and the planner waits for the next real departure *at the time you reach the platform* (`when + elapsed`). That makes the search time-dependent, which is still correct for Dijkstra because a timetable is FIFO: arriving earlier never makes you leave later.
+
+**Small things a rider would notice.** Alternatives that ride the same line twice in a row (out and back) are dropped. Two walks in a row at the end become one. LIRR legs say "to Penn Station" instead of "toward" a terminal (one branch's trains end at different terminals), list the next trains from the timetable, and say LIRR fares are separate. Alerts stay subway-only, so "Get alerts for this trip" only offers the subway legs.
+
+**Honest limits.** No LIRR live data yet (the GTFS-RT feed exists), holidays use the normal timetable, and no buses: the n6 in Elmont is a NICE bus (Nassau County), not MTA.
+
+## 18. What I'd do next
 
 - Alembic migrations instead of `create_all`.
 - Email as a fallback channel for browsers without push (free tier of Resend or similar).
 - Per-station headways for a sharper long-wait rule.
 - Show elevator outages for accessibility (a separate MTA feed).
 - Structured logs and an uptime check on `/health`.
-- Buses (MTA bus GTFS) so places far from the subway get a real route.
+- Buses: MTA bus GTFS for the city and NICE for Nassau, plus LIRR real-time arrivals.
 - Real street-level walking routes and station entrances (MTA publishes entrance locations; OpenStreetMap has streets).

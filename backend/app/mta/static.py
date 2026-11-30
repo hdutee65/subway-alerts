@@ -6,6 +6,7 @@ MTA's static GTFS schedule.
 
 from __future__ import annotations
 
+import bisect
 import json
 from dataclasses import dataclass
 from datetime import datetime
@@ -15,9 +16,15 @@ from typing import Literal
 
 Direction = Literal["N", "S"]
 DATA_FILE = Path(__file__).resolve().parent.parent / "data" / "subway.json"
+LIRR_FILE = DATA_FILE.with_name("lirr.json")
 
 # Express variants are folded into the route riders know ("6X" diamond trains are 6 trains).
 ROUTE_ALIASES = {"6X": "6", "7X": "7", "FX": "F", "SS": "SI", "SIR": "SI"}
+
+
+def day_type(when: datetime) -> str:
+    """The schedule's day types; holidays run like the nearest one but aren't modeled."""
+    return "Weekday" if when.weekday() < 5 else ("Saturday" if when.weekday() == 5 else "Sunday")
 
 
 def normalize_route(route_id: str) -> str:
@@ -47,9 +54,26 @@ class StaticData:
         self.run_times: dict[str, dict[str, int]] = raw.get("run_times", {})
         # [from station, to station, min seconds] walking transfers inside station complexes.
         self.transfers: list[list] = raw.get("transfers", [])  # type: ignore[type-arg]
+        # LIRR only: day type -> "station|route|direction" -> departure minutes after midnight.
+        self.timetable: dict[str, dict[str, list[int]]] = raw.get("timetable", {})
+
+    def merged(self, other: StaticData) -> StaticData:
+        """One network from two feeds (the subway plus the LIRR) for the trip planner.
+        Ids don't clash: LIRR ids are prefixed "LI" by build_lirr.py."""
+        return StaticData(
+            {
+                "routes": {**self.routes, **other.routes},
+                "stations": {**self.stations, **other.stations},
+                "patterns": {**self.patterns, **other.patterns},
+                "headways": {**self.headways, **other.headways},
+                "run_times": {**self.run_times, **other.run_times},
+                "transfers": [*self.transfers, *other.transfers],
+                "timetable": {**self.timetable, **other.timetable},
+            }
+        )
 
     def is_rail(self, route: str) -> bool:
-        """Commuter rail (the LIRR, coming next) rather than the subway."""
+        """Commuter rail (the LIRR) rather than the subway."""
         return self.routes.get(route, {}).get("mode") == "lirr"
 
     def station_name(self, stop_id: str) -> str:
@@ -86,13 +110,30 @@ class StaticData:
             raise SegmentError(f"The {route} does not run between {origin} and {destination}")
         return Segment(route=route, direction=direction, stops=tuple(found))
 
+    def departures(self, station: str, route: str, direction: Direction, when: datetime, count: int = 3) -> list[int]:
+        """Seconds until the next few scheduled trains (the LIRR's timetable), soonest
+        first. Empty if there's no train from that station on that line later today."""
+        times = self.timetable.get(day_type(when), {}).get(f"{station}|{route}|{direction}", [])
+        now = when.hour * 3600 + when.minute * 60 + when.second
+        i = bisect.bisect_left(times, (now + 59) // 60)  # trains leave on the minute
+        return [t * 60 - now for t in times[i : i + count]]
+
+    def next_departure(self, station: str, route: str, direction: Direction, when: datetime) -> int | None:
+        nxt = self.departures(station, route, direction, when, 1)
+        return nxt[0] if nxt else None
+
     def scheduled_headway(self, route: str, direction: Direction, when: datetime) -> int | None:
         """Median scheduled seconds between trains for this route/direction at `when` (NY local time)."""
-        day_type = "Weekday" if when.weekday() < 5 else ("Saturday" if when.weekday() == 5 else "Sunday")
-        hours = self.headways.get(route, {}).get(direction, {}).get(day_type)
+        hours = self.headways.get(route, {}).get(direction, {}).get(day_type(when))
         return hours[when.hour] if hours else None
 
 
 @lru_cache(maxsize=1)
 def load_static(path: Path = DATA_FILE) -> StaticData:
     return StaticData(json.loads(path.read_text()))
+
+
+@lru_cache(maxsize=1)
+def load_lirr() -> StaticData:
+    """The LIRR, shaped like the subway data (see scripts/build_lirr.py)."""
+    return StaticData(json.loads(LIRR_FILE.read_text()))

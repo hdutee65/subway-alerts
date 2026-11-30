@@ -4,28 +4,50 @@ import { splitBullets } from "./format";
 
 // Fallback colours so bullets render before /api/stations has loaded.
 const FALLBACK: Record<string, string> = {
-  "1": "#EE352E", "2": "#EE352E", "3": "#EE352E",
-  "4": "#00933C", "5": "#00933C", "6": "#00933C",
+  "1": "#EE352E",
+  "2": "#EE352E",
+  "3": "#EE352E",
+  "4": "#00933C",
+  "5": "#00933C",
+  "6": "#00933C",
   "7": "#B933AD",
-  A: "#0062CF", C: "#0062CF", E: "#0062CF",
-  B: "#EB6800", D: "#EB6800", F: "#EB6800", M: "#EB6800",
-  G: "#799534", J: "#8E5C33", Z: "#8E5C33", L: "#7C858C",
-  N: "#F6BC26", Q: "#F6BC26", R: "#F6BC26", W: "#F6BC26",
-  GS: "#7C858C", FS: "#7C858C", H: "#7C858C", SI: "#08179C",
+  A: "#0062CF",
+  C: "#0062CF",
+  E: "#0062CF",
+  B: "#EB6800",
+  D: "#EB6800",
+  F: "#EB6800",
+  M: "#EB6800",
+  G: "#799534",
+  J: "#8E5C33",
+  Z: "#8E5C33",
+  L: "#7C858C",
+  N: "#F6BC26",
+  Q: "#F6BC26",
+  R: "#F6BC26",
+  W: "#F6BC26",
+  GS: "#7C858C",
+  FS: "#7C858C",
+  H: "#7C858C",
+  SI: "#08179C",
 };
 const DARK_TEXT = new Set(["N", "Q", "R", "W"]);
 
 let routes: Record<string, RouteInfo> = {};
 
 export function setRoutes(r: Record<string, RouteInfo>): void {
-  routes = r;
+  routes = { ...routes, ...r };
 }
 
+/** LIRR branches are routes "LI1".."LI13" (see backend/scripts/build_lirr.py). */
+export const isLirr = (route: string): boolean => /^LI\d+$/.test(route);
+
 export function routeColor(route: string): string {
-  return routes[route]?.color ?? FALLBACK[route] ?? "#7C858C";
+  return routes[route]?.color ?? FALLBACK[route] ?? (isLirr(route) ? "#4D5357" : "#7C858C");
 }
 
 export function routeLabel(route: string): string {
+  if (isLirr(route)) return "LIRR";
   return route === "GS" || route === "FS" || route === "H" ? "S" : route === "SI" ? "SIR" : route;
 }
 

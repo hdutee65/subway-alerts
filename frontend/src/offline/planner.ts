@@ -14,10 +14,26 @@ export interface Subway {
   headways: Record<string, Partial<Record<Direction, Record<string, (number | null)[]>>>>;
   run_times: Record<string, Record<string, number>>;
   transfers: [string, string, number][];
+  /** LIRR only: day type -> "station|route|direction" -> departure minutes after midnight. */
+  timetable?: Record<string, Record<string, number[]>>;
+}
+
+/** One network from two feeds (the subway plus the LIRR); ids don't clash. */
+export function mergeData(a: Subway, b: Subway): Subway {
+  return {
+    routes: { ...a.routes, ...b.routes },
+    stations: { ...a.stations, ...b.stations },
+    patterns: { ...a.patterns, ...b.patterns },
+    headways: { ...a.headways, ...b.headways },
+    run_times: { ...a.run_times, ...b.run_times },
+    transfers: [...a.transfers, ...b.transfers],
+    timetable: { ...a.timetable, ...b.timetable },
+  };
 }
 
 export const TRANSFER_PENALTY_S = 120;
 export const MAX_WAIT_S = 15 * 60;
+const RAIL_MAX_WAIT_S = 30 * 60;
 export const HERE = "@here"; // your location, or a typed place you start from
 export const THERE = "@there"; // a typed place you're going to
 const WALK_SPEED_MPS = 1.25;
@@ -83,18 +99,22 @@ export function bearing(lat1: number, lon1: number, lat2: number, lon2: number):
 }
 
 /** Day type and hour in New York, whatever time zone the phone is set to. */
-export function nyClock(when: Date): { day: string; hour: number } {
+export function nyClock(when: Date): { day: string; hour: number; seconds: number } {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: "America/New_York",
     weekday: "short",
     hour: "numeric",
+    minute: "numeric",
+    second: "numeric",
     hourCycle: "h23",
   }).formatToParts(when);
+  const part = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0);
   const weekday = parts.find((p) => p.type === "weekday")?.value ?? "Mon";
-  const hour = Number(parts.find((p) => p.type === "hour")?.value ?? 0) % 24;
+  const hour = part("hour") % 24;
   return {
     day: weekday === "Sat" ? "Saturday" : weekday === "Sun" ? "Sunday" : "Weekday",
     hour,
+    seconds: hour * 3600 + part("minute") * 60 + part("second"), // since midnight
   };
 }
 
@@ -222,11 +242,31 @@ export class Planner {
     return (this.data.stations[station]?.routes ?? []).some((r) => this.isRail(r));
   }
 
-  expectedWait(route: string, dir: Direction, when: Date): number | null {
+  /** Subway: half the scheduled gap. LIRR: the next train in the timetable once you reach
+   * the platform, `elapsed` seconds into the trip (see expected_wait in planner.py). */
+  expectedWait(route: string, dir: Direction, when: Date, station = "", elapsed = 0): number | null {
+    if (station && this.data.timetable && this.isRail(route)) {
+      return this.departures(station, route, dir, new Date(when.getTime() + elapsed * 1000), 1)[0] ?? null;
+    }
     const { day, hour } = nyClock(when);
     const headway = this.data.headways[route]?.[dir]?.[day]?.[hour];
     if (headway === null || headway === undefined) return null;
-    return Math.min(Math.floor(headway / 2), MAX_WAIT_S);
+    return Math.min(Math.floor(headway / 2), this.isRail(route) ? RAIL_MAX_WAIT_S : MAX_WAIT_S);
+  }
+
+  /** Seconds until the next few scheduled LIRR trains, soonest first. */
+  departures(station: string, route: string, dir: Direction, when: Date, count = 3): number[] {
+    const { day, seconds } = nyClock(when);
+    const times = this.data.timetable?.[day]?.[`${station}|${route}|${dir}`] ?? [];
+    const minute = Math.floor((seconds + 59) / 60); // trains leave on the minute
+    let lo = 0;
+    let hi = times.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (times[mid]! < minute) lo = mid + 1;
+      else hi = mid;
+    }
+    return times.slice(lo, lo + count).map((t) => t * 60 - seconds);
   }
 
   plan(origin: Origin, destination: Destination, when: Date, exclude: Set<string> = new Set()): Itinerary {
@@ -276,7 +316,7 @@ export class Planner {
       if (state.kind === "walk") {
         for (const [route, dir] of this.edges.get(state.station) ?? []) {
           if (exclude.has(route)) continue;
-          const wait = this.expectedWait(route, dir, when);
+          const wait = this.expectedWait(route, dir, when, state.station, cost);
           if (wait === null) continue;
           push(
             { kind: "ride", station: state.station, route, dir },
@@ -308,7 +348,9 @@ export class Planner {
     for (const route of new Set(best.rides.map((r) => r.route))) {
       try {
         const alt = this.plan(origin, destination, when, new Set([route]));
-        if (!found.has(alt.signature)) found.set(alt.signature, alt);
+        const routes = alt.rides.map((r) => r.route);
+        const uTurn = routes.some((r, i) => i > 0 && r === routes[i - 1]); // the same line twice in a row
+        if (!uTurn && !found.has(alt.signature)) found.set(alt.signature, alt);
       } catch (err) {
         if (!(err instanceof PlanError)) throw err;
       }
@@ -381,7 +423,7 @@ export class Planner {
           offsets.push(rideS);
           j += 1;
         }
-        const wait = this.expectedWait(next.route, next.dir, when) ?? 0;
+        const wait = this.expectedWait(next.route, next.dir, when, next.station, cost(here)) ?? 0;
         steps.push({
           kind: "ride",
           route: next.route,
@@ -396,7 +438,11 @@ export class Planner {
         i += 1; // getting off: no time
       }
     }
-    if (arrive) steps.push(arrive);
+    const last = steps[steps.length - 1];
+    if (arrive && last?.kind === "walk") {
+      // Two walks in a row (a passage to another station, then out to the place) are one walk.
+      steps[steps.length - 1] = { kind: "walk", from: last.from, to: THERE, walk_s: last.walk_s + arrive.walk_s };
+    } else if (arrive) steps.push(arrive);
     return new Itinerary(steps);
   }
 
@@ -410,7 +456,7 @@ export class Planner {
     const now = Math.floor(when.getTime() / 1000);
     const fromName = typeof origin === "string" ? this.name(origin) : (labels.from ?? "Your location");
     const toName = typeof destination === "string" ? this.name(destination) : (labels.to ?? "Destination");
-    const options = this.options(origin, destination, when).map((it) => this.option(it, now, fromName, toName));
+    const options = this.options(origin, destination, when).map((it) => this.option(it, when, fromName, toName));
     return {
       from_name: fromName,
       to_name: toName,
@@ -424,8 +470,10 @@ export class Planner {
     return { id, name: s?.name ?? id, lat: s?.lat ?? 0, lon: s?.lon ?? 0, offset_s: offset };
   }
 
-  private option(it: Itinerary, now: number, fromName: string, toName: string): PlanOption {
+  private option(it: Itinerary, when: Date, fromName: string, toName: string): PlanOption {
+    const now = Math.floor(when.getTime() / 1000);
     let elapsed = 0;
+    let ridden = false;
     const steps: PlanStep[] = it.steps.map((step) => {
       if (step.kind === "walk") {
         elapsed += step.walk_s;
@@ -445,8 +493,18 @@ export class Planner {
           to_id: step.to === THERE ? null : step.to, // the last walk (to a place) has no station
         };
       }
+      const rail = this.isRail(step.route);
+      // First LIRR train: the next few from the timetable, counted from now.
+      const upcoming =
+        rail && !ridden
+          ? this.departures(step.stops[0] ?? "", step.route, step.direction, new Date((now + elapsed) * 1000)).map(
+              (s) => Math.floor((elapsed + s) / 60),
+            )
+          : [];
+      ridden = true;
       elapsed += step.wait_s + step.ride_s;
       const terminal = this.terminal(step.route, step.direction, step.stops[0] ?? "");
+      const line = this.data.routes[step.route];
       return {
         kind: "ride",
         minutes: Math.max(1, Math.round(step.ride_s / 60)),
@@ -456,8 +514,12 @@ export class Planner {
         stops: step.stops.map((s, i) => this.stop(s, step.offsets[i] ?? 0)),
         wait_minutes: Math.round(step.wait_s / 60),
         live: false,
-        next_trains: [],
+        next_trains: upcoming,
         alerts: [],
+        mode: rail ? "lirr" : "subway",
+        route_name: line?.name ?? null,
+        color: line?.color ?? null,
+        text_color: line?.text_color ?? null,
         from_name: null,
         to_name: null,
         to_id: null,

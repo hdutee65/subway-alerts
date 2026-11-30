@@ -76,6 +76,28 @@
   "best_transfers": 0
  },
  {
+  "from": "LI359",
+  "to": "A24",
+  "when": "2026-12-01T08:30:00-05:00",
+  "label": "weekday-rush",
+  "totals": [
+   3992,
+   4055
+  ],
+  "best_transfers": 1
+ },
+ {
+  "from": "LI102",
+  "to": "LI237",
+  "when": "2026-12-01T08:30:00-05:00",
+  "label": "weekday-rush",
+  "totals": [
+   1200,
+   1320
+  ],
+  "best_transfers": 0
+ },
+ {
   "lat": 40.718,
   "lon": -73.958,
   "to": "A24",
@@ -120,10 +142,11 @@
   "when": "2026-12-01T08:30:00-05:00",
   "label": "weekday-rush",
   "totals": [
-   9978,
-   10878
+   4851,
+   5046,
+   5391
   ],
-  "best_transfers": 0
+  "best_transfers": 2
  },
  {
   "from": "A41",
@@ -202,6 +225,29 @@
   "best_transfers": 0
  },
  {
+  "from": "LI359",
+  "to": "A24",
+  "when": "2026-12-05T12:00:00-05:00",
+  "label": "saturday-noon",
+  "totals": [
+   3613,
+   3647,
+   4033
+  ],
+  "best_transfers": 1
+ },
+ {
+  "from": "LI102",
+  "to": "LI237",
+  "when": "2026-12-05T12:00:00-05:00",
+  "label": "saturday-noon",
+  "totals": [
+   1170,
+   1500
+  ],
+  "best_transfers": 0
+ },
+ {
   "lat": 40.718,
   "lon": -73.958,
   "to": "A24",
@@ -247,10 +293,11 @@
   "when": "2026-12-05T12:00:00-05:00",
   "label": "saturday-noon",
   "totals": [
-   10188,
-   11103
+   5316,
+   5436,
+   5807
   ],
-  "best_transfers": 0
+  "best_transfers": 2
  },
  {
   "from": "A41",
@@ -328,6 +375,28 @@
   "best_transfers": 0
  },
  {
+  "from": "LI359",
+  "to": "A24",
+  "when": "2026-12-01T02:00:00-05:00",
+  "label": "weekday-2am",
+  "totals": [
+   4217,
+   4603
+  ],
+  "best_transfers": 1
+ },
+ {
+  "from": "LI102",
+  "to": "LI237",
+  "when": "2026-12-01T02:00:00-05:00",
+  "label": "weekday-2am",
+  "totals": [
+   3120,
+   3330
+  ],
+  "best_transfers": 0
+ },
+ {
   "lat": 40.718,
   "lon": -73.958,
   "to": "A24",
@@ -374,7 +443,7 @@
   "label": "weekday-2am",
   "totals": [
    10428,
-   11463
+   10937
   ],
   "best_transfers": 0
  }

@@ -104,6 +104,10 @@ export interface PlanStep {
   route: string | null;
   direction: "N" | "S" | null;
   toward: string | null;
+  mode?: "subway" | "lirr"; // ride steps
+  route_name?: string | null; // "Hempstead Branch"
+  color?: string | null;
+  text_color?: string | null;
   stops: PlanStop[];
   wait_minutes: number;
   live: boolean;

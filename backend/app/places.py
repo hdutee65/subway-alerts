@@ -29,8 +29,8 @@ log = logging.getLogger(__name__)
 
 GEOSEARCH_URL = "https://geosearch.planninglabs.nyc/v2/autocomplete"
 PHOTON_URL = "https://photon.komoot.io/api/"
-# The planner's area: NYC plus a few km around it (same limits as /api/plan).
-BBOX = (-74.3, 40.4, -73.6, 41.0)  # west, south, east, north
+# The planner's area: NYC and Long Island (same limits as /api/plan).
+BBOX = (-74.3, 40.4, -71.8, 41.2)  # west, south, east, north
 LIMIT = 6
 SAME_PLACE_M = 60  # two results this close are the same place
 CACHE_SIZE = 500

@@ -29,7 +29,7 @@ from app.matching import NYC, STATUS_LABELS, alert_hits_segment, line_status, wa
 from app.models import Commute, DailyVisits, Device, Notification, PushSubscription
 from app.mta.alerts import Alert
 from app.mta.client import MtaClient
-from app.mta.static import Direction, Segment, SegmentError, StaticData, load_static
+from app.mta.static import Direction, Segment, SegmentError, StaticData, load_lirr, load_static
 from app.mta.trips import Arrival
 from app.places import PlaceSearch
 from app.planner import HERE, THERE, Itinerary, PlanError, Planner, RideStep, alert_constraints
@@ -219,7 +219,8 @@ def create_app(
             )
         return schemas.StatusOut(feed_timestamp=ts, lines=lines)
 
-    planner = Planner(static)
+    # The planner searches the subway plus the LIRR; everything else is subway-only.
+    planner = Planner(static.merged(load_lirr()))
     net = planner.static
     places = PlaceSearch(client_http)
 
@@ -233,8 +234,9 @@ def create_app(
         response.headers["Cache-Control"] = "public, max-age=3600"
         return [schemas.PlaceOut(name=p.name, detail=p.detail, lat=p.lat, lon=p.lon) for p in found]
 
-    Lat = Annotated[float | None, Query(ge=40.4, le=41.0)]
-    Lon = Annotated[float | None, Query(ge=-74.3, le=-73.6)]
+    # NYC and Long Island (the LIRR runs out to Montauk).
+    Lat = Annotated[float | None, Query(ge=40.4, le=41.2)]
+    Lon = Annotated[float | None, Query(ge=-74.3, le=-71.8)]
     Label = Annotated[str | None, Query(max_length=100)]
 
     @app.get("/api/plan", response_model=schemas.PlanOut)
@@ -342,6 +344,12 @@ def create_app(
                 upcoming = [max(0, (a.time - now) // 60) for a in trains[:3]]
                 if trains:
                     wait_s, live = trains[0].time - now - elapsed, True
+                elif net.is_rail(step.route):
+                    # No live LIRR feed here yet: the next trains from the timetable.
+                    at = datetime.fromtimestamp(now + elapsed, NYC)
+                    upcoming = [
+                        (elapsed + s) // 60 for s in net.departures(step.stops[0], step.route, step.direction, at)
+                    ]
             seg = Segment(route=step.route, direction=step.direction, stops=step.stops)
             hits = [a for a in alerts if alert_hits_segment(a, seg)]
             worst = max([worst, *(int(a.severity) for a in hits)])
