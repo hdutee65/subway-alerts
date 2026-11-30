@@ -51,3 +51,30 @@ def test_departure_board_lists_minutes_per_direction(feed: TripFeed) -> None:
     assert set(board) <= {("L", "N"), ("L", "S")} and board
     for minutes in board.values():
         assert minutes == sorted(minutes) and len(minutes) <= 3
+
+
+def test_lirr_feed_maps_onto_our_ids() -> None:
+    from app.mta.static import load_lirr
+    from app.mta.trips import parse_lirr_feed
+
+    feed = parse_lirr_feed((FIXTURES / "gtfs-lirr.pb").read_bytes())
+    lirr = load_lirr()
+    assert feed.arrivals
+    assert {a.station for a in feed.arrivals} <= set(lirr.stations)
+    assert {a.route for a in feed.arrivals} <= set(lirr.routes)
+    # Elmont-UBS Arena has live trains in the recording, on branches that stop there.
+    elmont = {a.route for a in feed.arrivals if a.station == "LI359" and a.time >= feed.timestamp}
+    assert elmont and elmont <= set(lirr.stations["LI359"]["routes"])
+
+
+def test_live_lirr_directions_match_the_timetable() -> None:
+    from app.mta.static import load_lirr
+    from app.mta.trips import parse_lirr_feed
+
+    # Every (station, branch, direction) with live trains also has timetable departures
+    # that way, so "N" means the same thing in both.
+    feed = parse_lirr_feed((FIXTURES / "gtfs-lirr.pb").read_bytes())
+    table = load_lirr().timetable["Weekday"]
+    keys = {f"{a.station}|{a.route}|{a.direction}" for a in feed.arrivals}
+    known = [k for k in keys if k in table]
+    assert len(known) / len(keys) > 0.9

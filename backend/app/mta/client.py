@@ -15,7 +15,7 @@ import httpx
 
 from app.mta.alerts import Alert, parse_alerts
 from app.mta.elevators import Elevators, join, parse_equipment
-from app.mta.trips import TripFeed, merge, parse_trip_feed
+from app.mta.trips import LIRR_PREFIX, TripFeed, merge, parse_lirr_feed, parse_trip_feed
 
 log = logging.getLogger(__name__)
 
@@ -37,6 +37,16 @@ FEED_FOR_ROUTE: dict[str, str] = {
     "L": "nyct%2Fgtfs-l",
     "SI": "nyct%2Fgtfs-si",
 }
+
+
+LIRR_FEED = "lirr%2Fgtfs-lirr"  # all branches in one feed
+
+
+def feed_for(route: str) -> str | None:
+    """The real-time feed that carries a route: a subway line group, or the LIRR's."""
+    if route.startswith(LIRR_PREFIX):
+        return LIRR_FEED
+    return FEED_FOR_ROUTE.get(route)
 
 
 @dataclass
@@ -83,9 +93,10 @@ class MtaClient:
     async def trips(self, routes: set[str]) -> TripFeed:
         """Arrivals for the given routes. A feed that fails is logged and skipped so one bad
         line group does not hide the others."""
-        feeds = sorted({FEED_FOR_ROUTE[r] for r in routes if r in FEED_FOR_ROUTE})
+        feeds = sorted({f for r in routes if (f := feed_for(r))})
         results = await asyncio.gather(
-            *(self._cached(f, BASE + f, parse_trip_feed) for f in feeds), return_exceptions=True
+            *(self._cached(f, BASE + f, parse_lirr_feed if f == LIRR_FEED else parse_trip_feed) for f in feeds),
+            return_exceptions=True,
         )
         ok: list[TripFeed] = []
         failed_feeds: set[str] = set()
@@ -95,5 +106,5 @@ class MtaClient:
                 failed_feeds.add(name)
             else:
                 ok.append(res)
-        unavailable = {r for r in routes if FEED_FOR_ROUTE.get(r) in failed_feeds or r not in FEED_FOR_ROUTE}
+        unavailable = {r for r in routes if feed_for(r) in failed_feeds or feed_for(r) is None}
         return merge(ok, unavailable)

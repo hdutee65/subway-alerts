@@ -150,9 +150,7 @@ interface TrainMap {
   getSource(id: string): unknown;
 }
 function followTrains(m: TrainMap, option: PlanOption, overlay: HTMLElement): void {
-  const routes = [
-    ...new Set(option.steps.filter((s) => s.kind === "ride" && s.mode !== "lirr" && s.route).map((s) => s.route ?? "")),
-  ];
+  const routes = [...new Set(option.steps.filter((s) => s.kind === "ride" && s.route).map((s) => s.route ?? ""))];
   if (!routes.length) return;
   const empty = { type: "FeatureCollection", features: [] };
   m.addSource("trains", { type: "geojson", data: empty });

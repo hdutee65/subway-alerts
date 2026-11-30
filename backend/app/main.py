@@ -418,7 +418,7 @@ def create_app(
                 if trains:
                     wait_s, live = trains[0].time - now - elapsed, True
                 elif net.is_rail(step.route):
-                    # No live LIRR feed here yet: the next trains from the timetable.
+                    # No live data for this LIRR train: the next trains from the timetable.
                     at = datetime.fromtimestamp(now + elapsed, NYC)
                     upcoming = [
                         (elapsed + s) // 60 for s in net.departures(step.stops[0], step.route, step.direction, at)
@@ -468,7 +468,7 @@ def create_app(
     ) -> schemas.DeparturesOut:
         """Departure boards: the next trains of every line and direction at a station (and
         the rest of its complex), or at the stations within a walk of a point. The subway
-        comes from live arrivals; the LIRR from its timetable."""
+        and the LIRR come from live arrivals; the LIRR falls back to its timetable."""
         now = int(datetime.now(NYC).timestamp())
         walks: dict[str, int | None] = {}
         if station:
@@ -484,7 +484,7 @@ def create_app(
             walks = {sid: max(1, round(walk_seconds(d) / 60)) for d, sid in near[:DEPARTURES_MAX_STATIONS]}
         else:
             raise HTTPException(422, "Pick a station or share your location")
-        routes = {r for sid in walks for r in net.stations[sid]["routes"] if not net.is_rail(r)}
+        routes = {r for sid in walks for r in net.stations[sid]["routes"]}
         trips = await client.trips(routes) if routes else None
         by_stop = trips.by_stop() if trips else {}
         at = datetime.fromtimestamp(now, NYC)
@@ -495,10 +495,10 @@ def create_app(
             for route in info["routes"]:
                 rail = net.is_rail(route)
                 for direction in ("N", "S"):
-                    if rail:
+                    minutes = next_trains(by_stop, sid, [route], now).get((route, direction), [])
+                    live = bool(minutes)
+                    if rail and not minutes:  # no live LIRR data: the timetable
                         minutes = [s // 60 for s in net.departures(sid, route, direction, at)]
-                    else:
-                        minutes = next_trains(by_stop, sid, [route], now).get((route, direction), [])
                     terminal = planner.terminal(route, direction, sid)
                     if not minutes or terminal == sid:
                         continue
@@ -512,7 +512,7 @@ def create_app(
                             color=meta.get("color"),
                             text_color=meta.get("text_color"),
                             minutes=minutes,
-                            live=not rail,
+                            live=live,
                         )
                     )
             boards.sort(key=lambda b: b.minutes[0])
@@ -527,12 +527,12 @@ def create_app(
     @app.get("/api/trains", response_model=schemas.TrainsOut)
     async def trains(
         client: MtaDep,
-        routes: Annotated[str, Query(max_length=60, description="comma-separated subway routes")],
+        routes: Annotated[str, Query(max_length=60, description="comma-separated subway or LIRR routes")],
     ) -> schemas.TrainsOut:
         """Where each train on these lines is now, estimated from its next predicted stop."""
-        wanted = {r for r in routes.split(",") if r in net.routes and not net.is_rail(r)}
+        wanted = {r for r in routes.split(",") if r in net.routes}
         if not wanted:
-            raise HTTPException(422, "Pick at least one subway line")
+            raise HTTPException(422, "Pick at least one subway or LIRR line")
         now = int(datetime.now(NYC).timestamp())
         feed = await client.trips(wanted)
         found = train_positions(feed.arrivals, now, prev, coords, wanted)

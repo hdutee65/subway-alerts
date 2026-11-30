@@ -1040,11 +1040,12 @@ function tripMap(plan: PlanResponse, option: PlanOption, origin: TripEnd, destin
         step.mode === "lirr"
           ? h(
               "span",
-              { class: "muted small" },
+              { class: step.live ? "tm-live" : "muted small" },
+              step.live ? h("span", { class: "live-dot", "aria-hidden": "true" }) : null,
               step.next_trains.length
-                ? `Timetable · trains at ${step.next_trains.map((m) => clockTime(plan.generated_at + m * 60)).join(", ")}`
+                ? `${step.live ? "Live" : "Timetable"} · trains at ${step.next_trains.map((m) => clockTime(plan.generated_at + m * 60)).join(", ")}`
                 : "Timetable train",
-              " · LIRR fares are separate from the subway",
+              h("span", { class: "muted small" }, " · LIRR fares are separate from the subway"),
             )
           : step.live && step.next_trains.length
             ? h(

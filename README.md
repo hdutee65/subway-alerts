@@ -17,7 +17,7 @@ Pick your train, where you get on and off, and when you ride (for example, the F
 - **Start from where you are.** Tap the location button and the search starts from every station within walking distance at once (multi-source Dijkstra), so a farther station on a faster line can win. Your position is used for that one search and never stored.
 - **Walking guide.** A small map of you, the station and nearby stations, which turns with your phone's compass, plus turn hints, distance, a progress bar, and whether you'll make the train. Transfers open into step-by-step directions.
 - **Go from anywhere to anywhere.** Type an address or a place ("Barclays Center", "350 5th Ave", "Elmont"), not just a station. Stations are suggested first; addresses come from NYC GeoSearch and landmarks from OpenStreetMap (Photon), through the API so results are cached. The trip walks from the place to the best nearby station and from the last station to the door, and the search counts both walks.
-- **Subway plus the LIRR.** Long Island Rail Road branches are part of the same route search, so a trip from Elmont or anywhere in Nassau rides the LIRR into Jamaica, Penn Station, Grand Central or Atlantic Terminal and changes to the subway there. LIRR waits come from the real timetable (the next train when you reach the platform), not an average. Where no station is close, the search widens instead of giving up and says when the walk is long.
+- **Subway plus the LIRR.** Long Island Rail Road branches are part of the same route search, so a trip from Elmont or anywhere in Nassau rides the LIRR into Jamaica, Penn Station, Grand Central or Atlantic Terminal and changes to the subway there. LIRR waits come from the LIRR's live feed when it has the train, and otherwise the real timetable (the next train when you reach the platform), not an average. Where no station is close, the search widens instead of giving up and says when the walk is long.
 - **Choices, and arrive by.** Up to three routes, each tagged with what it's best at (fastest, no/fewer transfers, less walking). Pick a time to leave at, or a time to *arrive by*, and the app works out when to leave.
 - **Street map.** The whole trip full screen on a real map (MapLibre GL + OpenStreetMap tiles from OpenFreeMap): each train in its line color through every stop, walks dotted, your position live. The map library loads only when you open it.
 - **GO mode.** Start a trip and get one big instruction at a time: walk to the station, board, "3 stops to go", "get off at the next stop", with a buzz and a notification one stop before yours. Underground there's no GPS, so stops are counted from the timetable; a GPS fix at a later station moves it forward.
@@ -86,7 +86,7 @@ flowchart LR
 | Feeds | `gtfs-realtime-bindings` (protobuf), Pydantic for the alerts JSON | Feed format changes fail loudly in one place |
 | Push | Web Push + VAPID via `pywebpush` | Free, works on Android, desktop and iOS 16.4+ |
 | Frontend | Vite + TypeScript (strict), no framework, ~8 KB gzipped JS | Small enough to read in one sitting; fast on a phone on a subway platform |
-| Quality | ruff, mypy `--strict`, pytest (135 tests), Vitest, Playwright (mobile + desktop), CodeQL, Dependabot | |
+| Quality | ruff, mypy `--strict`, pytest (137 tests), Vitest, Playwright (mobile + desktop), CodeQL, Dependabot | |
 | Hosting | Vercel (API, free Hobby plan), Neon (Postgres, free), GitHub Pages (PWA) | $0/month, no credit card |
 
 ## Run it locally

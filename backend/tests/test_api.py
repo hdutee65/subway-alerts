@@ -73,6 +73,8 @@ def mta_transport(fail: bool = False) -> httpx.MockTransport:
             return httpx.Response(200, content=(FIXTURES / "nyct_ene_equipments.json").read_bytes())
         if "nyct_ene" in url:
             return httpx.Response(200, content=(FIXTURES / "nyct_ene.json").read_bytes())
+        if "gtfs-lirr" in url:
+            return httpx.Response(200, content=(FIXTURES / "gtfs-lirr.pb").read_bytes())
         if "gtfs-l" in url:
             return httpx.Response(200, content=(FIXTURES / "gtfs-l.pb").read_bytes())
         return httpx.Response(500)  # feeds we have no recording for
@@ -420,7 +422,8 @@ def test_departures_near_a_point_and_at_a_station(api: tuple[TestClient, FakePus
     jamaica = client.get("/api/departures", params={"station": "LI102"}).json()
     assert [s["id"] for s in jamaica["stations"]] == ["LI102"]
     for board in jamaica["stations"][0]["boards"]:
-        assert board["mode"] == "lirr" and not board["live"] and board["minutes"]
+        # Live from the recorded feed while it's fresh, the timetable once it's old.
+        assert board["mode"] == "lirr" and board["minutes"]
     assert client.get("/api/departures", params={"station": "NOPE"}).status_code == 404
     assert client.get("/api/departures").status_code == 422
 
@@ -428,7 +431,7 @@ def test_departures_near_a_point_and_at_a_station(api: tuple[TestClient, FakePus
 def test_trains_needs_a_subway_line(api: tuple[TestClient, FakePusher]) -> None:
     client, _ = api
     assert client.get("/api/trains", params={"routes": "L"}).json()["trains"] is not None
-    assert client.get("/api/trains", params={"routes": "LI2,NOPE"}).status_code == 422
+    assert client.get("/api/trains", params={"routes": "NOPE"}).status_code == 422
 
 
 def test_walks_from_and_to_points_use_the_nearest_entrance(tmp_path: Path) -> None:

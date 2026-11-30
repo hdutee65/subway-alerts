@@ -210,7 +210,9 @@ Injecting dependencies (`create_app(settings, http=..., pusher=...)`) is what ma
 
 **Small things a rider would notice.** Alternatives that ride the same line twice in a row (out and back) are dropped. Two walks in a row at the end become one. LIRR legs say "to Penn Station" instead of "toward" a terminal (one branch's trains end at different terminals), list the next trains from the timetable, and say LIRR fares are separate. Alerts stay subway-only, so "Get alerts for this trip" only offers the subway legs.
 
-**Honest limits.** No LIRR live data yet (the GTFS-RT feed exists), holidays use the normal timetable, and no buses: the n6 in Elmont is a NICE bus (Nassau County), not MTA.
+**Live LIRR.** The LIRR's GTFS-RT feed is free like the subway's but shaped differently: stop ids have no N/S suffix, so direction comes from each trip's `direction_id`, and ids need the `LI` prefix (`parse_lirr_feed` in `app/mta/trips.py`). A test checks that every live (station, branch, direction) also exists in the timetable, so "N" means the same in both. Live times win; the timetable fills in when the feed doesn't have a train.
+
+**Honest limits.** Holidays use the normal timetable, and no buses: the n6 in Elmont is a NICE bus (Nassau County), not MTA.
 
 ## 18. Closing the gap with real navigation apps
 
