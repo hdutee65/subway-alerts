@@ -199,6 +199,27 @@ test("plans a trip for later", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Now" })).toHaveAttribute("aria-pressed", "false");
 });
 
+test("tap a stop on the map to plan from it, and refresh a trip", async ({ page }) => {
+  await mockApi(page);
+  await page.goto("./#plan");
+  await page.getByLabel("From", { exact: true }).fill("Bedford Av (L)");
+  await page.getByLabel("To", { exact: true }).fill("Grand Central-42 St (4 5 6)");
+  await page.getByRole("button", { name: "Find the fastest route" }).click();
+
+  const stop = page.locator(".trip-map .tm-mid:not([hidden]) .stop-btn").first();
+  const name = (await stop.innerText()).trim();
+  await stop.click();
+  const sheet = page.getByRole("dialog", { name });
+  await expect(sheet).toBeVisible();
+  await sheet.getByRole("button", { name: "Start here" }).click();
+  await expect(sheet).toBeHidden();
+  await expect(page.getByLabel("From", { exact: true })).toHaveValue(new RegExp(`^${name}`));
+
+  const plans = page.waitForRequest((r) => r.url().includes("/api/plan"));
+  await page.getByRole("button", { name: "Refresh this trip" }).click();
+  await plans;
+});
+
 test("suggests stations as you type", async ({ page }) => {
   await mockApi(page);
   await page.goto("./#plan");

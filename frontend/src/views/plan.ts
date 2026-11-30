@@ -8,7 +8,7 @@ import {
   type TripEnd,
   api,
 } from "../api";
-import { bullet, routeColor, routeLabel, setRoutes } from "../bullets";
+import { bullet, isLirr, routeColor, routeLabel, routeName, setRoutes } from "../bullets";
 import { clear, h, toast } from "../dom";
 import { clockTime, minutesLabel, stationLabels } from "../format";
 import { haptic } from "../native";
@@ -327,14 +327,16 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
   clear(formBox);
   formBox.append(form);
 
+  let latest = 0; // only the newest search may draw results (a remembered trip can still be loading)
   const search = async (origin: TripEnd, toId: TripEnd) => {
+    const mine = ++latest;
     error.textContent = "";
     clear(results);
     results.append(loading("Finding the fastest route…"));
     go.disabled = true;
     try {
       const plan = await findRoute(origin, toId, leaveTime());
-      if (signal.aborted) return;
+      if (signal.aborted || mine !== latest) return;
       if (typeof origin === "string" && typeof toId === "string") {
         remember(origin, toId);
         history.replaceState(null, "", `#plan?${new URLSearchParams({ from: origin, to: toId }).toString()}`);
@@ -347,11 +349,30 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
       const toPlace = keep(toId, plan.to_name);
       for (const place of [fromPlace, toPlace]) if (place) addRecent(place);
       drawQuick();
+      const tools = h(
+        "div",
+        { class: "fav-bar" },
+        h(
+          "button",
+          {
+            type: "button",
+            class: "chip",
+            "aria-label": "Refresh this trip",
+            onclick: () => {
+              haptic();
+              void search(origin, toId);
+            },
+          },
+          h("span", { "aria-hidden": "true" }, "↻"),
+          `Updated ${clockTime(Math.floor(Date.now() / 1000))}`,
+        ),
+      );
+      results.append(tools);
       if (toPlace) results.append(favoriteBar(toPlace, drawQuick));
       results.append(planView(plan, origin, toId));
       haptic("success");
     } catch (err) {
-      if (signal.aborted) return;
+      if (signal.aborted || mine !== latest) return;
       clear(results);
       results.append(problem(err, () => void search(origin, toId)));
     } finally {
@@ -412,6 +433,59 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
       to.blur();
       void search(fromEnd, toEnd);
     })();
+  });
+
+  // Tap a stop on the route map: lines there, and plan from or to it.
+  results.addEventListener("stop-pick", (e) => {
+    const stop = (e as CustomEvent<PlanStop>).detail;
+    const label = labelOf.get(stop.id) ?? stop.name;
+    const use = (input: HTMLInputElement) => {
+      close();
+      input.value = label;
+      (input === from ? fromSuggest : toSuggest).setPlace(null);
+      if (input === from) here = null;
+      haptic();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      if (from.value.trim() && to.value.trim()) form.requestSubmit();
+      else (input === from ? to : from).focus();
+    };
+    const lines = data.stations[stop.id]?.routes ?? [];
+    const sheet = h(
+      "div",
+      { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": stop.name },
+      h("strong", { class: "sheet-title" }, stop.name),
+      lines.length
+        ? h(
+            "div",
+            { class: "sheet-lines" },
+            lines.filter((r) => !isLirr(r)).map((r) => bullet(r, "md")),
+            // One LIRR pill, then the branches by name.
+            lines.some(isLirr)
+              ? [
+                  bullet(lines.find(isLirr) ?? "", "md"),
+                  h("span", { class: "muted small" }, lines.filter(isLirr).map(routeName).join(", ")),
+                ]
+              : null,
+          )
+        : null,
+      h(
+        "div",
+        { class: "sheet-actions" },
+        h("button", { type: "button", class: "btn btn-ghost", onclick: () => use(from) }, "Start here"),
+        h("button", { type: "button", class: "btn btn-primary", onclick: () => use(to) }, "Go here"),
+      ),
+    );
+    const backdrop = h("div", { class: "sheet-backdrop", onclick: () => close() }, sheet);
+    sheet.addEventListener("click", (ev) => ev.stopPropagation());
+    const onKey = (ev: KeyboardEvent) => ev.key === "Escape" && close();
+    const close = () => {
+      backdrop.remove();
+      document.removeEventListener("keydown", onKey);
+    };
+    document.addEventListener("keydown", onKey);
+    document.body.append(backdrop);
+    sheet.querySelector<HTMLButtonElement>(".btn-primary")?.focus();
+    haptic();
   });
 
   drawQuick();
@@ -748,7 +822,7 @@ function tripMap(plan: PlanResponse, option: PlanOption, origin: TripEnd, destin
       row(
         `tm-stop tm-board${isFirst ? " tm-origin" : ""}`,
         departs,
-        sign(stops[0]?.name ?? "", isFirst),
+        stopButton(stops[0], sign(stops[0]?.name ?? "", isFirst)),
         h(
           "span",
           { class: "tm-instruction" },
@@ -803,7 +877,7 @@ function tripMap(plan: PlanResponse, option: PlanOption, origin: TripEnd, destin
 
     const middle = stops.slice(1, -1);
     const midRows = middle.map((s, i) =>
-      row("tm-mid", times[i + 1] ?? null, h("span", { class: "tm-mid-name" }, s.name)),
+      row("tm-mid", times[i + 1] ?? null, stopButton(s, h("span", { class: "tm-mid-name" }, s.name))),
     );
     if (midRows.length > MAX_VISIBLE_STOPS) {
       const hidden = midRows.slice(2, -1);
@@ -832,7 +906,7 @@ function tripMap(plan: PlanResponse, option: PlanOption, origin: TripEnd, destin
       row(
         `tm-stop tm-alight${isEnd ? " tm-destination" : ""}`,
         arrives,
-        sign(stops[stops.length - 1]?.name ?? "", isLast),
+        stopButton(stops[stops.length - 1], sign(stops[stops.length - 1]?.name ?? "", isLast)),
         h(
           "span",
           { class: "tm-instruction" },
@@ -986,6 +1060,22 @@ function row(kind: string, time: number | null, ...body: (HTMLElement | null)[])
 }
 
 /** Station names at the ends of the trip look like the black signs in NYC stations. */
+/** A stop on the map you can tap: the plan screen opens a sheet for it (see "stop-pick"). */
+function stopButton(stop: PlanStop | undefined, label: HTMLElement): HTMLElement {
+  if (!stop?.id) return label;
+  return h(
+    "button",
+    {
+      type: "button",
+      class: "stop-btn",
+      "aria-label": `${stop.name}: plan from or to here`,
+      onclick: (e: Event) =>
+        e.currentTarget?.dispatchEvent(new CustomEvent("stop-pick", { bubbles: true, detail: stop })),
+    },
+    label,
+  );
+}
+
 function sign(name: string, big: boolean): HTMLElement {
   return h("strong", { class: big ? "tm-sign" : "tm-name" }, name);
 }

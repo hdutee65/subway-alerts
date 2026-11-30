@@ -597,3 +597,33 @@ dialog.sheet::backdrop { background: rgb(0 0 0 / 0.45); }
   font-size: 0.9rem;
 }
 .leave-at.leave-set { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+
+/* Tappable stops and the stop sheet */
+.stop-btn { all: unset; cursor: pointer; border-radius: 8px; display: inline-block; }
+.stop-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.stop-btn:active { opacity: 0.7; }
+.sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgb(0 0 0 / 0.45);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  animation: fade-in 0.15s ease-out;
+}
+.sheet {
+  width: min(560px, 100%);
+  background: var(--surface);
+  border-radius: 20px 20px 0 0;
+  padding: 20px 16px calc(20px + env(safe-area-inset-bottom));
+  display: grid;
+  gap: 14px;
+  animation: slide-up 0.2s ease-out;
+}
+.sheet-title { font-size: 1.25rem; }
+.sheet-lines { display: flex; flex-wrap: wrap; gap: 6px; }
+.sheet-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+@keyframes slide-up { from { transform: translateY(100%); } to { transform: none; } }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .sheet, .sheet-backdrop { animation: none; } }
