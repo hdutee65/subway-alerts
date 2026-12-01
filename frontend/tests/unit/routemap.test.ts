@@ -130,3 +130,44 @@ describe("tracing the route in", () => {
     expect(traced(lines, 1)).toEqual(lines);
   });
 });
+
+describe("flying along the trip", () => {
+  it("knows where you are, on which line, heading which way", async () => {
+    const { pathSampler, turnToward } = await import("../../src/views/routemap");
+    const sample = pathSampler({
+      type: "FeatureCollection",
+      features: [
+        {
+          type: "Feature",
+          properties: { kind: "ride", color: "#ff0000" },
+          geometry: {
+            type: "LineString",
+            coordinates: [
+              [0, 0],
+              [0, 1],
+            ],
+          },
+        },
+        {
+          type: "Feature",
+          properties: { kind: "ride", color: "#00ff00" },
+          geometry: {
+            type: "LineString",
+            coordinates: [
+              [0, 1],
+              [1, 1],
+            ],
+          },
+        },
+      ],
+    });
+    const start = sample(0);
+    expect(start.color).toBe("#ff0000");
+    expect(Math.round(start.heading)).toBe(0); // north
+    const later = sample(0.9);
+    expect(later.color).toBe("#00ff00");
+    expect(Math.round(later.heading)).toBe(90); // east
+    expect(sample(1).at).toEqual([1, 1]);
+    expect(turnToward(350, 10, 0.5)).toBeCloseTo(0); // the short way round
+  });
+});

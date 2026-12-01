@@ -673,7 +673,18 @@ dialog.sheet::backdrop { background: rgb(0 0 0 / 0.45); }
 .map-card-min small { font-size: 0.95rem; font-weight: 700; }
 .map-card-arrive { font-weight: 600; opacity: 0.8; }
 .map-card-lines { display: flex; align-items: center; gap: 4px; margin-top: 10px; flex-wrap: wrap; }
-.map-card .map-overview { margin-left: auto; background: transparent; color: inherit; border-color: currentColor; opacity: 0.85; }
+.map-card-actions { margin-left: auto; display: flex; gap: 6px; }
+.map-card .map-overview, .map-card .map-fly {
+  background: transparent; color: inherit; border-color: currentColor; opacity: 0.85; min-height: 36px;
+}
+.map-card .map-fly { border-color: #2f80ff; color: #2f80ff; opacity: 1; font-weight: 700; }
+.route-map-dark .map-card .map-fly { color: #7fb2ff; border-color: #7fb2ff; }
+/* The puck riding the route in a fly-through, glowing in the color of the line it's on. */
+.map-puck {
+  --puck: #2f80ff;
+  width: 20px; height: 20px; border-radius: 50%; background: var(--puck); border: 3px solid #fff;
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--puck) 35%, transparent), 0 0 24px 6px var(--puck);
+}
 @keyframes map-card-in { from { transform: translateY(30px); opacity: 0; } }
 
 /* Where you start: a dot that breathes. */
@@ -783,5 +794,21 @@ button.board-station { text-decoration: underline; text-decoration-color: var(--
 
 /* One row under the boxes: when (folded) and Go. */
 .plan-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }
-.go-btn { min-width: 96px; padding-inline: 24px; }
+.go-btn { min-width: 72px; padding-inline: 20px; }
+.plan-actions-left { display: flex; gap: 6px; min-width: 0; }
+.plan-actions-left .chip { padding-inline: 10px; white-space: nowrap; }
 .leave-row[hidden] { display: none; }
+
+/* A tapped place: a glass card with "Go here". */
+.place-pop .maplibregl-popup-content {
+  padding: 12px 14px; border-radius: 16px; display: block;
+  background: rgb(255 255 255 / 0.75); color: #10151b;
+  -webkit-backdrop-filter: blur(16px) saturate(170%); backdrop-filter: blur(16px) saturate(170%);
+  box-shadow: 0 10px 30px rgb(15 23 42 / 0.25);
+}
+.route-map-dark .place-pop .maplibregl-popup-content { background: rgb(16 22 30 / 0.72); color: #f2f5f8; }
+.place-pop .maplibregl-popup-tip { display: none; }
+.place-name { display: block; font-size: 1rem; }
+.place-kind { display: block; opacity: 0.7; margin: 2px 0 10px; }
+.place-go { width: 100%; min-height: 40px; }
+.explore-card { display: flex; flex-direction: column; gap: 2px; }

@@ -311,8 +311,51 @@ function viaStops(option: PlanOption): { type: "FeatureCollection"; features: Fe
 
 const DRAW_MS = 1400;
 
+/** The whole trip as one path, for flying along it: where you are at share `f` (0..1) of
+ * the way, the color of the line you're on there, and which way you're heading
+ * (degrees clockwise from north). */
+export function pathSampler(
+  lines: RouteGeometry["lines"],
+): (f: number) => { at: Position; color: string; heading: number } {
+  const segs: { a: Position; b: Position; d: number; color: string }[] = [];
+  for (const x of lines.features) {
+    if (x.geometry.type !== "LineString") continue;
+    const c = x.geometry.coordinates;
+    const color = String(x.properties.color ?? "#2f80ff");
+    for (let i = 1; i < c.length; i++) {
+      const a = c[i - 1] as Position;
+      const b = c[i] as Position;
+      const d = Math.hypot(b[0] - a[0], (b[1] - a[1]) * 1.32);
+      if (d > 0) segs.push({ a, b, d, color });
+    }
+  }
+  const total = segs.reduce((n, s) => n + s.d, 0);
+  return (f: number) => {
+    let left = total * Math.max(0, Math.min(1, f));
+    for (const s of segs) {
+      if (left <= s.d || s === segs[segs.length - 1]) {
+        const k = Math.min(1, left / s.d);
+        const at: Position = [s.a[0] + (s.b[0] - s.a[0]) * k, s.a[1] + (s.b[1] - s.a[1]) * k];
+        const east = (s.b[0] - s.a[0]) * Math.cos((s.a[1] * Math.PI) / 180);
+        const heading = ((Math.atan2(east, s.b[1] - s.a[1]) * 180) / Math.PI + 360) % 360;
+        return { at, color: s.color, heading };
+      }
+      left -= s.d;
+    }
+    return { at: [0, 0], color: "#2f80ff", heading: 0 };
+  };
+}
+
+/** Turn from one heading toward another by `k` of the way, the short way round. */
+export function turnToward(from: number, to: number, k: number): number {
+  const diff = ((to - from + 540) % 360) - 180;
+  return (from + diff * k + 360) % 360;
+}
+
 /** The glass card at the bottom: how long, when you arrive, which lines. */
-function tripCard(option: PlanOption, onOverview: () => void): HTMLElement {
+function tripCard(option: PlanOption, onOverview: () => void, onFly: (btn: HTMLButtonElement) => void): HTMLElement {
+  const fly = h("button", { type: "button", class: "chip map-fly" }, "▶ Fly through") as HTMLButtonElement;
+  fly.addEventListener("click", () => onFly(fly));
   const rides = option.steps.filter((s) => s.kind === "ride");
   return h(
     "div",
@@ -327,13 +370,232 @@ function tripCard(option: PlanOption, onOverview: () => void): HTMLElement {
       "div",
       { class: "map-card-lines" },
       rides.flatMap((r, i) => [i ? h("span", { class: "chev" }, "›") : null, bullet(r.route ?? "", "md")]),
-      h("button", { type: "button", class: "chip map-overview", onclick: onOverview }, "⤢ Whole trip"),
+      h(
+        "span",
+        { class: "map-card-actions" },
+        fly,
+        h("button", { type: "button", class: "chip map-overview", onclick: onOverview }, "⤢ Whole trip"),
+      ),
     ),
   );
 }
 
+/** A place picked on the map to go to. */
+export interface PickedPlace {
+  name: string;
+  lat: number;
+  lon: number;
+}
+export type GoHere = (place: PickedPlace) => void;
+
+type MapLib = typeof import("maplibre-gl");
+type MapInstance = InstanceType<MapLib["Map"]>;
+
+async function loadMapLibrary(): Promise<MapLib> {
+  const [maplibre, worker] = await Promise.all([
+    import("maplibre-gl"),
+    // MapLibre parses tiles in a web worker; ship its file as is and say where it is
+    // (its own guess at the URL breaks once Vite bundles the library).
+    import("maplibre-gl/dist/maplibre-gl-worker.mjs?url"),
+    import("maplibre-gl/dist/maplibre-gl.css"),
+  ]);
+  maplibre.setWorkerUrl(worker.default);
+  return maplibre;
+}
+
+// Places on the map, colored by kind: parks green, sights pink, sports amber, food orange.
+const PLACE_COLOR = [
+  "match",
+  ["get", "class"],
+  ["park", "garden"],
+  "#4ade80",
+  ["attraction", "museum", "art_gallery", "monument", "castle", "theatre", "cinema", "music", "zoo", "aquarium"],
+  "#f472b6",
+  ["stadium", "sports", "pitch", "swimming_pool", "golf", "ice_rink"],
+  "#fbbf24",
+  ["restaurant", "fast_food", "cafe", "bar", "beer", "ice_cream", "bakery"],
+  "#fb923c",
+  ["shop", "grocery", "clothing_store", "department_store", "mall"],
+  "#a78bfa",
+  "#60a5fa",
+] as const;
+const LANDMARKS = [
+  "park",
+  "garden",
+  "attraction",
+  "museum",
+  "art_gallery",
+  "monument",
+  "castle",
+  "theatre",
+  "cinema",
+  "music",
+  "zoo",
+  "aquarium",
+  "stadium",
+  "sports",
+  "pitch",
+  "swimming_pool",
+  "golf",
+  "ice_rink",
+  "college",
+  "school",
+  "library",
+  "place_of_worship",
+  "railway",
+  "ferry_terminal",
+  "mall",
+  "department_store",
+  "town_hall",
+  "playground",
+];
+const FOOD = ["restaurant", "fast_food", "cafe", "bar", "beer", "ice_cream", "bakery"];
+// ("hospital" is left out: OpenMapTiles files every doctor's office and clinic under it.)
+// The bigger the place (a lower OpenMapTiles "rank"), the sooner it shows as you zoom in.
+const PLACE_TIERS: [string, number, number, number][] = [
+  ["places-1", 0, 7, 14],
+  ["places-2", 7, 20, 15.5],
+  ["places-3", 20, 1000, 16.5],
+];
+const placeLabel = (kind: unknown) =>
+  String(kind ?? "")
+    .replace(/_/g, " ")
+    .replace(/^./, (c) => c.toUpperCase());
+
+/**
+ * The look shared by every map: 3D buildings shaded by height, a quieter base map, and the
+ * places around (parks, sights, stadiums, food...) that you can tap to go there.
+ */
+function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere): void {
+  // Labels stay on top of everything we add.
+  const firstLabel = m.getStyle().layers.find((l) => l.type === "symbol")?.id;
+
+  // 3D buildings, rising as you zoom in. Taller ones catch more light.
+  if (m.getLayer("building")) {
+    m.setLayoutProperty("building", "visibility", "none");
+    m.addLayer(
+      {
+        id: "building-3d",
+        type: "fill-extrusion",
+        source: "openmaptiles",
+        "source-layer": "building",
+        minzoom: 13,
+        paint: {
+          "fill-extrusion-color": [
+            "interpolate",
+            ["linear"],
+            ["coalesce", ["get", "render_height"], 0],
+            0,
+            dark ? "#1b2433" : "#d9dee5",
+            60,
+            dark ? "#2a3850" : "#c9d1db",
+            200,
+            dark ? "#3d5276" : "#b4c0ce",
+          ],
+          "fill-extrusion-height": [
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            13,
+            0,
+            15,
+            ["coalesce", ["get", "render_height"], 10],
+          ],
+          "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
+          "fill-extrusion-opacity": dark ? 0.85 : 0.7,
+        },
+      },
+      firstLabel,
+    );
+  }
+  // Quieter base map: the trip and the places are the stars. Roads and rail fade back.
+  for (const layer of m.getStyle().layers) {
+    if (layer.type !== "line" || !/^(highway|railway|road)/.test(layer.id)) continue;
+    m.setPaintProperty(layer.id, "line-opacity", dark ? 0.45 : 0.6);
+  }
+
+  const layers: string[] = [];
+  for (const [id, from, to, minzoom] of PLACE_TIERS) {
+    const filter = [
+      "all",
+      ["has", "name"],
+      // Landmarks only (not every clinic and shop); food once you're zoomed in close.
+      ["in", ["get", "class"], ["literal", id === "places-3" ? [...LANDMARKS, ...FOOD] : LANDMARKS]],
+      [">=", ["coalesce", ["get", "rank"], 100], from],
+      ["<", ["coalesce", ["get", "rank"], 100], to],
+    ] as FilterSpecification;
+    m.addLayer({
+      id: `${id}-dot`,
+      type: "circle",
+      source: "openmaptiles",
+      "source-layer": "poi",
+      minzoom,
+      filter,
+      paint: {
+        "circle-radius": 5,
+        "circle-color": PLACE_COLOR as unknown as string,
+        "circle-stroke-width": 1.5,
+        "circle-stroke-color": dark ? "#0b0f14" : "#ffffff",
+      },
+    });
+    m.addLayer({
+      id,
+      type: "symbol",
+      source: "openmaptiles",
+      "source-layer": "poi",
+      minzoom,
+      filter,
+      layout: {
+        "text-field": ["get", "name"],
+        "text-font": ["Noto Sans Regular"],
+        "text-size": 12,
+        "text-offset": [0, 0.9],
+        "text-anchor": "top",
+        "text-max-width": 8,
+      },
+      paint: {
+        "text-color": PLACE_COLOR as unknown as string,
+        "text-halo-color": dark ? "#0b0f14" : "#ffffff",
+        "text-halo-width": 1.5,
+      },
+    });
+    layers.push(id, `${id}-dot`);
+  }
+  if (!onGo) return;
+  let popup: InstanceType<MapLib["Popup"]> | null = null;
+  m.on("click", layers, (e) => {
+    const f = e.features?.[0];
+    if (!f || f.geometry.type !== "Point") return;
+    const [lon, lat] = f.geometry.coordinates as Position;
+    const name = String(f.properties?.name ?? "This place");
+    const kind = placeLabel(f.properties?.subclass ?? f.properties?.class);
+    popup?.remove();
+    const go = h("button", { type: "button", class: "btn btn-primary place-go" }, "Go here →");
+    go.addEventListener("click", () => {
+      popup?.remove();
+      onGo({ name, lat, lon });
+    });
+    popup = new maplibre.Popup({ closeButton: false, offset: 14, className: "place-pop", maxWidth: "260px" })
+      .setLngLat([lon, lat])
+      .setDOMContent(
+        h("div", {}, h("strong", { class: "place-name" }, name), h("small", { class: "place-kind" }, kind), go),
+      )
+      .addTo(m);
+    m.easeTo({ center: [lon, lat], duration: 600 });
+  });
+  for (const id of layers) {
+    m.on("mouseenter", id, () => (m.getCanvas().style.cursor = "pointer"));
+    m.on("mouseleave", id, () => (m.getCanvas().style.cursor = ""));
+  }
+}
+
 /** Open the trip full screen on a street map. Closes with the button, Escape, or Back. */
-export async function openRouteMap(option: PlanOption, origin: TripEnd, destination: TripEnd): Promise<void> {
+export async function openRouteMap(
+  option: PlanOption,
+  origin: TripEnd,
+  destination: TripEnd,
+  onGo?: GoHere,
+): Promise<void> {
   const geo = routeGeometry(option, origin, destination);
   const dark = prefersDark();
   const still = lessMotion();
@@ -341,6 +603,7 @@ export async function openRouteMap(option: PlanOption, origin: TripEnd, destinat
   const status = h("p", { class: "route-map-status glass", role: "status" }, "Loading the map…");
   const closeBtn = h("button", { type: "button", class: "route-map-close glass", "aria-label": "Close map" }, "✕");
   let overview = () => undefined as void;
+  let flyThrough: (btn: HTMLButtonElement) => void = () => undefined;
   const overlay = h(
     "div",
     {
@@ -352,7 +615,11 @@ export async function openRouteMap(option: PlanOption, origin: TripEnd, destinat
     canvas,
     status,
     closeBtn,
-    tripCard(option, () => overview()),
+    tripCard(
+      option,
+      () => overview(),
+      (btn) => flyThrough(btn),
+    ),
   );
   document.body.append(overlay);
   closeBtn.focus();
@@ -368,14 +635,7 @@ export async function openRouteMap(option: PlanOption, origin: TripEnd, destinat
   document.addEventListener("keydown", onKey);
 
   try {
-    const [maplibre, worker] = await Promise.all([
-      import("maplibre-gl"),
-      // MapLibre parses tiles in a web worker; ship its file as is and say where it is
-      // (its own guess at the URL breaks once Vite bundles the library).
-      import("maplibre-gl/dist/maplibre-gl-worker.mjs?url"),
-      import("maplibre-gl/dist/maplibre-gl.css"),
-    ]);
-    maplibre.setWorkerUrl(worker.default);
+    const maplibre = await loadMapLibrary();
     if (!overlay.isConnected) return; // closed while loading
     const [[w, s], [e, n]] = geo.bounds;
     const m = new maplibre.Map({
@@ -398,6 +658,58 @@ export async function openRouteMap(option: PlanOption, origin: TripEnd, destinat
       const zoom = Math.min(16, (cam.zoom ?? 12) + 0.4);
       m.flyTo({ ...cam, zoom, pitch: 52, duration: still ? 0 : 2200, essential: true });
     };
+    // Fly-through: the camera rides along the trip, low and tilted, turning with the line,
+    // with a glowing puck where "you" are. Dragging the map, or the button, stops it.
+    const sample = pathSampler(geo.lines);
+    let flying = 0; // animation frame, 0 when not flying
+    const puckEl = h("div", { class: "map-puck", "aria-hidden": "true" });
+    const puck = new maplibre.Marker({ element: puckEl });
+    const land = (btn: HTMLButtonElement | null) => {
+      if (flying) cancelAnimationFrame(flying);
+      flying = 0;
+      puck.remove();
+      if (btn) btn.textContent = "▶ Fly through";
+    };
+    let flyBtn: HTMLButtonElement | null = null;
+    flyThrough = (btn) => {
+      flyBtn = btn;
+      if (flying) {
+        land(btn);
+        overview();
+        return;
+      }
+      btn.textContent = "■ Stop";
+      const kms = geo.lines.features.reduce((n, x) => {
+        const c = x.geometry.type === "LineString" ? x.geometry.coordinates : [];
+        return (
+          n + c.slice(1).reduce((s, q, i) => s + Math.hypot(q[0] - (c[i]?.[0] ?? 0), q[1] - (c[i]?.[1] ?? 0)) * 100, 0)
+        );
+      }, 0);
+      const duration = Math.max(9000, Math.min(22000, kms * 1400));
+      const first = sample(0);
+      let heading = first.heading;
+      puck.setLngLat(first.at).addTo(m);
+      m.easeTo({ center: first.at, zoom: 15.3, pitch: 62, bearing: heading, duration: still ? 0 : 1200 });
+      const begin = performance.now() + (still ? 0 : 1200);
+      const frame = (now: number) => {
+        if (!overlay.isConnected) return;
+        const k = Math.max(0, Math.min(1, (now - begin) / duration));
+        // Ease in and out so it starts and stops gently.
+        const f = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+        const here = sample(f);
+        heading = turnToward(heading, sample(Math.min(1, f + 0.01)).heading, 0.06);
+        puckEl.style.setProperty("--puck", here.color);
+        puck.setLngLat(here.at);
+        if (now >= begin) m.jumpTo({ center: here.at, bearing: heading });
+        if (k < 1) flying = requestAnimationFrame(frame);
+        else {
+          land(btn);
+          overview();
+        }
+      };
+      flying = requestAnimationFrame(frame);
+    };
+    m.on("dragstart", () => flying && land(flyBtn));
     m.addControl(new maplibre.NavigationControl({ showCompass: true, visualizePitch: true }), "top-right");
     m.addControl(new maplibre.AttributionControl({ compact: true }), "top-left");
     m.addControl(
@@ -412,54 +724,10 @@ export async function openRouteMap(option: PlanOption, origin: TripEnd, destinat
       status.hidden = true;
       // The credits start folded to an (i), like other map apps.
       overlay.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
-      // Labels stay on top of everything we add.
-      const firstLabel = m.getStyle().layers.find((l) => l.type === "symbol")?.id;
-
-      // 3D buildings, rising as you zoom in.
-      if (m.getLayer("building")) {
-        m.setLayoutProperty("building", "visibility", "none");
-        m.addLayer(
-          {
-            id: "building-3d",
-            type: "fill-extrusion",
-            source: "openmaptiles",
-            "source-layer": "building",
-            minzoom: 13,
-            paint: {
-              // Taller buildings catch more light, so the skyline reads at a glance.
-              "fill-extrusion-color": [
-                "interpolate",
-                ["linear"],
-                ["coalesce", ["get", "render_height"], 0],
-                0,
-                dark ? "#1b2433" : "#d9dee5",
-                60,
-                dark ? "#2a3850" : "#c9d1db",
-                200,
-                dark ? "#3d5276" : "#b4c0ce",
-              ],
-              "fill-extrusion-height": [
-                "interpolate",
-                ["linear"],
-                ["zoom"],
-                13,
-                0,
-                15,
-                ["coalesce", ["get", "render_height"], 10],
-              ],
-              "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
-              "fill-extrusion-opacity": dark ? 0.85 : 0.7,
-            },
-          },
-          firstLabel,
-        );
-      }
-
-      // Quieter base map: the trip is the star. Roads and rail fade back.
-      for (const layer of m.getStyle().layers) {
-        if (layer.type !== "line" || !/^(highway|railway|road)/.test(layer.id)) continue;
-        m.setPaintProperty(layer.id, "line-opacity", dark ? 0.45 : 0.6);
-      }
+      dressMap(m, maplibre, dark, (place) => {
+        close();
+        onGo?.(place);
+      });
 
       // The route starts empty and traces itself in once the camera lands.
       m.addSource("trip-lines", { type: "geojson", data: still ? geo.lines : traced(geo.lines, 0) });
@@ -605,5 +873,91 @@ export async function openRouteMap(option: PlanOption, origin: TripEnd, destinat
     });
   } catch {
     status.textContent = "The map needs a connection. The step-by-step route below works offline.";
+  }
+}
+
+const MIDTOWN: Position = [-73.9855, 40.758];
+
+/**
+ * Look around: a full-screen 3D map of where you are (or Midtown), with the places around
+ * you. Tap one and "Go here" plans the trip there.
+ */
+export async function openExploreMap(onGo: GoHere): Promise<void> {
+  const dark = prefersDark();
+  const still = lessMotion();
+  const canvas = h("div", { class: "route-map-canvas" });
+  const status = h("p", { class: "route-map-status glass", role: "status" }, "Loading the map…");
+  const closeBtn = h("button", { type: "button", class: "route-map-close glass", "aria-label": "Close map" }, "✕");
+  const hint = h(
+    "div",
+    { class: "map-card glass explore-card" },
+    h("strong", {}, "Explore"),
+    h("span", { class: "muted small" }, "Tap a place to go there. Zoom in to see more."),
+  );
+  const overlay = h(
+    "div",
+    {
+      class: `route-map${dark ? " route-map-dark" : ""}`,
+      role: "dialog",
+      "aria-modal": "true",
+      "aria-label": "Explore map",
+    },
+    canvas,
+    status,
+    closeBtn,
+    hint,
+  );
+  document.body.append(overlay);
+  closeBtn.focus();
+  let map: { remove(): void } | null = null;
+  const close = () => {
+    map?.remove();
+    overlay.remove();
+    document.removeEventListener("keydown", onKey);
+  };
+  const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
+  closeBtn.addEventListener("click", close);
+  document.addEventListener("keydown", onKey);
+
+  try {
+    const maplibre = await loadMapLibrary();
+    if (!overlay.isConnected) return;
+    const m = new maplibre.Map({
+      container: canvas,
+      style: dark ? STYLE_DARK : STYLE_LIGHT,
+      center: MIDTOWN,
+      zoom: still ? 15.3 : 11,
+      attributionControl: false,
+      maxPitch: 70,
+    });
+    map = m;
+    m.addControl(new maplibre.NavigationControl({ showCompass: true, visualizePitch: true }), "top-right");
+    const locate = new maplibre.GeolocateControl({
+      positionOptions: { enableHighAccuracy: true },
+      trackUserLocation: true,
+      fitBoundsOptions: { maxZoom: 15.5 },
+    });
+    m.addControl(locate, "top-right");
+    m.addControl(new maplibre.AttributionControl({ compact: true }), "top-left");
+    m.on("error", () => {
+      status.textContent = "Some of the map couldn't load.";
+      status.hidden = false;
+    });
+    m.on("load", () => {
+      status.hidden = true;
+      overlay.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
+      dressMap(m, maplibre, dark, (place) => {
+        close();
+        onGo(place);
+      });
+      m.flyTo({ center: MIDTOWN, zoom: 15.3, pitch: 58, bearing: -28, duration: still ? 0 : 2600, essential: true });
+      // Already allowed to know where you are: start there instead of Midtown.
+      void navigator.permissions
+        ?.query({ name: "geolocation" })
+        .then((p) => p.state === "granted" && m.once("moveend", () => locate.trigger()))
+        .catch(() => undefined);
+    });
+  } catch {
+    status.textContent = "The map needs a connection.";
   }
 }

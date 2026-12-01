@@ -22,7 +22,7 @@ import { type SavedPlace, addRecent, savedPlaces, setFavorite } from "../saved-p
 import { matchStations, suggestions } from "./suggest";
 import { busBoards, liveBoards, stationBoard, stationBoards } from "./departures";
 import { startGo } from "./go";
-import { openRouteMap } from "./routemap";
+import { type GoHere, openExploreMap, openRouteMap } from "./routemap";
 import { walkMap } from "./walkmap";
 import { openEditor, stations } from "./editor";
 import { alertCard } from "./status";
@@ -174,14 +174,11 @@ function initialTrip(): { from: string; to: string } | null {
   return from && to ? { from, to } : remembered();
 }
 
+/** "Go here" from a map: set by the plan screen while it's open. */
+let goHere: GoHere | undefined;
+
 export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promise<void> {
-  root.append(
-    h(
-      "header",
-      { class: "view-head" },
-      h("h1", {}, "Plan a trip"),
-    ),
-  );
+  root.append(h("header", { class: "view-head" }, h("h1", {}, "Plan a trip")));
   const formBox = h("div", {}, loading("Loading stations…"));
   const results = h("section", { class: "plan-results", "aria-live": "polite" });
   const nearBox = nearMe();
@@ -357,8 +354,25 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
     },
     h("span", { "aria-hidden": "true" }, "◎"),
   );
+  // A place picked on a map: plan there, from where you are unless you typed a start.
+  goHere = (place) => {
+    to.value = place.name;
+    toSuggest.setPlace({ name: place.name, detail: "", lat: place.lat, lon: place.lon });
+    haptic();
+    if (from.value.trim()) form.requestSubmit();
+    else locateBtn.click(); // finds you, then plans
+  };
+  const exploreBtn = h(
+    "button",
+    { type: "button", class: "chip", onclick: () => void openExploreMap((p) => goHere?.(p)) },
+    "🗺️ Explore",
+  );
   const error = h("p", { class: "form-error", role: "alert" });
-  const go = h("button", { class: "btn btn-primary go-btn", type: "submit", "aria-label": "Find the fastest route" }, "Go");
+  const go = h(
+    "button",
+    { class: "btn btn-primary go-btn", type: "submit", "aria-label": "Find the fastest route" },
+    "Go",
+  );
   const swap = h(
     "button",
     {
@@ -400,7 +414,7 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
       swap,
     ),
     quick,
-    h("div", { class: "plan-actions" }, timeBtn, go),
+    h("div", { class: "plan-actions" }, h("span", { class: "plan-actions-left" }, timeBtn, exploreBtn), go),
     leaveRow,
     near,
     error,
@@ -886,7 +900,7 @@ function tripCard(plan: PlanResponse, option: PlanOption, origin: TripEnd, desti
               type: "button",
               class: "btn btn-ghost",
               "aria-label": "Show on map",
-              onclick: () => void openRouteMap(option, origin, destination),
+              onclick: () => void openRouteMap(option, origin, destination, goHere),
             },
             "🗺️ Map",
           ),
