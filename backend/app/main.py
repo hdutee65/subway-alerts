@@ -492,6 +492,16 @@ def create_app(
         and the LIRR come from live arrivals; the LIRR falls back to its timetable."""
         now = int(datetime.now(NYC).timestamp())
         walks: dict[str, int | None] = {}
+        if station and station in planner.bus_stops:
+            # A bus stop (tapped on a trip): its own buses, no train boards.
+            response.headers["Cache-Control"] = "no-store"
+            keys = {k: (0.0, station) for k in planner.serves[station] if has_next_stop(station, *k)}
+            return schemas.DeparturesOut(
+                generated_at=now,
+                stations=[],
+                bus_stops=await bus_stops_out(keys, walk=False),
+                buses_enabled=bus_time is not None,
+            )
         if station:
             if station not in net.stations:
                 raise HTTPException(404, "Unknown station")
@@ -581,6 +591,12 @@ def create_app(
             for key in planner.serves[sid]:
                 if (key not in nearest or d < nearest[key][0]) and has_next_stop(sid, *key):
                     nearest[key] = (d, sid)
+        return await bus_stops_out(nearest)
+
+    async def bus_stops_out(
+        nearest: dict[tuple[str, Direction], tuple[float, str]], walk: bool = True
+    ) -> list[schemas.BusStopOut]:
+        """Boards for bus stops: `nearest` maps each route and direction to (distance, stop)."""
         by_stop: dict[str, list[tuple[str, Direction]]] = defaultdict(list)
         for key, (_, sid) in nearest.items():
             by_stop[sid].append(key)
@@ -621,7 +637,7 @@ def create_app(
                         lat=info["lat"],
                         lon=info["lon"],
                         direction=heading(sid, *by_stop[sid][0]),
-                        walk_minutes=max(1, round(walk_seconds(nearest[by_stop[sid][0]][0]) / 60)),
+                        walk_minutes=max(1, round(walk_seconds(nearest[by_stop[sid][0]][0]) / 60)) if walk else None,
                         boards=boards,
                     )
                 )

@@ -123,7 +123,8 @@ export function stationBoard(stationId: string): HTMLElement {
       // A complex is several station ids with the same name: show their lines as one board.
       const boards = data.stations.flatMap((s) => s.boards).sort((a, b) => (a.minutes[0] ?? 99) - (b.minutes[0] ?? 99));
       const first = data.stations[0];
-      if (!first) return [h("p", { class: "muted small" }, "No trains due right now.")];
+      const buses = busBoards(data.bus_stops ?? [], fetchedAt);
+      if (!first) return [buses ?? h("p", { class: "muted small" }, "Nothing due right now.")];
       return [
         boards.length
           ? h(
@@ -210,7 +211,12 @@ export function busBoards(stops: BusStop[], fetchedAt: number): HTMLElement | nu
           h(
             "span",
             { class: "muted small" },
-            `${stop.direction ? `heading ${HEADINGS[stop.direction] ?? stop.direction} · ` : ""}🚶 ${stop.walk_minutes} min`,
+            [
+              stop.direction ? `heading ${HEADINGS[stop.direction] ?? stop.direction}` : null,
+              stop.walk_minutes ? `🚶 ${stop.walk_minutes} min` : null,
+            ]
+              .filter(Boolean)
+              .join(" · "),
           ),
         ),
         h(

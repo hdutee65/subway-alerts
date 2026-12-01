@@ -161,7 +161,7 @@ export interface BusStop {
   lat: number;
   lon: number;
   direction: string | null;
-  walk_minutes: number;
+  walk_minutes: number | null; // none when the stop was asked for by id
   boards: BusBoard[];
 }
 

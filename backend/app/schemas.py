@@ -272,7 +272,7 @@ class BusStopOut(BaseModel):
     lat: float
     lon: float
     direction: str | None = None
-    walk_minutes: int
+    walk_minutes: int | None = None  # from the point asked about; none for a stop asked by id
     boards: list[BusBoardOut]
 
 

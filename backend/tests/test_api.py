@@ -513,6 +513,16 @@ def test_nassau_trips_use_nice_buses_and_their_timetable(api: tuple[TestClient, 
     assert first["next_trains"]  # from NICE's timetable
 
 
+def test_a_bus_stop_sheet_shows_its_buses(api: tuple[TestClient, FakePusher]) -> None:
+    client, _ = api
+    near = client.get("/api/departures", params={"lat": 40.7175, "lon": -73.9566}).json()
+    stop = near["bus_stops"][0]["code"]
+    d = client.get("/api/departures", params={"station": stop}).json()
+    assert d["stations"] == []
+    [only] = d["bus_stops"]
+    assert only["code"] == stop and only["boards"] and only["walk_minutes"] is None
+
+
 def next_weekday_noon() -> int:
     from zoneinfo import ZoneInfo
 
