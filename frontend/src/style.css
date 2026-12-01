@@ -812,3 +812,66 @@ button.board-station { text-decoration: underline; text-decoration-color: var(--
 .place-kind { display: block; opacity: 0.7; margin: 2px 0 10px; }
 .place-go { width: 100%; min-height: 40px; }
 .explore-card { display: flex; flex-direction: column; gap: 2px; }
+
+/* Explore: search and filters at the top. */
+.explore-top {
+  position: absolute; top: calc(env(safe-area-inset-top) + 12px); left: 64px; right: 56px;
+  display: flex; flex-direction: column; gap: 8px; z-index: 2;
+}
+.explore-search { display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: 22px; min-height: 44px; }
+.explore-search-input {
+  flex: 1; min-width: 0; border: 0; background: transparent; color: inherit; font: inherit; font-size: 1rem; outline: none;
+}
+.explore-results { list-style: none; margin: 0; padding: 4px; border-radius: 16px; max-height: 50vh; overflow-y: auto; }
+.explore-results[hidden] { display: none; }
+.explore-results button {
+  display: flex; flex-direction: column; align-items: flex-start; width: 100%; padding: 10px 12px; border: 0;
+  border-radius: 12px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.explore-results button:hover, .explore-results button:focus-visible { background: rgb(127 127 127 / 0.18); }
+.explore-results small { opacity: 0.7; }
+.explore-chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin-right: -56px; padding-right: 56px; }
+.explore-chips::-webkit-scrollbar { display: none; }
+.explore-chips .chip { flex: none; color: inherit; min-height: 34px; }
+.explore-chips .chip.chip-on { background: #2f80ff; color: #fff; border-color: #2f80ff; }
+/* With search at the top, the map's credits move down a little more. */
+.route-map .explore-top ~ .maplibregl-ctrl-top-left { top: 120px; }
+/* A dropped pin: a glossy teardrop that falls in and bounces, a glow on the ground. */
+.drop-pin { position: relative; width: 40px; height: 52px; pointer-events: none; }
+.drop-pin-head {
+  position: absolute; left: 4px; top: 0; width: 32px; height: 32px;
+  border-radius: 50% 50% 50% 0; transform: rotate(-45deg);
+  background: radial-gradient(circle at 30% 30%, #a5c8ff 0%, #4f8bff 38%, #1d4ed8 100%);
+  border: 2.5px solid #fff;
+  box-shadow: 0 10px 22px rgb(29 78 216 / 0.45), inset 0 -3px 6px rgb(15 23 42 / 0.25);
+  display: grid; place-items: center;
+  animation: pin-drop 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+.drop-pin-core {
+  width: 11px; height: 11px; border-radius: 50%; background: #fff;
+  box-shadow: 0 0 10px 2px rgb(255 255 255 / 0.85);
+}
+.drop-pin-shadow {
+  position: absolute; left: 50%; bottom: 0; width: 16px; height: 6px; margin-left: -8px;
+  border-radius: 50%; background: rgb(15 23 42 / 0.35); filter: blur(1.5px);
+  animation: pin-shadow 0.6s ease-out both;
+}
+.drop-pin-ring {
+  position: absolute; left: 50%; bottom: -6px; width: 18px; height: 18px; margin-left: -9px;
+  border-radius: 50%; border: 2px solid #4f8bff; transform: scaleY(0.45);
+  animation: pin-ring 1.8s ease-out 0.5s infinite;
+}
+@keyframes pin-drop {
+  0% { transform: translateY(-60px) rotate(-45deg); opacity: 0; }
+  60% { opacity: 1; }
+  100% { transform: translateY(0) rotate(-45deg); }
+}
+@keyframes pin-shadow { from { transform: scale(0.3); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@keyframes pin-ring {
+  from { transform: scale(0.6, 0.27); opacity: 0.9; }
+  to { transform: scale(3, 1.35); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .drop-pin-head, .drop-pin-shadow { animation: none; }
+  .drop-pin-ring { animation: none; opacity: 0.6; }
+}

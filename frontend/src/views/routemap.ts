@@ -466,7 +466,35 @@ const placeLabel = (kind: unknown) =>
  * The look shared by every map: 3D buildings shaded by height, a quieter base map, and the
  * places around (parks, sights, stadiums, food...) that you can tap to go there.
  */
-function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere): void {
+/** What the Explore screen can do with a dressed map. */
+interface PlaceControls {
+  /** Show only these kinds of places (null: all landmarks), at every zoom from 13. */
+  setKinds(kinds: readonly string[] | null): void;
+  /** Open the "Go here" card for a place and glide to it. */
+  showPlace(place: PickedPlace, kind?: string): void;
+}
+
+/** Kinds of places, for the filter chips on Explore. */
+export const PLACE_KINDS: Record<string, readonly string[]> = {
+  "🌳 Parks": ["park", "garden", "playground", "golf"],
+  "📍 Sights": [
+    "attraction",
+    "museum",
+    "art_gallery",
+    "monument",
+    "castle",
+    "theatre",
+    "cinema",
+    "music",
+    "zoo",
+    "aquarium",
+  ],
+  "⚽ Sports": ["stadium", "sports", "pitch", "swimming_pool", "ice_rink", "golf"],
+  "🍔 Food": FOOD,
+  "🚉 Stations": ["railway", "ferry_terminal"],
+};
+
+function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere): PlaceControls {
   // Labels stay on top of everything we add.
   const firstLabel = m.getStyle().layers.find((l) => l.type === "symbol")?.id;
 
@@ -515,15 +543,17 @@ function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere
   }
 
   const layers: string[] = [];
-  for (const [id, from, to, minzoom] of PLACE_TIERS) {
-    const filter = [
+  const placeFilter = (id: string, from: number, to: number, kinds: readonly string[] | null) =>
+    [
       "all",
       ["has", "name"],
       // Landmarks only (not every clinic and shop); food once you're zoomed in close.
-      ["in", ["get", "class"], ["literal", id === "places-3" ? [...LANDMARKS, ...FOOD] : LANDMARKS]],
+      ["in", ["get", "class"], ["literal", kinds ?? (id === "places-3" ? [...LANDMARKS, ...FOOD] : LANDMARKS)]],
       [">=", ["coalesce", ["get", "rank"], 100], from],
       ["<", ["coalesce", ["get", "rank"], 100], to],
     ] as FilterSpecification;
+  for (const [id, from, to, minzoom] of PLACE_TIERS) {
+    const filter = placeFilter(id, from, to, null);
     m.addLayer({
       id: `${id}-dot`,
       type: "circle",
@@ -561,32 +591,75 @@ function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere
     });
     layers.push(id, `${id}-dot`);
   }
-  if (!onGo) return;
   let popup: InstanceType<MapLib["Popup"]> | null = null;
-  m.on("click", layers, (e) => {
-    const f = e.features?.[0];
-    if (!f || f.geometry.type !== "Point") return;
-    const [lon, lat] = f.geometry.coordinates as Position;
-    const name = String(f.properties?.name ?? "This place");
-    const kind = placeLabel(f.properties?.subclass ?? f.properties?.class);
+  let pin: InstanceType<MapLib["Marker"]> | null = null;
+  const showPlace = ({ name, lat, lon }: PickedPlace, kind = "", offset = 16) => {
     popup?.remove();
     const go = h("button", { type: "button", class: "btn btn-primary place-go" }, "Go here →");
     go.addEventListener("click", () => {
       popup?.remove();
-      onGo({ name, lat, lon });
+      onGo?.({ name, lat, lon });
     });
-    popup = new maplibre.Popup({ closeButton: false, offset: 14, className: "place-pop", maxWidth: "260px" })
+    popup = new maplibre.Popup({ closeButton: false, offset, className: "place-pop", maxWidth: "260px" })
       .setLngLat([lon, lat])
       .setDOMContent(
-        h("div", {}, h("strong", { class: "place-name" }, name), h("small", { class: "place-kind" }, kind), go),
+        h(
+          "div",
+          {},
+          h("strong", { class: "place-name" }, name),
+          kind ? h("small", { class: "place-kind" }, kind) : null,
+          onGo ? go : null,
+        ),
       )
       .addTo(m);
-    m.easeTo({ center: [lon, lat], duration: 600 });
+    m.easeTo({ center: [lon, lat], zoom: Math.max(m.getZoom(), 15), duration: 700 });
+  };
+  m.on("click", (e) => {
+    const hit = m.queryRenderedFeatures(e.point, { layers: layers.filter((id) => m.getLayer(id)) })[0];
+    pin?.remove();
+    if (hit && hit.geometry.type === "Point") {
+      const [lon, lat] = hit.geometry.coordinates as Position;
+      showPlace(
+        { name: String(hit.properties?.name ?? "This place"), lat, lon },
+        placeLabel(hit.properties?.subclass ?? hit.properties?.class),
+      );
+      return;
+    }
+    if (!onGo || m.getZoom() < 13) return;
+    // Anywhere else: drop a pin there (a friend's building, a field with no name...).
+    const { lng, lat } = e.lngLat;
+    pin = new maplibre.Marker({
+      element: h(
+        "div",
+        { class: "drop-pin", "aria-hidden": "true" },
+        h("span", { class: "drop-pin-ring" }),
+        h("span", { class: "drop-pin-shadow" }),
+        h("span", { class: "drop-pin-head" }, h("span", { class: "drop-pin-core" })),
+      ),
+      anchor: "bottom",
+    })
+      .setLngLat([lng, lat])
+      .addTo(m);
+    showPlace({ name: "Dropped pin", lat, lon: lng }, `${lat.toFixed(5)}, ${lng.toFixed(5)}`, 56);
   });
   for (const id of layers) {
     m.on("mouseenter", id, () => (m.getCanvas().style.cursor = "pointer"));
     m.on("mouseleave", id, () => (m.getCanvas().style.cursor = ""));
   }
+  return {
+    setKinds: (kinds) => {
+      for (const [id, from, to, minzoom] of PLACE_TIERS) {
+        for (const layer of [id, `${id}-dot`]) {
+          m.setFilter(layer, placeFilter(id, from, to, kinds));
+          m.setLayerZoomRange(layer, kinds ? 12.5 : minzoom, 24);
+        }
+      }
+    },
+    showPlace: (place, kind) => {
+      pin?.remove();
+      showPlace(place, kind);
+    },
+  };
 }
 
 /** Open the trip full screen on a street map. Closes with the button, Escape, or Back. */
@@ -892,7 +965,85 @@ export async function openExploreMap(onGo: GoHere): Promise<void> {
     "div",
     { class: "map-card glass explore-card" },
     h("strong", {}, "Explore"),
-    h("span", { class: "muted small" }, "Tap a place to go there. Zoom in to see more."),
+    h("span", { class: "small" }, "Tap a place, or anywhere, to go there."),
+  );
+  // Search and filters float at the top, in glass.
+  let controls: PlaceControls | null = null;
+  const search = h("input", {
+    type: "search",
+    class: "explore-search-input",
+    placeholder: "Search a place or address",
+    "aria-label": "Search the map",
+    autocomplete: "off",
+    enterkeyhint: "search",
+  }) as HTMLInputElement;
+  const results = h("ul", { class: "explore-results glass", role: "listbox", hidden: true });
+  let searchCtrl: AbortController | null = null;
+  let searchTimer = 0;
+  search.addEventListener("input", () => {
+    clearTimeout(searchTimer);
+    const q = search.value.trim();
+    if (q.length < 3) {
+      results.hidden = true;
+      return;
+    }
+    searchTimer = window.setTimeout(() => {
+      searchCtrl?.abort();
+      searchCtrl = new AbortController();
+      api
+        .places(q, searchCtrl.signal)
+        .then((found) => {
+          results.replaceChildren(
+            ...found.slice(0, 6).map((p) =>
+              h(
+                "li",
+                {},
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    role: "option",
+                    onclick: () => {
+                      results.hidden = true;
+                      search.value = p.name;
+                      search.blur();
+                      controls?.showPlace({ name: p.name, lat: p.lat, lon: p.lon }, p.detail);
+                    },
+                  },
+                  h("strong", {}, p.name),
+                  p.detail ? h("small", {}, p.detail) : null,
+                ),
+              ),
+            ),
+          );
+          results.hidden = found.length === 0;
+        })
+        .catch(() => undefined);
+    }, 300);
+  });
+  const chips = h("div", { class: "explore-chips", role: "group", "aria-label": "Show only" });
+  const chip = (label: string, kinds: readonly string[] | null) => {
+    const b = h(
+      "button",
+      { type: "button", class: `chip glass${kinds ? "" : " chip-on"}`, "aria-pressed": String(!kinds) },
+      label,
+    );
+    b.addEventListener("click", () => {
+      for (const other of chips.children) {
+        other.classList.toggle("chip-on", other === b);
+        other.setAttribute("aria-pressed", String(other === b));
+      }
+      controls?.setKinds(kinds);
+    });
+    return b;
+  };
+  chips.append(chip("All", null), ...Object.entries(PLACE_KINDS).map(([label, kinds]) => chip(label, kinds)));
+  const top = h(
+    "div",
+    { class: "explore-top" },
+    h("div", { class: "explore-search glass" }, "🔎", search),
+    results,
+    chips,
   );
   const overlay = h(
     "div",
@@ -905,6 +1056,7 @@ export async function openExploreMap(onGo: GoHere): Promise<void> {
     canvas,
     status,
     closeBtn,
+    top,
     hint,
   );
   document.body.append(overlay);
@@ -946,7 +1098,7 @@ export async function openExploreMap(onGo: GoHere): Promise<void> {
     m.on("load", () => {
       status.hidden = true;
       overlay.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
-      dressMap(m, maplibre, dark, (place) => {
+      controls = dressMap(m, maplibre, dark, (place) => {
         close();
         onGo(place);
       });
