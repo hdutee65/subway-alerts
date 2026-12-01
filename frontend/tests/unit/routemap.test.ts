@@ -98,3 +98,35 @@ describe("entrances on the trip map", () => {
     expect(geo.stops.features.filter((f) => f.properties.role === "entrance")).toHaveLength(2);
   });
 });
+
+describe("tracing the route in", () => {
+  it("cuts the lines at a share of their total length, in trip order", async () => {
+    const { traced } = await import("../../src/views/routemap");
+    const line = (coords: [number, number][]) => ({
+      type: "Feature" as const,
+      properties: { kind: "ride" },
+      geometry: { type: "LineString" as const, coordinates: coords },
+    });
+    const lines = {
+      type: "FeatureCollection" as const,
+      features: [
+        line([
+          [0, 0],
+          [1, 0],
+        ]),
+        line([
+          [1, 0],
+          [2, 0],
+        ]),
+      ],
+    };
+    expect(traced(lines, 0).features).toHaveLength(0);
+    const half = traced(lines, 0.25).features;
+    expect(half).toHaveLength(1);
+    expect(half[0]?.geometry.coordinates).toEqual([
+      [0, 0],
+      [0.5, 0],
+    ]);
+    expect(traced(lines, 1)).toEqual(lines);
+  });
+});

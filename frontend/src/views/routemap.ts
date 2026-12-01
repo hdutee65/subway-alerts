@@ -1,13 +1,17 @@
-// The whole trip on a real street map, full screen: each train drawn in its line color
-// through every stop it makes, walks as dotted lines, the boarding and arrival stations
-// marked, and your own position as a blue dot. MapLibre GL draws it with free
-// OpenStreetMap tiles from OpenFreeMap (no key, no account). The library is about 1 MB,
-// so it loads only when someone opens the map, and the strip map in the trip card still
-// works offline.
+// The whole trip on a real street map, full screen: each train or bus drawn in its line
+// color through every stop it makes, glowing, with a flow running along it in the
+// direction of travel; walks as dotted lines; 3D buildings; a pulsing dot where you start
+// and a pin where you're going; a glass card with the trip. The camera flies in from the
+// city to the trip, tilted like a nav app. MapLibre GL draws it with free OpenStreetMap
+// tiles from OpenFreeMap (no key, no account). The library is about 1 MB, so it loads
+// only when someone opens the map, and the strip map in the trip card still works
+// offline. Motion is skipped for people who ask their phone for less of it.
 
+import type { FilterSpecification } from "maplibre-gl";
 import { type LiveTrain, type PlanOption, type TripEnd, api } from "../api";
-import { routeColor } from "../bullets";
+import { bullet, routeColor } from "../bullets";
 import { h } from "../dom";
+import { clockTime } from "../format";
 
 type Position = [number, number]; // [lon, lat], GeoJSON order
 
@@ -134,6 +138,7 @@ export function trainFeatures(
       .map((t) => ({
         type: "Feature",
         properties: {
+          id: t.trip_id,
           route: t.route,
           color: color.get(t.route) ?? "#4d5357",
           mine: mine.has(`${t.route}|${t.direction}`) ? 1 : 0,
@@ -143,38 +148,49 @@ export function trainFeatures(
   };
 }
 
-/** Live trains on the map, refreshed every 15 s until the map closes. */
+/** Live trains on the map, refreshed every 15 s until the map closes. Between answers
+ * each train glides from where it was to where it is now, instead of jumping. */
 interface TrainMap {
   addSource(id: string, source: object): void;
-  addLayer(layer: object): void;
+  addLayer(layer: object, before?: string): void;
   getSource(id: string): unknown;
 }
-function followTrains(m: TrainMap, option: PlanOption, overlay: HTMLElement): void {
+type Points = ReturnType<typeof trainFeatures>;
+const GLIDE_MS = 1500;
+
+function followTrains(m: TrainMap, option: PlanOption, overlay: HTMLElement, still: boolean): void {
   // Trains only: the trip feeds don't say where buses are.
   const routes = [
     ...new Set(option.steps.filter((s) => s.kind === "ride" && s.route && s.mode !== "bus").map((s) => s.route ?? "")),
   ];
   if (!routes.length) return;
-  const empty = { type: "FeatureCollection", features: [] };
-  m.addSource("trains", { type: "geojson", data: empty });
+  m.addSource("trains", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+  const mine = ["==", ["get", "mine"], 1];
+  m.addLayer({
+    id: "train-halo",
+    type: "circle",
+    source: "trains",
+    filter: mine,
+    paint: { "circle-radius": 18, "circle-color": ["get", "color"], "circle-opacity": 0.3, "circle-blur": 0.8 },
+  });
   m.addLayer({
     id: "trains",
     type: "circle",
     source: "trains",
     paint: {
-      "circle-radius": ["case", ["==", ["get", "mine"], 1], 9, 6],
+      "circle-radius": ["case", mine, 9, 5],
       "circle-color": ["get", "color"],
-      "circle-opacity": ["case", ["==", ["get", "mine"], 1], 1, 0.45],
-      "circle-stroke-width": 2,
+      "circle-opacity": ["case", mine, 1, 0.4],
+      "circle-stroke-width": ["case", mine, 2.5, 1],
       "circle-stroke-color": "#ffffff",
-      "circle-stroke-opacity": ["case", ["==", ["get", "mine"], 1], 1, 0.45],
+      "circle-stroke-opacity": ["case", mine, 1, 0.4],
     },
   });
   m.addLayer({
     id: "train-labels",
     type: "symbol",
     source: "trains",
-    filter: ["==", ["get", "mine"], 1],
+    filter: mine,
     layout: {
       "text-field": ["get", "route"],
       "text-font": ["Noto Sans Bold"],
@@ -183,15 +199,36 @@ function followTrains(m: TrainMap, option: PlanOption, overlay: HTMLElement): vo
     },
     paint: { "text-color": "#ffffff" },
   });
+  let shown: Points = { type: "FeatureCollection", features: [] };
+  const draw = (data: Points) => (m.getSource("trains") as { setData(d: object): void } | undefined)?.setData(data);
+  const glide = (next: Points) => {
+    const from = new Map(shown.features.map((f) => [f.properties.id, f.geometry.coordinates as Position] as const));
+    const start = performance.now();
+    const frame = (now: number) => {
+      const k = still ? 1 : Math.min(1, (now - start) / GLIDE_MS);
+      const ease = 1 - (1 - k) ** 3;
+      const at: Points = {
+        type: "FeatureCollection",
+        features: next.features.map((f) => {
+          const a = from.get(f.properties.id);
+          const b = f.geometry.coordinates as Position;
+          if (!a) return f;
+          const p: Position = [a[0] + (b[0] - a[0]) * ease, a[1] + (b[1] - a[1]) * ease];
+          return { ...f, geometry: { type: "Point", coordinates: p } };
+        }),
+      };
+      draw(at);
+      if (k < 1 && overlay.isConnected) requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+    shown = next;
+  };
   const load = () => {
     if (!overlay.isConnected) return clearInterval(timer);
     if (document.visibilityState !== "visible") return;
     api
       .trains(routes)
-      .then(({ trains }) => {
-        const source = m.getSource("trains") as { setData(d: object): void } | undefined;
-        source?.setData(trainFeatures(trains, option));
-      })
+      .then(({ trains }) => glide(trainFeatures(trains, option)))
       .catch(() => undefined); // the route is still drawn; trains come back on the next try
   };
   const timer = setInterval(load, TRAINS_REFRESH_MS);
@@ -199,19 +236,123 @@ function followTrains(m: TrainMap, option: PlanOption, overlay: HTMLElement): vo
 }
 
 const prefersDark = () => window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+const lessMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+
+// A line "flowing" toward where you're going: the dash pattern shifts a little every frame
+// (MapLibre can't animate dashes itself, so step through offsets of one pattern).
+const FLOW: number[][] = [
+  [0, 4, 3],
+  [0.5, 4, 2.5],
+  [1, 4, 2],
+  [1.5, 4, 1.5],
+  [2, 4, 1],
+  [2.5, 4, 0.5],
+  [3, 4, 0],
+  [0, 0.5, 3, 3.5],
+  [0, 1, 3, 3],
+  [0, 1.5, 3, 2.5],
+  [0, 2, 3, 2],
+  [0, 2.5, 3, 1.5],
+  [0, 3, 3, 1],
+  [0, 3.5, 3, 0.5],
+];
+const FLOW_STEP_MS = 60;
+
+/** The trip's lines cut at `f` (0..1) of their total length, in trip order: drawing them
+ * with f going from 0 to 1 makes the route trace itself from start to end. */
+export function traced(lines: RouteGeometry["lines"], f: number): RouteGeometry["lines"] {
+  const len = (a: Position, b: Position) => Math.hypot(b[0] - a[0], (b[1] - a[1]) * 1.32);
+  const coordsOf = (x: Feature) => (x.geometry.type === "LineString" ? x.geometry.coordinates : []);
+  const total = lines.features.reduce((n, x) => {
+    const c = coordsOf(x);
+    return n + c.slice(1).reduce((m, p, i) => m + len(c[i] as Position, p), 0);
+  }, 0);
+  let left = total * Math.max(0, Math.min(1, f));
+  const features: Feature[] = [];
+  for (const x of lines.features) {
+    const c = coordsOf(x);
+    if (left <= 0 || c.length < 2) break;
+    const out: Position[] = [c[0] as Position];
+    for (let i = 1; i < c.length && left > 0; i++) {
+      const a = c[i - 1] as Position;
+      const b = c[i] as Position;
+      const d = len(a, b);
+      if (d <= left) {
+        out.push(b);
+        left -= d;
+      } else {
+        const k = left / d;
+        out.push([a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k]);
+        left = 0;
+      }
+    }
+    features.push({ ...x, geometry: { type: "LineString", coordinates: out } });
+  }
+  return { type: "FeatureCollection", features };
+}
+
+/** Every stop each train or bus makes on the trip, as small dots on its line. */
+function viaStops(option: PlanOption): { type: "FeatureCollection"; features: Feature[] } {
+  return {
+    type: "FeatureCollection",
+    features: option.steps.flatMap((s) =>
+      s.kind === "ride"
+        ? s.stops
+            .slice(1, -1)
+            .map((stop): Feature => ({
+              type: "Feature",
+              properties: { color: s.color ?? routeColor(s.route ?? "") },
+              geometry: { type: "Point", coordinates: [stop.lon, stop.lat] },
+            }))
+        : [],
+    ),
+  };
+}
+
+const DRAW_MS = 1400;
+
+/** The glass card at the bottom: how long, when you arrive, which lines. */
+function tripCard(option: PlanOption, onOverview: () => void): HTMLElement {
+  const rides = option.steps.filter((s) => s.kind === "ride");
+  return h(
+    "div",
+    { class: "map-card glass" },
+    h(
+      "div",
+      { class: "map-card-top" },
+      h("span", { class: "map-card-min" }, String(option.total_minutes), h("small", {}, " min")),
+      h("span", { class: "map-card-arrive" }, `Arrive ${clockTime(option.arrive_at)}`),
+    ),
+    h(
+      "div",
+      { class: "map-card-lines" },
+      rides.flatMap((r, i) => [i ? h("span", { class: "chev" }, "›") : null, bullet(r.route ?? "", "md")]),
+      h("button", { type: "button", class: "chip map-overview", onclick: onOverview }, "⤢ Whole trip"),
+    ),
+  );
+}
 
 /** Open the trip full screen on a street map. Closes with the button, Escape, or Back. */
 export async function openRouteMap(option: PlanOption, origin: TripEnd, destination: TripEnd): Promise<void> {
   const geo = routeGeometry(option, origin, destination);
+  const dark = prefersDark();
+  const still = lessMotion();
   const canvas = h("div", { class: "route-map-canvas" });
-  const status = h("p", { class: "route-map-status muted", role: "status" }, "Loading the map…");
-  const closeBtn = h("button", { type: "button", class: "btn route-map-close", "aria-label": "Close map" }, "✕");
+  const status = h("p", { class: "route-map-status glass", role: "status" }, "Loading the map…");
+  const closeBtn = h("button", { type: "button", class: "route-map-close glass", "aria-label": "Close map" }, "✕");
+  let overview = () => undefined as void;
   const overlay = h(
     "div",
-    { class: "route-map", role: "dialog", "aria-modal": "true", "aria-label": "Trip map" },
+    {
+      class: `route-map${dark ? " route-map-dark" : ""}`,
+      role: "dialog",
+      "aria-modal": "true",
+      "aria-label": "Trip map",
+    },
     canvas,
     status,
     closeBtn,
+    tripCard(option, () => overview()),
   );
   document.body.append(overlay);
   closeBtn.focus();
@@ -236,18 +377,32 @@ export async function openRouteMap(option: PlanOption, origin: TripEnd, destinat
     ]);
     maplibre.setWorkerUrl(worker.default);
     if (!overlay.isConnected) return; // closed while loading
+    const [[w, s], [e, n]] = geo.bounds;
     const m = new maplibre.Map({
       container: canvas,
-      style: prefersDark() ? STYLE_DARK : STYLE_LIGHT,
-      bounds: geo.bounds,
-      fitBoundsOptions: { padding: 56, maxZoom: 16 },
-      attributionControl: { compact: true },
+      style: dark ? STYLE_DARK : STYLE_LIGHT,
+      // Start over the whole city, then fly down to the trip once the map is ready.
+      center: [(w + e) / 2, (s + n) / 2],
+      zoom: still ? 13 : 10.5,
+      attributionControl: false, // added at the top, so it doesn't cover the trip card
+      maxPitch: 70,
     });
     map = m;
-    m.addControl(new maplibre.NavigationControl({ showCompass: true }), "bottom-right");
+    // Room for the glass card at the bottom and the close button at the top.
+    const padding = { top: 90, bottom: 190, left: 48, right: 48 };
+    overview = () => {
+      // Frame the trip seen from straight above, then tilt: a tilted view shows more toward
+      // the horizon, so the trip still fits.
+      const cam = m.cameraForBounds(geo.bounds, { padding, maxZoom: 16, bearing: -17 });
+      if (!cam) return;
+      const zoom = Math.min(16, (cam.zoom ?? 12) + 0.4);
+      m.flyTo({ ...cam, zoom, pitch: 52, duration: still ? 0 : 2200, essential: true });
+    };
+    m.addControl(new maplibre.NavigationControl({ showCompass: true, visualizePitch: true }), "top-right");
+    m.addControl(new maplibre.AttributionControl({ compact: true }), "top-left");
     m.addControl(
       new maplibre.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: true }),
-      "bottom-right",
+      "top-right",
     );
     m.on("error", () => {
       status.textContent = "Some of the map couldn't load. The route is still drawn.";
@@ -255,63 +410,198 @@ export async function openRouteMap(option: PlanOption, origin: TripEnd, destinat
     });
     m.on("load", () => {
       status.hidden = true;
-      m.addSource("trip-lines", { type: "geojson", data: geo.lines });
+      // The credits start folded to an (i), like other map apps.
+      overlay.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
+      // Labels stay on top of everything we add.
+      const firstLabel = m.getStyle().layers.find((l) => l.type === "symbol")?.id;
+
+      // 3D buildings, rising as you zoom in.
+      if (m.getLayer("building")) {
+        m.setLayoutProperty("building", "visibility", "none");
+        m.addLayer(
+          {
+            id: "building-3d",
+            type: "fill-extrusion",
+            source: "openmaptiles",
+            "source-layer": "building",
+            minzoom: 13,
+            paint: {
+              // Taller buildings catch more light, so the skyline reads at a glance.
+              "fill-extrusion-color": [
+                "interpolate",
+                ["linear"],
+                ["coalesce", ["get", "render_height"], 0],
+                0,
+                dark ? "#1b2433" : "#d9dee5",
+                60,
+                dark ? "#2a3850" : "#c9d1db",
+                200,
+                dark ? "#3d5276" : "#b4c0ce",
+              ],
+              "fill-extrusion-height": [
+                "interpolate",
+                ["linear"],
+                ["zoom"],
+                13,
+                0,
+                15,
+                ["coalesce", ["get", "render_height"], 10],
+              ],
+              "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
+              "fill-extrusion-opacity": dark ? 0.85 : 0.7,
+            },
+          },
+          firstLabel,
+        );
+      }
+
+      // Quieter base map: the trip is the star. Roads and rail fade back.
+      for (const layer of m.getStyle().layers) {
+        if (layer.type !== "line" || !/^(highway|railway|road)/.test(layer.id)) continue;
+        m.setPaintProperty(layer.id, "line-opacity", dark ? 0.45 : 0.6);
+      }
+
+      // The route starts empty and traces itself in once the camera lands.
+      m.addSource("trip-lines", { type: "geojson", data: still ? geo.lines : traced(geo.lines, 0) });
+      m.addSource("trip-via", { type: "geojson", data: viaStops(option) });
       m.addSource("trip-stops", { type: "geojson", data: geo.stops });
+      const ride: FilterSpecification = ["==", ["get", "kind"], "ride"];
+      const round = { "line-cap": "round", "line-join": "round" } as const;
       m.addLayer({
         id: "trip-walk",
         type: "line",
         source: "trip-lines",
         filter: ["==", ["get", "kind"], "walk"],
-        layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": prefersDark() ? "#c9d1d9" : "#4d5357", "line-width": 4, "line-dasharray": [0.1, 2] },
+        layout: round,
+        paint: { "line-color": dark ? "#dbe4ee" : "#3d4650", "line-width": 4.5, "line-dasharray": [0.01, 2] },
+      });
+      // Each line glows in its own color: a wide blurred band under a crisp core.
+      m.addLayer({
+        id: "trip-ride-glow",
+        type: "line",
+        source: "trip-lines",
+        filter: ride,
+        layout: round,
+        paint: {
+          "line-color": ["get", "color"],
+          "line-width": 24,
+          "line-blur": 14,
+          "line-opacity": dark ? 0.75 : 0.35,
+        },
       });
       m.addLayer({
         id: "trip-ride-casing",
         type: "line",
         source: "trip-lines",
-        filter: ["==", ["get", "kind"], "ride"],
-        layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": "#ffffff", "line-width": 9 },
+        filter: ride,
+        layout: round,
+        paint: { "line-color": dark ? "#0b0f14" : "#ffffff", "line-width": 10 },
       });
       m.addLayer({
         id: "trip-ride",
         type: "line",
         source: "trip-lines",
-        filter: ["==", ["get", "kind"], "ride"],
-        layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": ["get", "color"], "line-width": 6 },
+        filter: ride,
+        layout: round,
+        paint: { "line-color": ["get", "color"], "line-width": 6.5 },
+      });
+      m.addLayer({
+        id: "trip-ride-flow",
+        type: "line",
+        source: "trip-lines",
+        filter: ride,
+        layout: round,
+        paint: { "line-color": "#ffffff", "line-width": 2.5, "line-opacity": 0.7, "line-dasharray": FLOW[0] },
+      });
+      m.addLayer({
+        id: "trip-via",
+        type: "circle",
+        source: "trip-via",
+        minzoom: 11.5,
+        paint: {
+          "circle-radius": ["interpolate", ["linear"], ["zoom"], 11.5, 2, 15, 4],
+          "circle-color": "#ffffff",
+          "circle-stroke-width": 1.5,
+          "circle-stroke-color": ["get", "color"],
+        },
       });
       m.addLayer({
         id: "trip-stops",
         type: "circle",
         source: "trip-stops",
+        filter: ["!", ["in", ["get", "role"], ["literal", ["start", "end"]]]],
         paint: {
           // Entrances are small dots; stations where you get on and off are big rings.
-          "circle-radius": ["case", ["==", ["get", "role"], "entrance"], 4, 7],
-          "circle-color": "#ffffff",
+          "circle-radius": ["case", ["==", ["get", "role"], "entrance"], 4, 7.5],
+          "circle-color": dark ? "#0b0f14" : "#ffffff",
           "circle-stroke-width": ["case", ["==", ["get", "role"], "entrance"], 2, 4],
-          "circle-stroke-color": ["coalesce", ["get", "color"], "#15191e"],
+          "circle-stroke-color": ["coalesce", ["get", "color"], dark ? "#dbe4ee" : "#15191e"],
+          "circle-pitch-alignment": "map",
         },
       });
       m.addLayer({
         id: "trip-stop-names",
         type: "symbol",
         source: "trip-stops",
+        filter: ["!=", ["get", "role"], "entrance"],
         layout: {
           "text-field": ["get", "name"],
           "text-font": ["Noto Sans Bold"],
           "text-size": 13,
-          "text-offset": [0, 1.3],
+          "text-offset": [0, 1.4],
           "text-anchor": "top",
-          "text-optional": true,
+          // Where you get on, off and arrive must always be named, even over other things.
+          "text-allow-overlap": true,
         },
         paint: {
-          "text-color": prefersDark() ? "#eef1f4" : "#15191e",
-          "text-halo-color": prefersDark() ? "#101418" : "#ffffff",
+          "text-color": dark ? "#f2f5f8" : "#15191e",
+          "text-halo-color": dark ? "#0b0f14" : "#ffffff",
           "text-halo-width": 2,
         },
       });
-      followTrains(m, option, overlay);
+
+      // You (a pulsing dot) and where you're going (a pin).
+      for (const f of geo.stops.features) {
+        const role = f.properties.role;
+        if (role !== "start" && role !== "end") continue;
+        const el =
+          role === "start"
+            ? h("div", { class: "map-you", "aria-hidden": "true" })
+            : h("div", { class: "map-pin", "aria-hidden": "true" }, h("span", {}, "★"));
+        new maplibre.Marker({ element: el, anchor: role === "end" ? "bottom" : "center" })
+          .setLngLat(f.geometry.coordinates as Position)
+          .addTo(m);
+      }
+
+      followTrains(m, option, overlay, still);
+      if (!still) {
+        let i = 0;
+        let last = 0;
+        const flow = (now: number) => {
+          if (!overlay.isConnected) return;
+          if (now - last >= FLOW_STEP_MS) {
+            last = now;
+            i = (i + 1) % FLOW.length;
+            m.setPaintProperty("trip-ride-flow", "line-dasharray", FLOW[i]);
+          }
+          requestAnimationFrame(flow);
+        };
+        requestAnimationFrame(flow);
+      }
+      overview(); // the fly-in
+      if (!still) {
+        m.once("moveend", () => {
+          const start = performance.now();
+          const lines = m.getSource("trip-lines") as { setData(d: object): void } | undefined;
+          const step = (now: number) => {
+            if (!overlay.isConnected) return;
+            const k = Math.min(1, (now - start) / DRAW_MS);
+            lines?.setData(traced(geo.lines, 1 - (1 - k) ** 3));
+            if (k < 1) requestAnimationFrame(step);
+          };
+          requestAnimationFrame(step);
+        });
+      }
     });
   } catch {
     status.textContent = "The map needs a connection. The step-by-step route below works offline.";
