@@ -495,8 +495,15 @@ export const PLACE_KINDS: Record<string, readonly string[]> = {
 };
 
 function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere): PlaceControls {
-  // Labels stay on top of everything we add.
-  const firstLabel = m.getStyle().layers.find((l) => l.type === "symbol")?.id;
+  // Labels stay on top of everything we add, and buildings cover the streets behind them:
+  // so add above the last road or rail line (some styles put a few labels, like water
+  // names, before the roads).
+  const styleLayers = m.getStyle().layers;
+  const lastRoad = styleLayers.reduce(
+    (last, l, i) => (l.type === "line" && /^(highway|railway|road)/.test(l.id) ? i : last),
+    -1,
+  );
+  const firstLabel = styleLayers.find((l, i) => l.type === "symbol" && i > lastRoad)?.id;
 
   // 3D buildings, rising as you zoom in. Taller ones catch more light.
   if (m.getLayer("building")) {
@@ -530,7 +537,8 @@ function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere
             ["coalesce", ["get", "render_height"], 10],
           ],
           "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
-          "fill-extrusion-opacity": dark ? 0.85 : 0.7,
+          "fill-extrusion-opacity": 0.96, // solid enough that streets behind don't bleed through
+          "fill-extrusion-vertical-gradient": true,
         },
       },
       firstLabel,
@@ -540,6 +548,32 @@ function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere
   for (const layer of m.getStyle().layers) {
     if (layer.type !== "line" || !/^(highway|railway|road)/.test(layer.id)) continue;
     m.setPaintProperty(layer.id, "line-opacity", dark ? 0.45 : 0.6);
+  }
+  // Street names: calm and readable, like a nav app. Title case (not shouting), a bit larger
+  // as you zoom in, a soft halo, fewer repeats, and side streets only once you're close.
+  for (const id of ["highway_name_other", "highway-name-major", "highway-name-minor", "highway-name-path"]) {
+    if (!m.getLayer(id)) continue;
+    m.setLayoutProperty(id, "text-transform", "none");
+    m.setLayoutProperty(id, "text-font", ["Noto Sans Regular"]);
+    m.setLayoutProperty(id, "text-size", ["interpolate", ["linear"], ["zoom"], 13, 10.5, 16, 12.5, 18, 14]);
+    m.setLayoutProperty(id, "text-letter-spacing", 0.02);
+    m.setLayoutProperty(id, "text-pitch-alignment", "viewport"); // upright, not squashed flat when tilted
+    m.setLayoutProperty(id, "symbol-spacing", 520);
+    m.setLayoutProperty(id, "text-padding", 12);
+    m.setLayoutProperty(id, "text-max-angle", 25);
+    m.setPaintProperty(id, "text-color", dark ? "rgb(203 213 225 / 0.78)" : "rgb(71 85 105 / 0.9)");
+    m.setPaintProperty(id, "text-halo-color", dark ? "rgb(15 23 42 / 0.85)" : "rgb(255 255 255 / 0.9)");
+    m.setPaintProperty(id, "text-halo-width", 1.4);
+    m.setPaintProperty(id, "text-halo-blur", 0.4);
+    m.setPaintProperty(id, "text-opacity", [
+      "interpolate",
+      ["linear"],
+      ["zoom"],
+      14,
+      ["match", ["get", "class"], ["minor", "service", "track", "path"], 0, 1],
+      15.5,
+      1,
+    ]);
   }
 
   const layers: string[] = [];
