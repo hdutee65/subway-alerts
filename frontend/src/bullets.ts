@@ -42,8 +42,11 @@ export function setRoutes(r: Record<string, RouteInfo>): void {
 /** LIRR branches are routes "LI1".."LI13" (see backend/scripts/build_lirr.py). */
 export const isLirr = (route: string): boolean => /^LI\d+$/.test(route);
 
+/** Buses go by their name: "B62", "Bx12", "M15-SBS", "SIM1", NICE's "n6" (build_buses.py). */
+export const isBus = (route: string): boolean => /^(B|BX|BM|M|Q|QM|S|SIM|X|N)\d/i.test(route);
+
 export function routeColor(route: string): string {
-  return routes[route]?.color ?? FALLBACK[route] ?? (isLirr(route) ? "#4D5357" : "#7C858C");
+  return routes[route]?.color ?? FALLBACK[route] ?? (isLirr(route) ? "#4D5357" : isBus(route) ? "#0039A6" : "#7C858C");
 }
 
 export function routeLabel(route: string): string {
@@ -60,7 +63,16 @@ export function bullet(route: string, size: "sm" | "md" | "lg" = "md"): HTMLSpan
   const bg = routeColor(route);
   const fg = info?.text_color ?? (DARK_TEXT.has(route) ? "#000000" : "#FFFFFF");
   const label = routeLabel(route);
-  const el = h("span", { class: `bullet bullet-${size}`, "aria-label": `${label} train`, role: "img" }, label);
+  const bus = isBus(route);
+  const el = h(
+    "span",
+    {
+      class: `bullet bullet-${size}${bus ? " bullet-bus" : ""}`,
+      "aria-label": `${label} ${bus ? "bus" : "train"}`,
+      role: "img",
+    },
+    bus ? ["🚌", " ", label] : label,
+  );
   el.style.setProperty("--bullet-bg", bg);
   el.style.setProperty("--bullet-fg", fg);
   if (label.length > 1) el.classList.add("bullet-wide");

@@ -1,21 +1,9 @@
 import json
 from pathlib import Path
 
-from app.mta.bustime import parse_arrivals, parse_stops
+from app.mta.bustime import parse_arrivals
 
 FIXTURES = Path(__file__).parent / "fixtures"
-
-
-def test_stops_carry_their_code_routes_and_colors() -> None:
-    stops = parse_stops(json.loads((FIXTURES / "bustime-stops.json").read_text()))
-    assert [s.code for s in stops] == ["302434", "302447", "999999"]
-    assert stops[0].routes[0].name == "B62" and stops[0].routes[0].color == "#00AEEF"
-    assert stops[0].direction == "SW"
-
-
-def test_stops_also_read_the_general_onebusaway_shape() -> None:
-    body = {"data": {"list": [{"id": "MTA_1", "name": "X", "lat": 40.7, "lon": -74.0, "routes": []}]}}
-    assert parse_stops(body)[0].code == "1"
 
 
 def test_arrivals_use_times_when_known_and_distances_otherwise() -> None:

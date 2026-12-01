@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -77,8 +77,6 @@ def mta_transport(fail: bool = False) -> httpx.MockTransport:
         if "bustime.mta.info" in url:
             if request.url.params.get("key") != "test-bus-key":
                 return httpx.Response(403)
-            if "stops-for-location" in url:
-                return httpx.Response(200, content=(FIXTURES / "bustime-stops.json").read_bytes())
             if "stop-monitoring" in url:
                 # Expected times a few minutes from now, so the board reads like live data.
                 soon = lambda m: datetime.fromtimestamp(time.time() + m * 60, UTC).isoformat()  # noqa: E731
@@ -458,27 +456,68 @@ def test_walks_from_and_to_points_use_the_nearest_entrance(tmp_path: Path) -> No
     assert all(s["entrance"] is None for s in transfers)
 
 
-def test_bus_boards_near_a_point_with_a_key(tmp_path: Path) -> None:
+def test_bus_stops_near_a_point_come_from_the_schedule(api: tuple[TestClient, FakePusher]) -> None:
+    client, _ = api
+    d = client.get("/api/departures", params={"lat": 40.7175, "lon": -73.9566}).json()
+    assert d["buses_enabled"] is False  # no Bus Time key: still the stops, from the schedule
+    stops = d["bus_stops"]
+    assert stops and all(s["code"].startswith("BS") for s in stops)
+    routes = {b["route"] for s in stops for b in s["boards"]}
+    assert "B62" in routes
+    board = next(b for s in stops for b in s["boards"] if b["route"] == "B62")
+    assert board["live"] is False and board["every_minutes"] and board["agency"] == "MTA"
+    assert board["destination"] in {"Astoria", "Downtown Brooklyn"}
+    walks = [s["walk_minutes"] for s in stops]
+    assert walks == sorted(walks)  # nearest first
+
+
+def test_bus_time_key_adds_live_minutes(tmp_path: Path) -> None:
     client, _ = make_client(tmp_path, bus_time_key="test-bus-key")
     d = client.get("/api/departures", params={"lat": 40.7175, "lon": -73.9566}).json()
     assert d["buses_enabled"] is True
-    stops = d["bus_stops"]
-    assert [s["code"] for s in stops] == ["302447", "302434"]  # nearest first; the far stop is left out
-    [board] = stops[0]["boards"]
-    assert board["route"] == "B62" and board["color"] == "#00AEEF"
-    assert board["destination"] == "LONG IS CITY QUEENS PLAZA"
-    assert board["minutes"] in ([2, 13], [3, 14])  # time passes between fixture and request
-    assert board["distance"] == "2 stops away"
-    assert stops[0]["name"] == "Bedford Av/N 7 St"
+    b62 = [b for s in d["bus_stops"] for b in s["boards"] if b["route"] == "B62"]
+    assert any(b["live"] and b["minutes"][:2] in ([2, 13], [3, 14]) for b in b62)
 
 
-def test_no_key_means_no_buses_and_no_bus_time_calls(api: tuple[TestClient, FakePusher]) -> None:
-    client, _ = api
-    d = client.get("/api/departures", params={"lat": 40.7175, "lon": -73.9566}).json()
-    assert d["bus_stops"] == [] and d["buses_enabled"] is False
-
-
-def test_a_wrong_key_still_gives_the_train_boards(tmp_path: Path) -> None:
+def test_a_wrong_key_still_gives_the_schedule(tmp_path: Path) -> None:
     client, _ = make_client(tmp_path, bus_time_key="wrong")
     d = client.get("/api/departures", params={"lat": 40.7175, "lon": -73.9566}).json()
-    assert d["stations"] and d["bus_stops"] == []
+    assert d["stations"] and d["bus_stops"]
+    assert not any(b["live"] for s in d["bus_stops"] for b in s["boards"])
+
+
+def test_trips_take_buses_where_they_beat_the_train(api: tuple[TestClient, FakePusher]) -> None:
+    client, _ = api
+    noon = next_weekday_noon()
+    # Red Hook, far from any subway, to Downtown Brooklyn: the B61.
+    plan = client.get(
+        "/api/plan",
+        params={"lat": 40.6766, "lon": -74.0128, "to_lat": 40.6928, "to_lon": -73.9903, "at": noon},
+    ).json()
+    rides = [s for o in plan["options"] for s in o["steps"] if s["kind"] == "ride"]
+    bus = next(s for s in rides if s["mode"] == "bus")
+    assert bus["route"] == "B61" and bus["agency"] == "MTA" and bus["toward"]
+    assert bus["stops"][0]["id"].startswith("BS") and len(bus["stops"]) >= 3
+
+
+def test_nassau_trips_use_nice_buses_and_their_timetable(api: tuple[TestClient, FakePusher]) -> None:
+    client, _ = api
+    noon = next_weekday_noon()
+    # Hempstead Transit Center to Roosevelt Field mall.
+    plan = client.get(
+        "/api/plan",
+        params={"lat": 40.7062, "lon": -73.6187, "to_lat": 40.7383, "to_lon": -73.6131, "at": noon},
+    ).json()
+    first = next(s for s in plan["options"][0]["steps"] if s["kind"] == "ride")
+    assert first["mode"] == "bus" and first["agency"] == "NICE"
+    assert first["next_trains"]  # from NICE's timetable
+
+
+def next_weekday_noon() -> int:
+    from zoneinfo import ZoneInfo
+
+    day = datetime.now(ZoneInfo("America/New_York")).replace(hour=12, minute=0, second=0, microsecond=0)
+    while True:
+        day = day + timedelta(days=1)
+        if day.weekday() < 5:
+            return int(day.timestamp())

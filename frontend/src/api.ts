@@ -104,7 +104,8 @@ export interface PlanStep {
   route: string | null;
   direction: "N" | "S" | null;
   toward: string | null;
-  mode?: "subway" | "lirr"; // ride steps
+  mode?: "subway" | "lirr" | "bus"; // ride steps
+  agency?: string | null; // buses: "MTA" or "NICE"
   route_name?: string | null; // "Hempstead Branch"
   color?: string | null;
   text_color?: string | null;
@@ -148,12 +149,14 @@ export interface BusBoard {
   destination: string;
   color: string | null;
   text_color: string | null;
-  minutes: number[];
-  distance: string | null; // the first bus: "2 stops away"
+  minutes: number[]; // live (MTA Bus Time) or timetable (NICE); may be empty
+  live: boolean;
+  every_minutes: number | null; // scheduled gap at this hour
+  agency: string | null; // "MTA" or "NICE"
 }
 
 export interface BusStop {
-  code: string;
+  code: string; // planner stop id: "BS308209", "NI4427"
   name: string;
   lat: number;
   lon: number;

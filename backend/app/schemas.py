@@ -196,7 +196,8 @@ class PlanStepOut(BaseModel):
     route: str | None = None
     direction: str | None = None
     toward: str | None = None  # terminal station name, like the sign on the train
-    mode: str = "subway"  # ride steps: "subway" or "lirr"
+    mode: str = "subway"  # ride steps: "subway", "lirr" or "bus"
+    agency: str | None = None  # buses: "MTA" or "NICE"
     route_name: str | None = None  # "Hempstead Branch"; subway lines go by their letter
     color: str | None = None  # line color from the GTFS
     text_color: str | None = None
@@ -253,16 +254,20 @@ class DepartureStationOut(BaseModel):
 
 
 class BusBoardOut(BaseModel):
-    route: str  # "M7"
+    """One bus route and direction at a stop."""
+
+    route: str  # "M7", "n6"
     destination: str
     color: str | None = None
     text_color: str | None = None
-    minutes: list[int]  # predicted minutes until the next buses (may be empty)
-    distance: str | None = None  # the first bus: "2 stops away", "approaching"
+    minutes: list[int]  # until the next buses: live (MTA) or timetable (NICE); may be empty
+    live: bool = False
+    every_minutes: int | None = None  # scheduled gap between buses at this hour
+    agency: str | None = None  # "MTA" or "NICE"
 
 
 class BusStopOut(BaseModel):
-    code: str
+    code: str  # stop id in the planner ("BS308209", "NI4427")
     name: str
     lat: float
     lon: float

@@ -17,6 +17,7 @@ from typing import Literal
 Direction = Literal["N", "S"]
 DATA_FILE = Path(__file__).resolve().parent.parent / "data" / "subway.json"
 LIRR_FILE = DATA_FILE.with_name("lirr.json")
+BUSES_FILE = DATA_FILE.with_name("buses.json")
 
 # Express variants are folded into the route riders know ("6X" diamond trains are 6 trains).
 ROUTE_ALIASES = {"6X": "6", "7X": "7", "FX": "F", "SS": "SI", "SIR": "SI"}
@@ -54,8 +55,10 @@ class StaticData:
         self.run_times: dict[str, dict[str, int]] = raw.get("run_times", {})
         # [from station, to station, min seconds] walking transfers inside station complexes.
         self.transfers: list[list] = raw.get("transfers", [])  # type: ignore[type-arg]
-        # LIRR only: day type -> "station|route|direction" -> departure minutes after midnight.
+        # LIRR and NICE: day type -> "station|route|direction" -> departure minutes after midnight.
         self.timetable: dict[str, dict[str, list[int]]] = raw.get("timetable", {})
+        # Routes whose waits come from the timetable instead of half the gap between trains.
+        self.timetabled: set[str] = {key.split("|")[1] for day in self.timetable.values() for key in day}
 
     def merged(self, other: StaticData) -> StaticData:
         """One network from two feeds (the subway plus the LIRR) for the trip planner.
@@ -68,13 +71,28 @@ class StaticData:
                 "headways": {**self.headways, **other.headways},
                 "run_times": {**self.run_times, **other.run_times},
                 "transfers": [*self.transfers, *other.transfers],
-                "timetable": {**self.timetable, **other.timetable},
+                # Keyed by day type first, so merge day by day (not one feed's days over the other's).
+                "timetable": {
+                    day: {**self.timetable.get(day, {}), **other.timetable.get(day, {})}
+                    for day in {*self.timetable, *other.timetable}
+                },
             }
         )
 
     def is_rail(self, route: str) -> bool:
         """Commuter rail (the LIRR) rather than the subway."""
         return self.routes.get(route, {}).get("mode") == "lirr"
+
+    def mode(self, route: str) -> str:
+        """ "subway", "lirr" or "bus"."""
+        return str(self.routes.get(route, {}).get("mode", "subway"))
+
+    def is_bus(self, route: str) -> bool:
+        return self.mode(route) == "bus"
+
+    def is_bus_stop(self, station: str) -> bool:
+        routes = self.stations.get(station, {}).get("routes", [])
+        return bool(routes) and all(self.is_bus(r) for r in routes)
 
     def station_name(self, stop_id: str) -> str:
         return str(self.stations.get(stop_id, {}).get("name", stop_id))
@@ -137,3 +155,9 @@ def load_static(path: Path = DATA_FILE) -> StaticData:
 def load_lirr() -> StaticData:
     """The LIRR, shaped like the subway data (see scripts/build_lirr.py)."""
     return StaticData(json.loads(LIRR_FILE.read_text()))
+
+
+@lru_cache(maxsize=1)
+def load_buses() -> StaticData:
+    """MTA and NICE buses, shaped like the subway data (see scripts/build_buses.py)."""
+    return StaticData(json.loads(BUSES_FILE.read_text()))

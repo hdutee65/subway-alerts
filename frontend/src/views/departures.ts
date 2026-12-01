@@ -148,11 +148,6 @@ const HEADINGS: Record<string, string> = {
   NW: "northwest",
 };
 
-/** "LONG IS CITY QUEENS PLAZA" -> "Long Is City Queens Plaza" (Bus Time shouts). */
-export function titleCase(text: string): string {
-  return text.toLowerCase().replace(/(^|[\s/-])(\p{L})/gu, (_, sep: string, c: string) => sep + c.toUpperCase());
-}
-
 function busPill(board: BusBoard): HTMLElement {
   const pill = h("span", { class: "bus-pill", "aria-label": `${board.route} bus` }, board.route);
   pill.style.background = board.color ?? "#0039A6";
@@ -170,8 +165,18 @@ function busRow(board: BusBoard, fetchedAt: number): HTMLElement {
     h(
       "span",
       { class: "board-to" },
-      h("strong", {}, titleCase(board.destination)),
-      board.distance ? h("small", { class: "muted" }, board.distance) : null,
+      h("strong", {}, board.destination),
+      h(
+        "small",
+        { class: "muted" },
+        [
+          board.agency === "NICE" ? "NICE" : null,
+          board.live ? "Live" : board.minutes.length ? "Timetable" : null,
+          board.every_minutes ? `every ${board.every_minutes} min` : null,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      ),
     ),
     h(
       "span",
@@ -182,7 +187,7 @@ function busRow(board: BusBoard, fetchedAt: number): HTMLElement {
             first > 0 ? h("small", {}, " min") : null,
             rest.length ? h("small", { class: "muted" }, ` · ${rest.join(", ")}`) : null,
           ]
-        : h("small", { class: "muted" }, "No time yet"),
+        : h("small", { class: "muted" }, board.every_minutes ? `~${board.every_minutes} min` : "—"),
     ),
   );
 }

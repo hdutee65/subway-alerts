@@ -78,7 +78,7 @@ export async function mockApi(
         bus_stops: query.has("lat")
           ? [
               {
-                code: "305423",
+                code: "BS305423",
                 name: "Bedford Av/N 7 St",
                 lat: 40.7178,
                 lon: -73.9573,
@@ -87,11 +87,13 @@ export async function mockApi(
                 boards: [
                   {
                     route: "B62",
-                    destination: "DOWNTOWN BROOKLYN FULTON MALL",
+                    destination: "Downtown Brooklyn",
                     color: "#006CB7",
                     text_color: "#FFFFFF",
                     minutes: [4, 16],
-                    distance: "2 stops away",
+                    live: true,
+                    every_minutes: 10,
+                    agency: "MTA",
                   },
                 ],
               },

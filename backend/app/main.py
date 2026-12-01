@@ -10,8 +10,10 @@ import contextlib
 import hashlib
 import hmac
 import logging
+import math
 import secrets
-from collections.abc import AsyncIterator, Iterator
+from collections import defaultdict
+from collections.abc import AsyncIterator, Iterable, Iterator
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
@@ -30,10 +32,10 @@ from app.live import next_trains, prev_index, train_positions
 from app.matching import NYC, STATUS_LABELS, alert_hits_segment, line_status, watch_window
 from app.models import Commute, DailyVisits, Device, Notification, PushSubscription
 from app.mta.alerts import Alert
-from app.mta.bustime import BusArrival, BusTime, BusTimeError
+from app.mta.bustime import BusTime
 from app.mta.client import MtaClient
 from app.mta.elevators import Elevators
-from app.mta.static import Direction, Segment, SegmentError, StaticData, load_lirr, load_static
+from app.mta.static import Direction, Segment, SegmentError, StaticData, load_buses, load_lirr, load_static
 from app.mta.trips import Arrival
 from app.places import PlaceSearch
 from app.planner import (
@@ -59,7 +61,9 @@ MAX_AHEAD_S = 7 * 24 * 3600  # how far ahead a trip can be planned
 DEPARTURES_RADIUS_M = 800  # stations within this walk show up under "near me"
 DEPARTURES_MAX_STATIONS = 4
 BUS_RADIUS_M = 400  # bus stops are everywhere: only the ones a few minutes away
-BUS_MAX_STOPS = 4
+BUS_MAX_STOPS = 6
+MTA_BUS_PREFIX = "BS"  # MTA bus stop ids in the planner; without it, Bus Time's stop code
+COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
 
 
 def hash_token(token: str) -> str:
@@ -241,9 +245,11 @@ def create_app(
             )
         return schemas.StatusOut(feed_timestamp=ts, lines=lines)
 
-    # The planner searches the subway plus the LIRR; everything else is subway-only.
-    planner = Planner(static.merged(load_lirr()))
+    # The planner searches the subway, the LIRR and the buses (MTA and NICE); line status
+    # and commute alerts are subway-only.
+    planner = Planner(static.merged(load_lirr()).merged(load_buses()))
     net = planner.static
+    bus_time = BusTime(client_http, settings.bus_time_key) if settings.bus_time_key else None
     places = PlaceSearch(client_http)
     entrances = load_entrances()
 
@@ -323,9 +329,20 @@ def create_app(
         except PlanError as exc:
             raise HTTPException(404 if "Unknown" in str(exc) else 422, str(exc)) from exc
 
-        first_routes = {o.rides[0].route for o in options if o.rides}
+        first_rides = [o.rides[0] for o in options if o.rides]
+        first_routes = {r.route for r in first_rides if not net.is_bus(r.route)}
         trips = await client.trips(first_routes) if first_routes and not later else None
         by_stop = trips.by_stop() if trips else {}
+        # The first bus of a trip: live arrivals at its stop from MTA Bus Time.
+        bus_stops = {r.stops[0] for r in first_rides if r.stops[0].startswith(MTA_BUS_PREFIX)}
+        buses = await live_buses(bus_stops) if bus_stops and not later else {}
+        for (stop, route), minutes in buses.items():
+            for r in first_rides:
+                if r.stops[0] == stop and r.route == route:
+                    by_stop.setdefault((route, stop, r.direction), []).extend(
+                        Arrival(trip_id="", route=route, station=stop, direction=r.direction, time=now + m * 60)
+                        for m in minutes
+                    )
         active = [a for a in alerts if a.is_active(now)]
         return schemas.PlanOut(
             from_name=from_name,
@@ -364,7 +381,7 @@ def create_app(
     def elevator_fields(step: RideStep, lifts: Elevators | None) -> dict[str, Any]:
         """Elevators out where you get on and off this train, and whether those stations
         are step-free. Only subway stations are in the MTA's elevator feed."""
-        if lifts is None or net.is_rail(step.route):
+        if lifts is None or net.mode(step.route) != "subway":
             return {}
         ends = (step.stops[0], step.stops[-1])
         return {
@@ -420,8 +437,8 @@ def create_app(
                 upcoming = [max(0, (a.time - now) // 60) for a in trains[:3]]
                 if trains:
                     wait_s, live = trains[0].time - now - elapsed, True
-                elif net.is_rail(step.route):
-                    # No live data for this LIRR train: the next trains from the timetable.
+                elif step.route in net.timetabled:
+                    # No live data for this LIRR train or NICE bus: the next ones in the timetable.
                     at = datetime.fromtimestamp(now + elapsed, NYC)
                     upcoming = [
                         (elapsed + s) // 60 for s in net.departures(step.stops[0], step.route, step.direction, at)
@@ -437,8 +454,9 @@ def create_app(
                     minutes=max(1, round(step.ride_s / 60)),
                     route=step.route,
                     direction=step.direction,
-                    toward=net.station_name(terminal) if terminal else None,
-                    mode="lirr" if net.is_rail(step.route) else "subway",
+                    toward=toward_of(step.route, step.direction, terminal),
+                    mode=net.mode(step.route),
+                    agency=net.routes.get(step.route, {}).get("agency"),
                     route_name=net.routes.get(step.route, {}).get("name"),
                     color=net.routes.get(step.route, {}).get("color"),
                     text_color=net.routes.get(step.route, {}).get("text_color"),
@@ -458,7 +476,6 @@ def create_app(
             steps=steps,
         )
 
-    bus_time = BusTime(client_http, settings.bus_time_key) if settings.bus_time_key else None
     prev = prev_index(planner.edges)
     coords = {sid: (float(s["lat"]), float(s["lon"])) for sid, s in net.stations.items()}
 
@@ -483,7 +500,7 @@ def create_app(
             near = sorted(
                 (distance_m(lat, lon, s["lat"], s["lon"]), sid)
                 for sid, s in net.stations.items()
-                if distance_m(lat, lon, s["lat"], s["lon"]) <= DEPARTURES_RADIUS_M
+                if sid not in planner.bus_stops and distance_m(lat, lon, s["lat"], s["lon"]) <= DEPARTURES_RADIUS_M
             )
             walks = {sid: max(1, round(walk_seconds(d) / 60)) for d, sid in near[:DEPARTURES_MAX_STATIONS]}
         else:
@@ -531,54 +548,98 @@ def create_app(
             generated_at=now, stations=out, bus_stops=bus_stops, buses_enabled=bus_time is not None
         )
 
-    async def bus_boards(lat: float, lon: float) -> list[schemas.BusStopOut]:
-        """The closest bus stops (one per direction of travel) with their next buses.
-        Bus Time being down, or no key, just means no buses on the board."""
+    def toward_of(route: str, direction: Direction, terminal: str | None) -> str | None:
+        """Where the train or bus is headed: a bus's headsign, a train's last stop."""
+        sign = net.routes.get(route, {}).get("toward", {}).get(direction)
+        return sign or (net.station_name(terminal) if terminal else None)
+
+    async def live_buses(stops: Iterable[str]) -> dict[tuple[str, str], list[int]]:
+        """(stop, route) -> minutes until the next buses, from MTA Bus Time. Empty without
+        a key or when Bus Time is down: the schedule still answers."""
         if bus_time is None:
-            return []
-        try:
-            stops = await bus_time.stops_near(lat, lon)
-        except BusTimeError as exc:
-            log.warning("bus stops: %s", exc)
-            return []
-        near = sorted(
-            (distance_m(lat, lon, s.lat, s.lon), s) for s in stops if distance_m(lat, lon, s.lat, s.lon) <= BUS_RADIUS_M
+            return {}
+        stops = list(stops)
+        results = await asyncio.gather(
+            *(bus_time.arrivals(s.removeprefix(MTA_BUS_PREFIX)) for s in stops), return_exceptions=True
         )
-        picked = near[:BUS_MAX_STOPS]
-        results = await asyncio.gather(*(bus_time.arrivals(s.code) for _, s in picked), return_exceptions=True)
-        out = []
-        for (dist, stop), arrivals in zip(picked, results, strict=True):
+        out: dict[tuple[str, str], list[int]] = {}
+        for stop, arrivals in zip(stops, results, strict=True):
             if isinstance(arrivals, BaseException):
                 log.warning("bus arrivals: %s", arrivals)
                 continue
-            colors = {r.name: r for r in stop.routes}
-            groups: dict[tuple[str, str], list[BusArrival]] = {}
             for a in arrivals:
-                groups.setdefault((a.route, a.destination), []).append(a)
-            boards = [
-                schemas.BusBoardOut(
-                    route=route,
-                    destination=dest,
-                    color=colors[route].color if route in colors else None,
-                    text_color=colors[route].text_color if route in colors else None,
-                    minutes=[a.minutes for a in items if a.minutes is not None][:3],
-                    distance=items[0].distance,
+                if a.minutes is not None:
+                    out.setdefault((stop, a.route), []).append(a.minutes)
+        return out
+
+    async def bus_boards(lat: float, lon: float) -> list[schemas.BusStopOut]:
+        """The bus stops around a point, from the schedule (MTA and NICE): the closest stop
+        of each route and direction, with when the next buses come. Live from MTA Bus Time
+        when there's a key; otherwise the timetable (NICE) or how often they run."""
+        nearest: dict[tuple[str, Direction], tuple[float, str]] = {}
+        for sid, d in planner.nearby_bus_stops(lat, lon, BUS_RADIUS_M).items():
+            for key in planner.serves[sid]:
+                if (key not in nearest or d < nearest[key][0]) and has_next_stop(sid, *key):
+                    nearest[key] = (d, sid)
+        by_stop: dict[str, list[tuple[str, Direction]]] = defaultdict(list)
+        for key, (_, sid) in nearest.items():
+            by_stop[sid].append(key)
+        picked = sorted(by_stop, key=lambda s: nearest[by_stop[s][0]][0])[:BUS_MAX_STOPS]
+        live = await live_buses(s for s in picked if s.startswith(MTA_BUS_PREFIX))
+        now_dt = datetime.now(NYC)
+        out = []
+        for sid in picked:
+            info = net.stations[sid]
+            boards = []
+            for route, direction in sorted(by_stop[sid]):
+                meta = net.routes.get(route, {})
+                minutes = sorted(live.get((sid, route), []))[:3]
+                headway = net.scheduled_headway(route, direction, now_dt)
+                if route in net.timetabled:
+                    minutes = [s // 60 for s in net.departures(sid, route, direction, now_dt)]
+                    if not minutes:
+                        continue  # no more buses today
+                elif headway is None and not minutes:
+                    continue  # not running at this hour
+                boards.append(
+                    schemas.BusBoardOut(
+                        route=route,
+                        destination=toward_of(route, direction, planner.terminal(route, direction, sid)) or "",
+                        color=meta.get("color"),
+                        text_color=meta.get("text_color"),
+                        minutes=minutes,
+                        live=(sid, route) in live,
+                        every_minutes=round(headway / 60) if headway else None,
+                        agency=meta.get("agency"),
+                    )
                 )
-                for (route, dest), items in groups.items()
-            ]
             if boards:
                 out.append(
                     schemas.BusStopOut(
-                        code=stop.code,
-                        name=stop.name.title(),
-                        lat=stop.lat,
-                        lon=stop.lon,
-                        direction=stop.direction,
-                        walk_minutes=max(1, round(walk_seconds(dist) / 60)),
+                        code=sid,
+                        name=info["name"],
+                        lat=info["lat"],
+                        lon=info["lon"],
+                        direction=heading(sid, *by_stop[sid][0]),
+                        walk_minutes=max(1, round(walk_seconds(nearest[by_stop[sid][0]][0]) / 60)),
                         boards=boards,
                     )
                 )
         return out
+
+    def has_next_stop(stop: str, route: str, direction: Direction) -> bool:
+        """False at the last stop of a route: nobody boards there."""
+        return any(r == route and d == direction for r, d, _, _ in planner.edges.get(stop, ()))
+
+    def heading(stop: str, route: str, direction: Direction) -> str | None:
+        """Which way buses leave this stop ("SW"): toward the next stop on the route."""
+        nxt = next((b for r, d, b, _ in planner.edges.get(stop, ()) if r == route and d == direction), None)
+        if nxt is None:
+            return None
+        a, b = net.stations[stop], net.stations[nxt]
+        east = (b["lon"] - a["lon"]) * math.cos(math.radians(a["lat"]))
+        bearing = math.degrees(math.atan2(east, b["lat"] - a["lat"])) % 360
+        return COMPASS[round(bearing / 45) % 8]
 
     @app.get("/api/trains", response_model=schemas.TrainsOut)
     async def trains(
@@ -586,7 +647,7 @@ def create_app(
         routes: Annotated[str, Query(max_length=60, description="comma-separated subway or LIRR routes")],
     ) -> schemas.TrainsOut:
         """Where each train on these lines is now, estimated from its next predicted stop."""
-        wanted = {r for r in routes.split(",") if r in net.routes}
+        wanted = {r for r in routes.split(",") if r in net.routes and not net.is_bus(r)}
         if not wanted:
             raise HTTPException(422, "Pick at least one subway or LIRR line")
         now = int(datetime.now(NYC).timestamp())

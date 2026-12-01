@@ -713,3 +713,6 @@ button.board-station { text-decoration: underline; text-decoration-color: var(--
   flex: none; min-width: 44px; padding: 3px 7px; border-radius: 6px; text-align: center;
   font-weight: 800; font-size: 0.85rem; letter-spacing: 0.02em;
 }
+
+/* A bus in a trip: a rounded tag with the route name, not a round subway bullet. */
+.bullet.bullet-bus { border-radius: 6px; width: auto; padding: 0 6px; gap: 2px; }

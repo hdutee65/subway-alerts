@@ -140,7 +140,11 @@ async function alertRider(title: string, body: string): Promise<void> {
 }
 
 const lineName = (step: PlanStep) =>
-  isLirr(step.route ?? "") ? `LIRR ${step.route_name ?? ""}`.trim() : `${routeLabel(step.route ?? "")} train`;
+  isLirr(step.route ?? "")
+    ? `LIRR ${step.route_name ?? ""}`.trim()
+    : step.mode === "bus"
+      ? `${step.agency === "NICE" ? "NICE " : ""}${step.route ?? ""} bus`
+      : `${routeLabel(step.route ?? "")} train`;
 
 /** Open GO for one trip option. Returns when the rider ends it. */
 export function startGo(plan: PlanResponse, option: PlanOption, destination: TripEnd): void {

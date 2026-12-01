@@ -23,6 +23,10 @@ Moves and their cost in seconds:
 Edge weights are all non-negative, so the first time the destination comes off the
 priority queue is the fastest trip.
 
+Buses are lines like any other (MTA and NICE, see scripts/build_buses.py). Bus stops
+have no transfers listed, so the planner links every bus stop to the stops and stations
+within a short walk when it starts.
+
 From a GPS position the search is multi-source: every station within walking distance
 starts in the queue with its walking time as the initial cost, so a farther station on
 a faster line can win. A typed place (an address or landmark) works the same way, and
@@ -58,6 +62,14 @@ DETOUR = 1.3  # streets are longer than a straight line; a grid averages about 1
 NEARBY_M = 1200  # always consider stations up to this far (straight line)
 NEARBY_MAX = 8
 REACH_LIMIT_M = 8000  # past this, walking to a station isn't a real option
+
+# Buses.
+BUS_LINK_M = 250  # bus stops this close are linked by a walk (other corner, other street)
+BUS_TRAIN_LINK_M = 300  # and to a train station this close
+FIND_PLATFORM_S = 120  # bus <-> train: stairs and fare control on top of the walk
+BUS_NEARBY_M = 500  # from a point: the closest stop of each bus route within this
+BUS_NEARBY_FAR_M = 1000  # when no train station is close, look farther
+BUS_BOARD_PENALTY_S = 60  # buses get stuck in traffic; on a tie, take the train
 
 BlockedFn = Callable[[str, Direction, str, str], bool]
 
@@ -139,6 +151,42 @@ class Planner:
         for a, b, secs in static.transfers:
             self.walks[a][b] = min(int(secs), self.walks[a].get(b, 10**9))
             self.walks[b][a] = min(int(secs), self.walks[b].get(a, 10**9))
+        self.bus_routes = {r for r in static.routes if static.is_bus(r)}
+        self.bus_stops = {s for s in static.stations if static.is_bus_stop(s)}
+        # bus stop -> the (route, direction) pairs that stop there
+        self.serves: dict[str, set[tuple[str, Direction]]] = defaultdict(set)
+        for a, out in self.edges.items():
+            for route, direction, b, _ in out:
+                if route in self.bus_routes:
+                    self.serves[a].add((route, direction))
+                    self.serves[b].add((route, direction))
+        if self.bus_stops:
+            self._link_bus_stops()
+
+    def _link_bus_stops(self) -> None:
+        """Walks between each bus stop and the stops and stations around it, found with a
+        grid of ~300 m cells so it's not 16,000 x 16,000 distance checks."""
+        cell = 0.003
+        grid: dict[tuple[int, int], list[str]] = defaultdict(list)
+        for sid, s in self.static.stations.items():
+            grid[(int(s["lat"] // cell), int(s["lon"] // cell))].append(sid)
+        for a in self.bus_stops:
+            sa = self.static.stations[a]
+            ci, cj = int(sa["lat"] // cell), int(sa["lon"] // cell)
+            for di in (-1, 0, 1):
+                for dj in (-1, 0, 1):
+                    for b in grid.get((ci + di, cj + dj), []):
+                        if b == a:
+                            continue
+                        sb = self.static.stations[b]
+                        d = distance_m(sa["lat"], sa["lon"], sb["lat"], sb["lon"])
+                        if b in self.bus_stops:
+                            if d <= BUS_LINK_M:
+                                self.walks[a][b] = min(walk_seconds(d), self.walks[a].get(b, 10**9))
+                        elif d <= BUS_TRAIN_LINK_M:
+                            secs = walk_seconds(d) + FIND_PLATFORM_S
+                            self.walks[a][b] = min(secs, self.walks[a].get(b, 10**9))
+                            self.walks[b][a] = min(secs, self.walks[b].get(a, 10**9))
 
     def complex_of(self, station: str) -> set[str]:
         """The station plus same-named stations it connects to by walking. The schedule
@@ -156,18 +204,44 @@ class Planner:
         out in Nassau). Where stations are that sparse, the closest subway and the closest
         LIRR station also make the list, so if one isn't running at that hour (or at all,
         like Belmont Park on a non-race day) the other still gives a trip."""
-        by_distance = sorted((distance_m(lat, lon, s["lat"], s["lon"]), sid) for sid, s in self.static.stations.items())
-        if not by_distance or by_distance[0][0] > limit_m:
-            raise PlanError("That's too far from the subway and the LIRR to walk")
-        radius = min(limit_m, max(NEARBY_M, by_distance[0][0] * 1.5 + 500))
-        picked = {sid: d for d, sid in by_distance[:NEARBY_MAX] if d <= radius}
-        if by_distance[0][0] <= NEARBY_M:
-            return {sid: walk_seconds(d) for sid, d in picked.items()}  # in the city: plenty nearby
-        for rail in (False, True):
-            closest = next((x for x in by_distance if self.is_rail_station(x[1]) == rail), None)
-            if closest and closest[0] <= limit_m:
-                picked.setdefault(closest[1], closest[0])
+        by_distance = sorted(
+            (distance_m(lat, lon, s["lat"], s["lon"]), sid)
+            for sid, s in self.static.stations.items()
+            if sid not in self.bus_stops
+        )
+        trains_close = bool(by_distance) and by_distance[0][0] <= NEARBY_M
+        buses = self.nearby_bus_stops(lat, lon, BUS_NEARBY_M if trains_close else BUS_NEARBY_FAR_M)
+        if (not by_distance or by_distance[0][0] > limit_m) and not buses:
+            raise PlanError("That's too far from any train or bus to walk")
+        picked: dict[str, float] = {}
+        if by_distance and by_distance[0][0] <= limit_m:
+            radius = min(limit_m, max(NEARBY_M, by_distance[0][0] * 1.5 + 500))
+            picked = {sid: d for d, sid in by_distance[:NEARBY_MAX] if d <= radius}
+            if not trains_close:
+                for rail in (False, True):
+                    closest = next((x for x in by_distance if self.is_rail_station(x[1]) == rail), None)
+                    if closest and closest[0] <= limit_m:
+                        picked.setdefault(closest[1], closest[0])
+        picked.update(buses)
         return {sid: walk_seconds(d) for sid, d in picked.items()}
+
+    def nearby_bus_stops(self, lat: float, lon: float, radius_m: float = BUS_NEARBY_M) -> dict[str, float]:
+        """The closest stop of every bus route and direction within `radius_m`, with its
+        distance. Not just the closest stops: those may all be for one route, while the
+        bus you need stops a block further."""
+        best: dict[tuple[str, Direction], tuple[float, str]] = {}
+        box = radius_m / 111_000
+        for sid in self.bus_stops:
+            s = self.static.stations[sid]
+            if abs(s["lat"] - lat) > box or abs(s["lon"] - lon) > box * 1.4:
+                continue
+            d = distance_m(lat, lon, s["lat"], s["lon"])
+            if d > radius_m:
+                continue
+            for key in self.serves.get(sid, ()):
+                if key not in best or d < best[key][0]:
+                    best[key] = (d, sid)
+        return {sid: d for d, sid in best.values()}
 
     def is_rail_station(self, station: str) -> bool:
         return any(self.static.is_rail(r) for r in self.static.stations[station].get("routes", []))
@@ -181,7 +255,7 @@ class Planner:
         time them). LIRR: the next departure in the timetable once you reach the platform,
         `elapsed` seconds into the trip. Waiting for a fixed timetable keeps Dijkstra
         correct: reaching a station earlier never means leaving it later."""
-        if station and self.static.timetable and self.static.is_rail(route):
+        if station and route in self.static.timetabled:
             return self.static.next_departure(station, route, direction, when + timedelta(seconds=elapsed))
         headway = self.static.scheduled_headway(route, direction, when)
         if headway is None:
@@ -197,6 +271,7 @@ class Planner:
         blocked: BlockedFn | None = None,
         delayed: Iterable[tuple[str, Direction]] = (),
         exclude: Iterable[str] = (),
+        bus: bool = True,
     ) -> Itinerary:
         # To a place: each nearby station ends the trip with a walk of `finish[station]`.
         finish: dict[str, int] = {}
@@ -218,9 +293,19 @@ class Planner:
             # From a GPS position: a multi-source search where each nearby station starts
             # with the time it takes to walk there. The walk counts like any other edge.
             origins = dict(origin)
-        excluded = set(exclude)
+        excluded = set(exclude) | (set() if bus else self.bus_routes)
         slow = set(delayed)
         is_blocked = blocked or (lambda *_: False)
+        # Headway waits depend only on the line and the hour: look each one up once.
+        waits: dict[tuple[str, Direction], int | None] = {}
+
+        def wait_for(route: str, direction: Direction, station: str, elapsed: int) -> int | None:
+            if route in self.static.timetabled:
+                return self.expected_wait(route, direction, when, station, elapsed)
+            key = (route, direction)
+            if key not in waits:
+                waits[key] = self.expected_wait(route, direction, when)
+            return waits[key]
 
         starts = {("walk", s, False): secs for s, secs in origins.items()}
         best: dict[tuple, int] = dict(starts)  # type: ignore[type-arg]
@@ -251,11 +336,13 @@ class Planner:
                 for route, direction, _, _ in self.edges.get(station, []):
                     if route in excluded:
                         continue
-                    wait = self.expected_wait(route, direction, when, station, cost)
+                    wait = wait_for(route, direction, station, cost)
                     if wait is None:
                         continue
-                    extra = (TRANSFER_PENALTY_S if ridden else 0) + (
-                        DELAY_PENALTY_S if (route, direction) in slow else 0
+                    extra = (
+                        (TRANSFER_PENALTY_S if ridden else 0)
+                        + (DELAY_PENALTY_S if (route, direction) in slow else 0)
+                        + (BUS_BOARD_PENALTY_S if route in self.bus_routes else 0)
                     )
                     push(("ride", station, route, direction), cost + wait + extra, state)
                 for other, secs in self.walks.get(station, {}).items():
@@ -266,7 +353,7 @@ class Planner:
                     if r == route and d == direction and not is_blocked(route, direction, station, nxt):
                         push(("ride", nxt, route, direction), cost + secs, state)
                 push(("walk", station, True), cost, state)
-        raise PlanError("No subway route found between those places right now")
+        raise PlanError("No route found between those places right now")
 
     def options(
         self,
@@ -278,18 +365,24 @@ class Planner:
         delayed: Iterable[tuple[str, Direction]] = (),
         limit: int = 3,
     ) -> list[Itinerary]:
-        """The fastest trip plus alternatives that avoid one of its lines, fastest first."""
+        """The fastest trip plus alternatives that avoid one of its lines, fastest first.
+        When the fastest takes a bus, a trains-only trip is tried too (some riders would
+        rather not, and trains don't sit in traffic)."""
         delayed = list(delayed)
         best = self.plan(origin, destination, when, blocked=blocked, delayed=delayed)
         if not best.rides:  # both ends near the same station: the fastest "trip" is a walk
-            raise PlanError(f"It's about a {max(1, round(best.total_s / 60))} min walk, faster than the subway")
+            minutes = max(1, round(best.total_s / 60))
+            raise PlanError(f"It's about a {minutes} min walk, faster than taking a train or bus")
         found = {best.signature: best}
-        for route in dict.fromkeys(best.signature):
+        tries: list[dict[str, object]] = [{"exclude": {route}} for route in dict.fromkeys(best.signature)]
+        if any(r.route in self.bus_routes for r in best.rides):
+            tries.append({"bus": False})
+        for extra in tries:
             try:
-                alt = self.plan(origin, destination, when, blocked=blocked, delayed=delayed, exclude={route})
+                alt = self.plan(origin, destination, when, blocked=blocked, delayed=delayed, **extra)  # type: ignore[arg-type]
             except PlanError:
                 continue
-            if not any(a == b for a, b in itertools.pairwise(alt.signature)):  # no U-turns on one line
+            if alt.rides and not any(a == b for a, b in itertools.pairwise(alt.signature)):  # no U-turns on one line
                 found.setdefault(alt.signature, alt)
         # Alternatives much slower than the best trip aren't worth showing.
         cutoff = best.total_s * 1.5 + 300

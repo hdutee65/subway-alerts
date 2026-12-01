@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { LiveTrain, PlanOption, PlanStep } from "../../src/api";
-import { busBoards, dueLabel, minutesNow, titleCase } from "../../src/views/departures";
+import type { BusStop, LiveTrain, PlanOption, PlanStep } from "../../src/api";
+import { busBoards, dueLabel, minutesNow } from "../../src/views/departures";
 import { trainFeatures } from "../../src/views/routemap";
 
 describe("departure board countdown", () => {
@@ -41,40 +41,45 @@ describe("live trains on the map", () => {
 });
 
 describe("bus boards", () => {
-  it("title-cases Bus Time's capitals", () => {
-    expect(titleCase("LONG IS CITY QUEENS PLAZA")).toBe("Long Is City Queens Plaza");
-    expect(titleCase("BROADWAY/W 42 ST")).toBe("Broadway/W 42 St");
+  const stop = (boards: BusStop["boards"]): BusStop => ({
+    code: "BS1",
+    name: "Broadway/W 42 St",
+    lat: 40.75,
+    lon: -73.98,
+    direction: "SW",
+    walk_minutes: 2,
+    boards,
+  });
+  const board = (extra: Partial<BusStop["boards"][number]>): BusStop["boards"][number] => ({
+    route: "M7",
+    destination: "W Village",
+    color: null,
+    text_color: null,
+    minutes: [],
+    live: false,
+    every_minutes: 8,
+    agency: "MTA",
+    ...extra,
   });
 
-  it("shows each stop's buses, and nothing when there are no stops", () => {
+  it("shows nothing when there are no stops", () => {
     expect(busBoards([], Date.now())).toBeNull();
-    const el = busBoards(
-      [
-        {
-          code: "1",
-          name: "Broadway/W 42 St",
-          lat: 40.75,
-          lon: -73.98,
-          direction: "SW",
-          walk_minutes: 2,
-          boards: [
-            {
-              route: "M7",
-              destination: "W VILLAGE",
-              color: null,
-              text_color: null,
-              minutes: [],
-              distance: "approaching",
-            },
-          ],
-        },
-      ],
-      Date.now(),
-    );
-    const text = el?.textContent ?? "";
+  });
+
+  it("without live times, says how often the bus comes", () => {
+    const text = busBoards([stop([board({})])], Date.now())?.textContent ?? "";
     expect(text).toContain("heading southwest");
     expect(text).toContain("W Village");
-    expect(text).toContain("approaching");
-    expect(text).toContain("No time yet");
+    expect(text).toContain("every 8 min");
+    expect(text).toContain("~8 min");
+  });
+
+  it("labels live MTA times and NICE's timetable", () => {
+    const now = Date.now();
+    const live = busBoards([stop([board({ minutes: [3, 12], live: true })])], now)?.textContent ?? "";
+    expect(live).toContain("Live");
+    expect(live).toContain("3");
+    const nice = busBoards([stop([board({ route: "n6", minutes: [20], agency: "NICE" })])], now)?.textContent ?? "";
+    expect(nice).toContain("NICE · Timetable");
   });
 });

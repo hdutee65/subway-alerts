@@ -245,3 +245,43 @@ def test_lirr_waits_for_the_next_train_in_the_timetable(planner: Planner) -> Non
     assert planner.static.departures("LI359", "LI10", "S", before)[0] == 10 * 60
     late = WEEKDAY_2AM.replace(hour=23, minute=59)
     assert all(t // 60 < 23 * 60 + 59 for t in times) == (planner.expected_wait("LI10", "S", late, "LI359") is None)
+
+
+# --- buses ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def everything(static: StaticData) -> Planner:
+    from app.mta.static import load_buses
+
+    return Planner(static.merged(load_lirr()).merged(load_buses()))
+
+
+def test_merging_keeps_every_feeds_timetable(everything: Planner) -> None:
+    # Timetables are keyed by day type first: NICE's mustn't replace the LIRR's.
+    net = everything.static
+    assert any(r.startswith("LI") for r in net.timetabled)
+    assert "n6" in net.timetabled
+    assert "B62" not in net.timetabled  # MTA buses wait half the gap, like the subway
+
+
+def test_near_you_means_every_bus_route_not_just_the_closest_stops(everything: Planner) -> None:
+    here = (40.7175, -73.9566)  # Bedford Av, Williamsburg
+    near = everything.nearby(*here)
+    routes = {r for sid in near if sid in everything.bus_stops for r, _ in everything.serves[sid]}
+    assert {"B62", "B32"} <= routes
+    assert "L08" in near  # and the subway is still there
+
+
+def test_bus_stops_link_to_the_subway_by_walking(everything: Planner) -> None:
+    linked = {b for a in everything.bus_stops for b in everything.walks.get(a, {}) if b not in everything.bus_stops}
+    assert "L08" in linked  # a bus stop near Bedford Av to the station
+
+
+def test_trains_only_alternative_when_the_fastest_takes_a_bus(everything: Planner) -> None:
+    when = datetime(2026, 12, 2, 12, 0, tzinfo=NY)
+    red_hook, downtown = everything.nearby(40.6766, -74.0128), everything.nearby(40.6928, -73.9903)
+    opts = everything.options(red_hook, downtown, when)
+    assert any(r.route == "B61" for r in opts[0].rides)
+    plain = everything.plan(red_hook, downtown, when, bus=False)
+    assert not any(r.route in everything.bus_routes for r in plain.rides)

@@ -8,6 +8,7 @@ import {
   type StationsResponse,
   type TripEnd,
   api,
+  type RouteInfo,
 } from "../api";
 import { bullet, isLirr, routeColor, routeLabel, routeName, setRoutes } from "../bullets";
 import { clear, h, toast } from "../dom";
@@ -71,7 +72,9 @@ async function findRoute(origin: TripEnd, to: TripEnd, at?: number): Promise<Pla
     const timeout = new AbortController();
     const timer = setTimeout(() => timeout.abort(), API_TIMEOUT_MS);
     try {
-      return await api.plan(origin, to, timeout.signal, at);
+      const plan = await api.plan(origin, to, timeout.signal, at);
+      rememberBusColors(plan);
+      return plan;
     } catch (err) {
       if (err instanceof ApiError) throw err;
     } finally {
@@ -92,6 +95,21 @@ async function findRoute(origin: TripEnd, to: TripEnd, at?: number): Promise<Pla
     throw err;
   }
 }
+/** Bus routes aren't in the station list: take their colors from the plan. */
+function rememberBusColors(plan: PlanResponse): void {
+  const buses: Record<string, RouteInfo> = {};
+  for (const o of plan.options)
+    for (const s of o.steps)
+      if (s.mode === "bus" && s.route && s.color)
+        buses[s.route] = {
+          name: s.route_name ?? s.route,
+          color: s.color,
+          text_color: s.text_color ?? "#FFFFFF",
+          sort: 1000,
+        };
+  setRoutes(buses);
+}
+
 /**
  * The latest trip that still gets there by `target`. The schedule changes through the day,
  * so start from a guess and slide the departure by how early or late the trip lands; a few
@@ -165,7 +183,7 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
       h(
         "p",
         { class: "muted" },
-        "The fastest subway route right now, using live trains and service alerts. Works offline from the schedule.",
+        "The fastest way there by subway, bus or LIRR, using live times and service alerts. Trains work offline from the schedule.",
       ),
     ),
   );
@@ -558,7 +576,7 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
 function nearMe(): HTMLElement {
   const box = h("section", { class: "card near-me" });
   const open = () => {
-    box.replaceChildren(h("h2", {}, "Trains near you"), h("p", { class: "muted small" }, "Finding you…"));
+    box.replaceChildren(h("h2", {}, "Trains & buses near you"), h("p", { class: "muted small" }, "Finding you…"));
     locate()
       .then((here) => {
         const pick = (s: DepartureStation) =>
@@ -569,7 +587,7 @@ function nearMe(): HTMLElement {
             }),
           );
         box.replaceChildren(
-          h("h2", {}, "Trains near you"),
+          h("h2", {}, "Trains & buses near you"),
           liveBoards(
             (signal) => api.departures(here, signal),
             (data, fetchedAt) => {
@@ -583,10 +601,15 @@ function nearMe(): HTMLElement {
         );
       })
       .catch((err: Error) => {
-        box.replaceChildren(h("h2", {}, "Trains near you"), h("p", { class: "muted small" }, err.message), button());
+        box.replaceChildren(
+          h("h2", {}, "Trains & buses near you"),
+          h("p", { class: "muted small" }, err.message),
+          button(),
+        );
       });
   };
-  const button = () => h("button", { type: "button", class: "btn btn-ghost", onclick: open }, "📍 Show trains near me");
+  const button = () =>
+    h("button", { type: "button", class: "btn btn-ghost", onclick: open }, "📍 Show trains & buses near me");
   box.append(button());
   void navigator.permissions
     ?.query({ name: "geolocation" })
@@ -650,7 +673,7 @@ function planView(plan: PlanResponse, origin: TripEnd, destination: TripEnd): HT
           class: "option",
           type: "button",
           "aria-pressed": "false",
-          "aria-label": `Option ${i + 1}: ${option.total_minutes} minutes, ${rides.map((r) => `${routeLabel(r.route ?? "")} train`).join(" then ")}`,
+          "aria-label": `Option ${i + 1}: ${option.total_minutes} minutes, ${rides.map((r) => `${routeLabel(r.route ?? "")} ${r.mode === "bus" ? "bus" : "train"}`).join(" then ")}`,
           onclick: () => show(i),
         },
         h(
@@ -862,7 +885,7 @@ function tripCard(plan: PlanResponse, option: PlanOption, origin: TripEnd, desti
   );
 
   const legs = rides
-    .filter((r) => r.route && r.stops.length >= 2 && r.mode !== "lirr") // alerts cover the subway
+    .filter((r) => r.route && r.stops.length >= 2 && (r.mode ?? "subway") === "subway") // alerts cover the subway
     .map((r) => ({
       route: r.route ?? "",
       origin: r.stops[0]?.id ?? "",
@@ -996,7 +1019,13 @@ function tripMap(plan: PlanResponse, option: PlanOption, origin: TripEnd, destin
       const first = index === 0 && startSpot !== null; // from your location or a place to a station
       const last = step.to_id === null && endSpot !== null; // from the last station to a place
       const guided = first && here !== null;
-      const kind = first || last ? "street" : "transfer";
+      // To or from a bus stop is a walk on the street too, not a passage inside a station.
+      const prevBus =
+        option.steps
+          .slice(0, index)
+          .reverse()
+          .find((s) => s.kind === "ride")?.mode === "bus";
+      const kind = first || last || prevBus || next?.mode === "bus" ? "street" : "transfer";
       const from = first ? startSpot : lastStop;
       const target = last ? endSpot : (next?.stops[0] ?? null);
       map.append(
@@ -1040,28 +1069,30 @@ function tripMap(plan: PlanResponse, option: PlanOption, origin: TripEnd, destin
               ? ` toward ${step.toward}`
               : "",
         ),
-        step.mode === "lirr"
-          ? h(
-              "span",
-              { class: step.live ? "tm-live" : "muted small" },
-              step.live ? h("span", { class: "live-dot", "aria-hidden": "true" }) : null,
-              step.next_trains.length
-                ? `${step.live ? "Live" : "Timetable"} · trains at ${step.next_trains.map((m) => clockTime(plan.generated_at + m * 60)).join(", ")}`
-                : "Timetable train",
-              h("span", { class: "muted small" }, " · LIRR fares are separate from the subway"),
-            )
-          : step.live && step.next_trains.length
+        step.mode === "bus"
+          ? busWait(step, plan)
+          : step.mode === "lirr"
             ? h(
                 "span",
-                { class: "tm-live" },
-                h("span", { class: "live-dot", "aria-hidden": "true" }),
-                `Live · next trains ${step.next_trains.map(minutesLabel).join(", ")}`,
+                { class: step.live ? "tm-live" : "muted small" },
+                step.live ? h("span", { class: "live-dot", "aria-hidden": "true" }) : null,
+                step.next_trains.length
+                  ? `${step.live ? "Live" : "Timetable"} · trains at ${step.next_trains.map((m) => clockTime(plan.generated_at + m * 60)).join(", ")}`
+                  : "Timetable train",
+                h("span", { class: "muted small" }, " · LIRR fares are separate from the subway"),
               )
-            : h(
-                "span",
-                { class: "muted small" },
-                step.wait_minutes ? `About ${step.wait_minutes} min wait (schedule)` : "Trains come often",
-              ),
+            : step.live && step.next_trains.length
+              ? h(
+                  "span",
+                  { class: "tm-live" },
+                  h("span", { class: "live-dot", "aria-hidden": "true" }),
+                  `Live · next trains ${step.next_trains.map(minutesLabel).join(", ")}`,
+                )
+              : h(
+                  "span",
+                  { class: "muted small" },
+                  step.wait_minutes ? `About ${step.wait_minutes} min wait (schedule)` : "Trains come often",
+                ),
       ),
     );
 
@@ -1240,11 +1271,23 @@ function walkBox(
     // A little map of the two ends, so you can see which way to go.
     box.append(walkMap({ ...target, name: step.to_name ?? target.name }, from, [], false).svg);
   }
-  if (route) steps.append(h("li", {}, "Follow the signs for the ", bullet(route, "sm"), " train."));
+  if (next?.mode === "bus") {
+    steps.append(
+      h(
+        "li",
+        {},
+        `The stop is ${next.stops[0]?.name ?? "on the corner"}: look for the `,
+        bullet(route, "sm"),
+        " sign.",
+      ),
+    );
+    if (next.toward) steps.append(h("li", {}, `Take the bus toward ${next.toward}.`));
+  } else if (route) steps.append(h("li", {}, "Follow the signs for the ", bullet(route, "sm"), " train."));
   if (next?.mode === "lirr") {
     const stop = next.stops[next.stops.length - 1]?.name;
     steps.append(h("li", {}, `Check the departure board for a train that stops at ${stop ?? "your stop"}.`));
-  } else if (next?.toward) steps.append(h("li", {}, `Go to the platform for trains toward ${next.toward}.`));
+  } else if (next?.toward && next.mode !== "bus")
+    steps.append(h("li", {}, `Go to the platform for trains toward ${next.toward}.`));
   steps.append(
     h(
       "li",
@@ -1292,4 +1335,27 @@ function stopButton(stop: PlanStop | undefined, label: HTMLElement): HTMLElement
 
 function sign(name: string, big: boolean): HTMLElement {
   return h("strong", { class: big ? "tm-sign" : "tm-name" }, name);
+}
+
+/** When the bus comes: live from Bus Time, NICE's timetable, or how often it runs. */
+function busWait(step: PlanStep, plan: PlanResponse): HTMLElement {
+  const nice = step.agency === "NICE";
+  if (step.live && step.next_trains.length)
+    return h(
+      "span",
+      { class: "tm-live" },
+      h("span", { class: "live-dot", "aria-hidden": "true" }),
+      `Live · next buses ${step.next_trains.map(minutesLabel).join(", ")}`,
+    );
+  if (nice && step.next_trains.length)
+    return h(
+      "span",
+      { class: "muted small" },
+      `NICE bus · timetable ${step.next_trains.map((m) => clockTime(plan.generated_at + m * 60)).join(", ")}`,
+    );
+  return h(
+    "span",
+    { class: "muted small" },
+    step.wait_minutes ? `About ${step.wait_minutes} min wait (schedule)` : "Buses come often",
+  );
 }

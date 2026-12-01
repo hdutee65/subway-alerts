@@ -225,13 +225,13 @@ test("shows the next trains near you and at any stop you tap", async ({ page, co
   await page.goto("./#plan");
   // Location is already allowed, so the boards open by themselves.
   const near = page.locator(".near-me");
-  await expect(near.getByRole("heading", { name: "Trains near you" })).toBeVisible();
+  await expect(near.getByRole("heading", { name: "Trains & buses near you" })).toBeVisible();
   await expect(near.getByText("8 Av")).toBeVisible();
   await expect(near.getByText("Now")).toBeVisible();
-  await expect(near.getByRole("heading", { name: "Buses" })).toBeVisible();
+  await expect(near.getByRole("heading", { name: "Buses", exact: true })).toBeVisible();
   await expect(near.getByLabel("B62 bus")).toBeVisible();
-  await expect(near.getByText("Downtown Brooklyn Fulton Mall")).toBeVisible();
-  await expect(near.getByText("2 stops away")).toBeVisible();
+  await expect(near.getByText("Downtown Brooklyn")).toBeVisible();
+  await expect(near.getByText("Live · every 10 min")).toBeVisible();
   await near.getByRole("button", { name: "Bedford Av" }).click();
   const sheet = page.getByRole("dialog", { name: "Bedford Av" });
   await expect(sheet.getByText("Canarsie-Rockaway Pkwy")).toBeVisible();
