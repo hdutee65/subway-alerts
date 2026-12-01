@@ -106,8 +106,8 @@ test("plans a trip on the phone when there is no signal", async ({ page }) => {
   await page.getByLabel("To", { exact: true }).fill("Grand Central-42 St (4 5 6)");
   await page.getByRole("button", { name: "Find the fastest route" }).click();
 
-  await expect(page.getByText(/No signal, so this route was planned on your phone/)).toBeVisible();
-  const trip = page.getByRole("article");
+  await expect(page.getByText(/No signal\. Planned on your phone/)).toBeVisible();
+  const trip = page.getByRole("article").first();
   await expect(trip.locator(".tm-origin")).toContainText("Bedford Av");
   await expect(trip.getByText(/wait \(schedule\)/).first()).toBeVisible();
   await expect(trip.getByText("You've arrived")).toBeVisible();
@@ -170,6 +170,8 @@ test("saves Home and offers recent places for one-tap trips", async ({ page }) =
 
   await page.goto("./#status");
   await page.goto("./#plan");
+  // The last trip comes back folded into one line; tap it to plan another.
+  await page.getByRole("button", { name: "Edit trip" }).click();
   const quick = page.getByRole("group", { name: "Saved and recent places" });
   await expect(quick.getByRole("button", { name: "Home" })).toBeVisible();
   await expect(quick.getByRole("button", { name: /Bedford Av/ })).toBeVisible();
@@ -197,7 +199,7 @@ test("opens the trip on a full-screen map and closes it", async ({ page }) => {
   await expect(map).toBeVisible();
   await map.getByRole("button", { name: "Close map" }).click();
   await expect(map).toBeHidden();
-  await expect(page.getByRole("article")).toBeVisible();
+  await expect(page.getByRole("article").first()).toBeVisible();
 });
 
 test("GO mode walks you through the trip", async ({ page }) => {
@@ -252,6 +254,7 @@ test("plans a trip for later", async ({ page }) => {
   await page.getByRole("button", { name: "Find the fastest route" }).click();
   const at = Number(new URL((await request).url()).searchParams.get("at"));
   expect(Math.abs(at - later.getTime() / 1000)).toBeLessThan(90);
+  await page.getByRole("button", { name: "Edit trip" }).click(); // the form folds away once a trip shows
   await expect(page.getByRole("button", { name: "Now" })).toHaveAttribute("aria-pressed", "false");
 });
 
@@ -277,6 +280,7 @@ test("tap a stop on the map to plan from it, and refresh a trip", async ({ page 
   await page.getByLabel("To", { exact: true }).fill("Grand Central-42 St (4 5 6)");
   await page.getByRole("button", { name: "Find the fastest route" }).click();
 
+  await page.locator(".tm-ride-chip").first().click(); // the stops in between open on tap
   const stop = page.locator(".trip-map .tm-mid:not([hidden]) .stop-btn").first();
   const name = (await stop.innerText()).trim();
   await stop.click();

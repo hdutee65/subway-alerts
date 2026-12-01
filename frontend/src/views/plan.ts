@@ -416,11 +416,58 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
     quick,
     h("div", { class: "plan-actions" }, h("span", { class: "plan-actions-left" }, timeBtn, exploreBtn), go),
     leaveRow,
-    near,
     error,
   );
+  // Once a trip shows, the form folds into one line ("Bedford Av → Columbus Circle") so the
+  // routes get the screen. Tap it to change the trip.
+  let lastTrip: [TripEnd, TripEnd] | null = null;
+  const summaryText = h("span", { class: "summary-text" });
+  const summaryTime = h("small", { class: "summary-time" });
+  const summary = h(
+    "div",
+    { class: "trip-summary", hidden: true },
+    h(
+      "button",
+      {
+        type: "button",
+        class: "summary-edit",
+        "aria-label": "Edit trip",
+        onclick: () => {
+          compact(false);
+          to.focus();
+        },
+      },
+      h(
+        "span",
+        { class: "plan-pins", "aria-hidden": "true" },
+        h("span", { class: "pin pin-from" }),
+        h("span", { class: "pin-line" }),
+        h("span", { class: "pin pin-to" }),
+      ),
+      summaryText,
+    ),
+    h(
+      "button",
+      {
+        type: "button",
+        class: "summary-refresh",
+        "aria-label": "Refresh this trip",
+        onclick: () => {
+          haptic();
+          if (lastTrip) void search(...lastTrip);
+        },
+      },
+      h("span", { "aria-hidden": "true" }, "↻"),
+      summaryTime,
+    ),
+  );
+  const compact = (on: boolean) => {
+    form.hidden = on;
+    summary.hidden = !on;
+    nearBox.hidden = on;
+  };
   clear(formBox);
-  formBox.append(form);
+  formBox.append(summary, form, near);
 
   let latest = 0; // only the newest search may draw results (a remembered trip can still be loading)
   const search = async (origin: TripEnd, toId: TripEnd) => {
@@ -447,27 +494,19 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
       const toPlace = keep(toId, plan.to_name);
       for (const place of [fromPlace, toPlace]) if (place) addRecent(place);
       drawQuick();
-      const tools = h(
-        "div",
-        { class: "fav-bar" },
-        h(
-          "button",
-          {
-            type: "button",
-            class: "chip",
-            "aria-label": "Refresh this trip",
-            onclick: () => {
-              haptic();
-              void search(origin, toId);
-            },
-          },
-          h("span", { "aria-hidden": "true" }, "↻"),
-          `Updated ${clockTime(Math.floor(Date.now() / 1000))}`,
-        ),
+      lastTrip = [origin, toId];
+      const short = (name: string) => name.replace(/ \(.*\)$/, "");
+      summaryText.replaceChildren(
+        h("strong", {}, short(plan.from_name)),
+        h("span", { class: "summary-to" }, short(plan.to_name)),
       );
-      // The trip first; refreshing and saving the place come after it.
-      results.append(planView(plan, origin, toId), tools);
-      if (toPlace) tools.append(favoriteBar(toPlace, drawQuick));
+      summaryTime.textContent = clockTime(Math.floor(Date.now() / 1000));
+      const wasOpen = !form.hidden;
+      compact(true);
+      if (wasOpen) window.scrollTo({ top: 0, behavior: "smooth" });
+      // The trip first; saving the place comes after it.
+      results.append(planView(plan, origin, toId));
+      if (toPlace) results.append(favoriteBar(toPlace, drawQuick));
       haptic("success");
     } catch (err) {
       if (signal.aborted || mine !== latest) return;
@@ -539,6 +578,7 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
     const label = labelOf.get(stop.id) ?? stop.name;
     const use = (input: HTMLInputElement) => {
       close();
+      compact(false);
       input.value = label;
       (input === from ? fromSuggest : toSuggest).setPlace(null);
       if (input === from) here = null;
@@ -670,7 +710,7 @@ function favoriteBar(place: SavedPlace, changed: () => void): HTMLElement {
         saved ? `${text} ✓` : text,
       );
     bar.replaceChildren(
-      h("span", { class: "muted small" }, `Save ${place.name.replace(/ \(.*\)$/, "")} as`),
+      h("span", { class: "muted small" }, "Save as"),
       button("home", "🏠", "Home", is(home)),
       button("work", "💼", "Work", is(work)),
     );
@@ -681,49 +721,75 @@ function favoriteBar(place: SavedPlace, changed: () => void): HTMLElement {
 
 function planView(plan: PlanResponse, origin: TripEnd, destination: TripEnd): HTMLElement {
   const box = h("div", { class: "plan" });
-  const chooser = h("div", { class: "options", role: "group", "aria-label": "Route options" });
-  const detail = h("div", {});
-
-  const show = (index: number) => {
-    for (const [i, btn] of [...chooser.children].entries()) btn.setAttribute("aria-pressed", String(i === index));
-    clear(detail);
-    const option = plan.options[index];
-    if (option) detail.append(tripCard(plan, option, origin, destination));
-  };
-
+  const list = h("div", { class: "routes", role: "group", "aria-label": "Route options" });
   const tags = optionTags(plan.options);
-  plan.options.forEach((option, i) => {
+  const now = Date.now() / 1000;
+
+  // Each option is a card: the summary always shows, the steps open under it.
+  const cards = plan.options.map((option, i) => {
     const rides = option.steps.filter((s) => s.kind === "ride");
-    chooser.append(
+    const leave = option.arrive_at - option.total_minutes * 60;
+    const head = h(
+      "button",
+      {
+        type: "button",
+        class: "route-head",
+        "aria-expanded": "false",
+        "aria-label": `Option ${i + 1}: ${option.total_minutes} minutes, ${rides.map((r) => `${routeLabel(r.route ?? "")} ${r.mode === "bus" ? "bus" : "train"}`).join(" then ")}`,
+      },
       h(
-        "button",
-        {
-          class: "option",
-          type: "button",
-          "aria-pressed": "false",
-          "aria-label": `Option ${i + 1}: ${option.total_minutes} minutes, ${rides.map((r) => `${routeLabel(r.route ?? "")} ${r.mode === "bus" ? "bus" : "train"}`).join(" then ")}`,
-          onclick: () => show(i),
-        },
+        "span",
+        { class: "route-top" },
         h(
           "span",
-          { class: "option-routes" },
-          rides.flatMap((r, j) => [
-            j ? h("span", { class: "chev", "aria-hidden": "true" }, "›") : null,
-            bullet(r.route ?? "", "sm"),
-          ]),
+          { class: "route-when" },
+          tags[i] ? h("span", { class: `option-tag${i ? "" : " tag-best"}` }, tags[i]) : null,
+          boardingLine(plan, option, now),
         ),
-        h("strong", { class: "option-time" }, `${option.total_minutes} min`),
-        tags[i] ? h("span", { class: "option-tag" }, tags[i]) : null,
-        h("span", { class: "option-meta" }, optionMeta(option)),
+        h("span", { class: "route-time" }, h("strong", {}, String(option.total_minutes)), h("small", {}, "min")),
+      ),
+      tripBar(option),
+      h(
+        "span",
+        { class: "route-meta" },
+        h("span", {}, `${clockTime(leave)} → ${clockTime(option.arrive_at)}`),
+        h("span", {}, optionMeta(option)),
       ),
     );
+    const body = h("div", { class: "route-body", hidden: true });
+    const card = h(
+      "article",
+      { class: "route", "aria-label": `Route taking ${option.total_minutes} minutes` },
+      head,
+      body,
+    );
+    const colors = rides.map((r) => routeColor(r.route ?? ""));
+    card.style.setProperty("--from", colors[0] ?? "#4d9bff");
+    card.style.setProperty("--to", colors[colors.length - 1] ?? "#4d9bff");
+    head.addEventListener("click", () => {
+      haptic();
+      show(card.classList.contains("is-open") ? -1 : i);
+    });
+    return { card, head, body, option };
   });
+
+  const show = (index: number) => {
+    for (const [i, { card, head, body, option }] of cards.entries()) {
+      const open = i === index;
+      card.classList.toggle("is-open", open);
+      head.setAttribute("aria-expanded", String(open));
+      if (open && !body.firstChild) body.append(...tripCard(plan, option, origin, destination));
+      body.hidden = !open;
+    }
+  };
+
   if (plan.offline) {
     box.append(
       h(
         "div",
         { class: "banner offline-note", role: "note" },
-        "No signal, so this route was planned on your phone from the schedule. Live train times and alerts will show once you're back online.",
+        h("strong", {}, "📡 No signal. "),
+        "Planned on your phone from the schedule; live times come back when you're online.",
       ),
     );
   }
@@ -745,10 +811,39 @@ function planView(plan: PlanResponse, origin: TripEnd, destination: TripEnd): HT
           ),
     );
   }
-  if (plan.options.length > 1) box.append(chooser);
-  box.append(detail);
+  list.append(...cards.map((c) => c.card));
+  box.append(list);
   show(0);
+  // Count down to each first train while the options are on screen, like the step list.
+  let shown = false;
+  const timer = setInterval(() => {
+    if (box.isConnected) shown = true;
+    else if (shown) return clearInterval(timer);
+    const at = Date.now() / 1000;
+    for (const el of list.querySelectorAll<HTMLElement>(".route-soon"))
+      el.textContent = boardingText(Number(el.dataset.at), at);
+  }, 15_000);
   return box;
+}
+
+function boardingText(at: number, now: number): string {
+  const soon = at - now < 3600 ? untilLabel(at, now) : "";
+  if (soon) return soon === "now" ? "leaving now" : soon;
+  return at < now ? "just left" : dayAndTime(at, now);
+}
+
+/** When the first train or bus comes: "(L) in 7 min", or "(L) 5:10 PM" when it's a while off. */
+function boardingLine(plan: PlanResponse, option: PlanOption, now: number): HTMLElement {
+  let at = plan.generated_at; // the same clock the step list runs on
+  for (const step of option.steps) {
+    if (step.kind === "ride") {
+      at += step.wait_minutes * 60;
+      const when = h("span", { class: "route-soon", "data-at": String(at) }, boardingText(at, now));
+      return h("span", { class: "route-leave" }, bullet(step.route ?? "", "sm"), when);
+    }
+    at += step.minutes * 60;
+  }
+  return h("span", { class: "route-leave" }, "🚶 Walk there");
 }
 
 const walkMinutes = (o: PlanOption) => o.steps.reduce((n, s) => n + (s.kind === "walk" ? s.minutes : 0), 0);
@@ -825,33 +920,8 @@ function optionMeta(o: PlanOption): string {
   return walk ? `${transfers} · ${walk} min walk` : transfers;
 }
 
-function tripCard(plan: PlanResponse, option: PlanOption, origin: TripEnd, destination: TripEnd): HTMLElement {
+function tripCard(plan: PlanResponse, option: PlanOption, origin: TripEnd, destination: TripEnd): HTMLElement[] {
   const rides = option.steps.filter((s) => s.kind === "ride");
-  const firstColor = routeColor(rides[0]?.route ?? "");
-  const lastColor = routeColor(rides[rides.length - 1]?.route ?? "");
-  const hero = h(
-    "div",
-    { class: "trip-hero" },
-    h(
-      "div",
-      { class: "trip-hero-top" },
-      h("span", { class: "trip-minutes" }, String(option.total_minutes), h("small", {}, " min")),
-      h(
-        "span",
-        { class: "trip-routes", "aria-hidden": "true" },
-        rides.flatMap((r, j) => [j ? h("span", { class: "chev" }, "›") : null, bullet(r.route ?? "", "md")]),
-      ),
-    ),
-    h(
-      "p",
-      { class: "trip-sub" },
-      `Arrive ${clockTime(option.arrive_at)} · `,
-      option.transfers ? `${option.transfers} transfer${option.transfers > 1 ? "s" : ""}` : "No transfers",
-    ),
-    timeline(plan, option),
-  );
-  hero.style.setProperty("--from", firstColor);
-  hero.style.setProperty("--to", lastColor);
 
   const warnings =
     option.worst_severity >= 2
@@ -882,9 +952,8 @@ function tripCard(plan: PlanResponse, option: PlanOption, origin: TripEnd, desti
     : null;
 
   const card = h(
-    "article",
-    { class: "trip", "aria-label": `Route taking ${option.total_minutes} minutes` },
-    hero,
+    "div",
+    { class: "trip" },
     option.steps.some((s) => s.kind === "ride")
       ? h(
           "div",
@@ -919,7 +988,7 @@ function tripCard(plan: PlanResponse, option: PlanOption, origin: TripEnd, desti
       origin: r.stops[0]?.id ?? "",
       destination: r.stops[r.stops.length - 1]?.id ?? "",
     }));
-  if (!legs.length) return card; // a walk-only trip has nothing to watch or share
+  if (!legs.length) return [card]; // a walk-only trip has nothing to watch or share
   card.append(
     h(
       "div",
@@ -958,15 +1027,15 @@ function tripCard(plan: PlanResponse, option: PlanOption, origin: TripEnd, desti
           ),
     ),
   );
-  return card;
+  return [card];
 }
 
-/** A bar across the hero, one piece per part of the trip, sized by how long it takes. */
-function timeline(plan: PlanResponse, option: PlanOption): HTMLElement {
-  const bar = h("div", { class: "trip-bar", "aria-hidden": "true" });
+/** A bar for the trip, one piece per part, sized by how long it takes. */
+function tripBar(option: PlanOption): HTMLElement {
+  const bar = h("span", { class: "trip-bar", "aria-hidden": "true" });
   for (const step of option.steps) {
     if (step.kind === "walk") {
-      if (step.minutes) bar.append(piece("walk", step.minutes));
+      if (step.minutes) bar.append(piece("walk", step.minutes, h("span", { class: "bar-walk-icon" }, "🚶")));
       continue;
     }
     if (step.wait_minutes) bar.append(piece("wait", step.wait_minutes));
@@ -974,17 +1043,7 @@ function timeline(plan: PlanResponse, option: PlanOption): HTMLElement {
     ride.style.setProperty("--line", routeColor(step.route ?? ""));
     bar.append(ride);
   }
-  return h(
-    "div",
-    { class: "trip-timeline" },
-    bar,
-    h(
-      "div",
-      { class: "trip-times" },
-      h("span", {}, `Leave ${clockTime(plan.generated_at)}`),
-      h("span", {}, `Arrive ${clockTime(option.arrive_at)}`),
-    ),
-  );
+  return bar;
 }
 
 function piece(kind: string, minutes: number, ...children: HTMLElement[]): HTMLElement {
@@ -992,8 +1051,6 @@ function piece(kind: string, minutes: number, ...children: HTMLElement[]): HTMLE
   el.style.flexGrow = String(Math.max(1, minutes));
   return el;
 }
-
-const MAX_VISIBLE_STOPS = 6;
 
 /** When each stop is reached, assuming you leave now. Falls back to even spacing when
  * the response has no per-stop times. */
@@ -1130,9 +1187,20 @@ function tripMap(plan: PlanResponse, option: PlanOption, origin: TripEnd, destin
         "tm-ride",
         null,
         h(
-          "span",
-          { class: "tm-chip tm-ride-chip" },
+          "button",
+          {
+            type: "button",
+            class: "tm-chip tm-ride-chip",
+            "aria-expanded": "false",
+            onclick: (e: Event) => {
+              const btn = e.currentTarget as HTMLElement;
+              const open = btn.getAttribute("aria-expanded") !== "true";
+              btn.setAttribute("aria-expanded", String(open));
+              for (const r of midRows) r.hidden = !open;
+            },
+          },
           `${hops} stop${hops > 1 ? "s" : ""} · ${minutesLabel(step.minutes)}`,
+          hops > 1 ? h("span", { class: "tm-caret", "aria-hidden": "true" }) : null,
         ),
         step.alerts.length ? h("div", { class: "alert-list" }, step.alerts.map(alertCard)) : null,
       ),
@@ -1143,27 +1211,7 @@ function tripMap(plan: PlanResponse, option: PlanOption, origin: TripEnd, destin
     const midRows = middle.map((s, i) =>
       row("tm-mid", times[i + 1] ?? null, stopButton(s, h("span", { class: "tm-mid-name" }, s.name))),
     );
-    if (midRows.length > MAX_VISIBLE_STOPS) {
-      const hidden = midRows.slice(2, -1);
-      for (const r of hidden) r.hidden = true;
-      const more = row(
-        "tm-mid tm-more",
-        null,
-        h(
-          "button",
-          {
-            type: "button",
-            class: "tm-more-btn",
-            onclick: () => {
-              for (const r of hidden) r.hidden = false;
-              more.remove();
-            },
-          },
-          `Show ${hidden.length} more stops`,
-        ),
-      );
-      midRows.splice(midRows.length - 1, 0, more);
-    }
+    for (const r of midRows) r.hidden = true; // the chip above opens them
     rows.push(...midRows);
 
     rows.push(
