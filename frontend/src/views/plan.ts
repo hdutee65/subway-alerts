@@ -180,11 +180,6 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
       "header",
       { class: "view-head" },
       h("h1", {}, "Plan a trip"),
-      h(
-        "p",
-        { class: "muted" },
-        "The fastest way there by subway, bus or LIRR, using live times and service alerts. Trains work offline from the schedule.",
-      ),
     ),
   );
   const formBox = h("div", {}, loading("Loading stations…"));
@@ -283,6 +278,7 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
     nowBtn.classList.toggle("chip-on", now);
     nowBtn.setAttribute("aria-pressed", String(now));
     leaveAt.classList.toggle("leave-set", !now);
+    drawTime();
   };
   leaveAt.addEventListener("change", () => setLeave(leaveAt.value));
   // "Leave at" a time, or "Arrive by" one (the planner then works out when to leave).
@@ -295,8 +291,26 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
   mode.addEventListener("change", () => {
     leaveAt.setAttribute("aria-label", mode.value === "arrive" ? "Arrive by" : "Leave at");
     if (mode.value === "arrive" && !leaveAt.value) leaveAt.focus();
+    drawTime();
   });
-  const leaveRow = h("div", { class: "leave-row" }, nowBtn, mode, leaveAt);
+  // Most trips leave now, so the time choices stay folded behind one chip.
+  const leaveRow = h("div", { class: "leave-row", hidden: true }, nowBtn, mode, leaveAt);
+  const timeBtn = h("button", {
+    type: "button",
+    class: "chip time-chip",
+    "aria-expanded": "false",
+    onclick: () => {
+      leaveRow.hidden = !leaveRow.hidden;
+      timeBtn.setAttribute("aria-expanded", String(!leaveRow.hidden));
+    },
+  });
+  const drawTime = () => {
+    const t = leaveAt.value ? new Date(leaveAt.value) : null;
+    const when = t && Number.isFinite(t.getTime()) ? clockTime(Math.floor(t.getTime() / 1000)) : null;
+    timeBtn.textContent = `🕘 ${when ? `${mode.value === "arrive" ? "Arrive by" : "Leave"} ${when}` : "Leave now"} ▾`;
+    timeBtn.classList.toggle("chip-on", Boolean(when));
+  };
+  drawTime();
   /** Now (nothing), a departure, or an arrival deadline, in unix seconds. */
   const timeChoice = (): { at?: number; arriveBy?: number } => {
     const t = leaveAt.value ? new Date(leaveAt.value).getTime() : NaN;
@@ -344,7 +358,7 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
     h("span", { "aria-hidden": "true" }, "◎"),
   );
   const error = h("p", { class: "form-error", role: "alert" });
-  const go = h("button", { class: "btn btn-primary btn-block", type: "submit" }, "Find the fastest route");
+  const go = h("button", { class: "btn btn-primary go-btn", type: "submit", "aria-label": "Find the fastest route" }, "Go");
   const swap = h(
     "button",
     {
@@ -386,10 +400,10 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
       swap,
     ),
     quick,
+    h("div", { class: "plan-actions" }, timeBtn, go),
     leaveRow,
     near,
     error,
-    go,
   );
   clear(formBox);
   formBox.append(form);
@@ -437,9 +451,9 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
           `Updated ${clockTime(Math.floor(Date.now() / 1000))}`,
         ),
       );
-      results.append(tools);
-      if (toPlace) results.append(favoriteBar(toPlace, drawQuick));
-      results.append(planView(plan, origin, toId));
+      // The trip first; refreshing and saving the place come after it.
+      results.append(planView(plan, origin, toId), tools);
+      if (toPlace) tools.append(favoriteBar(toPlace, drawQuick));
       haptic("success");
     } catch (err) {
       if (signal.aborted || mine !== latest) return;

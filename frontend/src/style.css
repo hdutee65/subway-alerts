@@ -587,7 +587,8 @@ dialog.sheet::backdrop { background: rgb(0 0 0 / 0.45); }
 }
 .chip:active { transform: scale(0.97); }
 .chip-on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
-.fav-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px; }
+.fav-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; }
+.fav-bar .fav-bar { margin: 0; }
 
 /* Leave now / leave at */
 .leave-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0 4px; }
@@ -716,3 +717,8 @@ button.board-station { text-decoration: underline; text-decoration-color: var(--
 
 /* A bus in a trip: a rounded tag with the route name, not a round subway bullet. */
 .bullet.bullet-bus { border-radius: 6px; width: auto; padding: 0 6px; gap: 2px; }
+
+/* One row under the boxes: when (folded) and Go. */
+.plan-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }
+.go-btn { min-width: 96px; padding-inline: 24px; }
+.leave-row[hidden] { display: none; }

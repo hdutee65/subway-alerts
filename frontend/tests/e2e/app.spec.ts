@@ -246,6 +246,7 @@ test("plans a trip for later", async ({ page }) => {
   await page.getByLabel("To", { exact: true }).fill("Grand Central-42 St (4 5 6)");
   const later = new Date(Date.now() + 3 * 3600_000);
   const local = new Date(later.getTime() - later.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  await page.getByRole("button", { name: /Leave now/ }).click();
   await page.getByLabel("Leave at", { exact: true }).fill(local);
   const request = page.waitForRequest((r) => r.url().includes("/api/plan") && r.url().includes("at="));
   await page.getByRole("button", { name: "Find the fastest route" }).click();
@@ -259,6 +260,7 @@ test("plans a trip to arrive by a time, and labels the choices", async ({ page }
   await page.goto("./#plan");
   await page.getByLabel("From", { exact: true }).fill("Bedford Av (L)");
   await page.getByLabel("To", { exact: true }).fill("Grand Central-42 St (4 5 6)");
+  await page.getByRole("button", { name: /Leave now/ }).click();
   await page.getByLabel("Leave at or arrive by").selectOption("arrive");
   const later = new Date(Date.now() + 3 * 3600_000);
   const local = new Date(later.getTime() - later.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
