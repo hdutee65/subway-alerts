@@ -335,3 +335,21 @@ test.describe("with the service worker", () => {
     await context.setOffline(false);
   });
 });
+
+test("keeps your trip when you switch tabs and come back", async ({ page }) => {
+  await mockApi(page);
+  await page.goto("./#plan");
+  await page.getByLabel("From", { exact: true }).fill("Bedford Av (L)");
+  await page.getByLabel("To", { exact: true }).fill("Grand Central-42 St (4 5 6)");
+  await page.getByRole("button", { name: "Find the fastest route" }).click();
+  await expect(page.getByRole("article").first()).toBeVisible();
+
+  let plans = 0;
+  page.on("request", (r) => r.url().includes("/api/plan") && plans++);
+  await page.evaluate(() => (location.hash = "#status"));
+  await expect(page.getByRole("heading", { name: "Line status" })).toBeVisible();
+  await page.evaluate(() => (location.hash = "#plan"));
+  await expect(page.getByRole("button", { name: "Edit trip" })).toContainText("Grand Central");
+  await expect(page.getByRole("article").first()).toBeVisible();
+  expect(plans).toBe(0); // shown as you left it, not planned again
+});

@@ -150,18 +150,27 @@ const ARRIVE_SLACK_S = 6 * 60;
 
 const SEVERITY = ["good", "planned", "delays", "suspended"] as const;
 
+const REMEMBER_MS = 2 * 3600_000; // an older last trip isn't what you're about to do
+
 function remembered(): { from: string; to: string } | null {
   try {
-    const saved = JSON.parse(localStorage.getItem(LAST_TRIP) ?? "null") as { from?: string; to?: string } | null;
-    return saved?.from && saved.to ? { from: saved.from, to: saved.to } : null;
+    const saved = JSON.parse(localStorage.getItem(LAST_TRIP) ?? "null") as {
+      from?: string;
+      to?: string;
+      at?: number;
+    } | null;
+    if (!saved?.at || Date.now() - saved.at > REMEMBER_MS) return null;
+    return saved.from && saved.to ? { from: saved.from, to: saved.to } : null;
   } catch {
     return null;
   }
 }
 
-function remember(from: string, to: string): void {
+/** Keep the last station-to-station trip; `null` forgets it (a trip from your location came after). */
+function remember(from: string | null, to?: string): void {
   try {
-    localStorage.setItem(LAST_TRIP, JSON.stringify({ from, to }));
+    if (from === null) localStorage.removeItem(LAST_TRIP);
+    else localStorage.setItem(LAST_TRIP, JSON.stringify({ from, to, at: Date.now() }));
   } catch {
     /* private mode */
   }
@@ -177,6 +186,23 @@ function initialTrip(): { from: string; to: string } | null {
 
 /** "Go here" from a map: set by the plan screen while it's open. */
 let goHere: GoHere | undefined;
+
+/**
+ * The trip on screen, kept while the app is open so switching tabs and coming back shows
+ * it as you left it (no re-plan, no older remembered trip taking its place). Memory only:
+ * it can hold your location, so it's never stored or put in the URL.
+ */
+interface PlanSession {
+  origin: TripEnd;
+  to: TripEnd;
+  fromText: string;
+  toText: string;
+  here: Point | null;
+  plan: PlanResponse;
+  at: number; // when it was planned (ms)
+}
+let session: PlanSession | null = null;
+const SESSION_FRESH_MS = 60_000; // older than this, refresh it quietly when you come back
 
 export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promise<void> {
   root.append(h("header", { class: "view-head" }, h("h1", {}, "Plan a trip")));
@@ -471,23 +497,36 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
   formBox.append(summary, form, near);
 
   let latest = 0; // only the newest search may draw results (a remembered trip can still be loading)
-  const search = async (origin: TripEnd, toId: TripEnd) => {
+  /**
+   * Plan a trip and show it. With `cached`, show that plan at once; `quiet` keeps what's on
+   * screen while a fresh plan loads (coming back to a trip that's a little old).
+   */
+  const search = async (origin: TripEnd, toId: TripEnd, cached?: PlanResponse, quiet = false) => {
     const mine = ++latest;
     error.textContent = "";
-    clear(results);
-    results.append(loading("Finding the fastest route…"));
-    go.disabled = true;
+    if (!cached && !quiet) {
+      clear(results);
+      results.append(loading("Finding the fastest route…"));
+    }
+    go.disabled = !cached;
     try {
       const when = timeChoice();
-      const plan = when.arriveBy
-        ? await planArriveBy(origin, toId, when.arriveBy)
-        : await findRoute(origin, toId, when.at);
+      const plan =
+        cached ??
+        (when.arriveBy ? await planArriveBy(origin, toId, when.arriveBy) : await findRoute(origin, toId, when.at));
       if (signal.aborted || mine !== latest) return;
+      // Remember it for this visit (see PlanSession); trips for later aren't kept.
+      if (!cached)
+        session =
+          when.arriveBy || when.at
+            ? null
+            : { origin, to: toId, fromText: from.value, toText: to.value, here, plan, at: Date.now() };
       if (typeof origin === "string" && typeof toId === "string") {
         remember(origin, toId);
         history.replaceState(null, "", `#plan?${new URLSearchParams({ from: origin, to: toId }).toString()}`);
       } else {
         // Locations and addresses (maybe someone's home) stay out of the URL and its history.
+        remember(null);
         history.replaceState(null, "", "#plan");
       }
       clear(results);
@@ -501,16 +540,17 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
         h("strong", {}, short(plan.from_name)),
         h("span", { class: "summary-to" }, short(plan.to_name)),
       );
-      summaryTime.textContent = clockTime(Math.floor(Date.now() / 1000));
+      summaryTime.textContent = clockTime(cached ? plan.generated_at : Math.floor(Date.now() / 1000));
       const wasOpen = !form.hidden;
       compact(true);
       if (wasOpen) window.scrollTo({ top: 0, behavior: "smooth" });
       // The trip first; saving the place comes after it.
       results.append(planView(plan, origin, toId));
       if (toPlace) results.append(favoriteBar(toPlace, drawQuick));
-      haptic("success");
+      if (!cached && !quiet) haptic("success");
     } catch (err) {
       if (signal.aborted || mine !== latest) return;
+      if (quiet) return; // keep the trip on screen; the next refresh may work
       clear(results);
       results.append(problem(err, () => void search(origin, toId)));
     } finally {
@@ -629,6 +669,18 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
   });
 
   drawQuick();
+  // Coming back to the tab: the trip you were looking at, unless a link asks for another.
+  const linked = new URLSearchParams(location.hash.split("?")[1] ?? "");
+  const kept = session;
+  const linkedOther = linked.get("from") && !(linked.get("from") === kept?.origin && linked.get("to") === kept?.to);
+  if (kept && !linkedOther) {
+    from.value = kept.fromText;
+    to.value = kept.toText;
+    here = kept.here;
+    await search(kept.origin, kept.to, kept.plan);
+    if (Date.now() - kept.at > SESSION_FRESH_MS) void search(kept.origin, kept.to, undefined, true);
+    return;
+  }
   const start = initialTrip();
   if (start && labelOf.has(start.from) && labelOf.has(start.to)) {
     from.value = labelOf.get(start.from) ?? "";
