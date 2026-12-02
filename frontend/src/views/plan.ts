@@ -21,8 +21,8 @@ import { loading, problem } from "./common";
 import { compassPoint, distanceLabel, walkGuide } from "./compass";
 import { type SavedPlace, addRecent, savedPlaces, setFavorite } from "../saved-places";
 import { matchStations, suggestions } from "./suggest";
-import { busBoards, liveBoards, stationBoard, stationBoards } from "./departures";
-import { startGo } from "./go";
+import { busBoards, liveBoards, liveIcon, stationBoard, stationBoards } from "./departures";
+import { departureChoices, startGo } from "./go";
 import { type GoHere, openExploreMap, openRouteMap } from "./routemap";
 import { walkMap } from "./walkmap";
 import { openEditor, stations } from "./editor";
@@ -1213,7 +1213,7 @@ function tripMap(plan: PlanResponse, option: PlanOption, origin: TripEnd, destin
               : "",
         ),
         step.mode === "bus"
-          ? busWait(step, plan)
+          ? busWait(step, plan, departs)
           : step.mode === "lirr"
             ? h(
                 "span",
@@ -1225,12 +1225,7 @@ function tripMap(plan: PlanResponse, option: PlanOption, origin: TripEnd, destin
                 h("span", { class: "muted small" }, " · LIRR fares are separate from the subway"),
               )
             : step.live && step.next_trains.length
-              ? h(
-                  "span",
-                  { class: "tm-live" },
-                  h("span", { class: "live-dot", "aria-hidden": "true" }),
-                  `Live · next trains ${step.next_trains.map(minutesLabel).join(", ")}`,
-                )
+              ? upcoming(step, plan, departs, "trains")
               : h(
                   "span",
                   { class: "muted small" },
@@ -1315,6 +1310,12 @@ function tripMap(plan: PlanResponse, option: PlanOption, origin: TripEnd, destin
       li.classList.toggle("tm-passed", at - now < -30);
       const eta = li.querySelector(".tm-eta");
       if (eta) eta.textContent = untilLabel(at, now);
+    }
+    for (const card of map.querySelectorAll<HTMLElement>(".tm-next-card")) {
+      const at = Number(card.dataset.next);
+      card.classList.toggle("is-gone", at < now - 30);
+      const n = card.querySelector("strong");
+      if (n) n.textContent = nextLabel(at, now);
     }
     return true;
   };
@@ -1472,16 +1473,37 @@ function sign(name: string, big: boolean): HTMLElement {
   return h("strong", { class: big ? "tm-sign" : "tm-name" }, name);
 }
 
+/**
+ * The next few live departures as little cards: the one this trip takes is lit,
+ * ones already gone are crossed out. The timeline's ticker keeps the minutes current.
+ */
+function upcoming(step: PlanStep, plan: PlanResponse, departs: number, noun: string): HTMLElement {
+  const now = Date.now() / 1000;
+  const choices = departureChoices(step, plan.generated_at, departs, now).slice(0, 4);
+  return h(
+    "span",
+    { class: "tm-next", role: "group", "aria-label": `Next ${noun}, live` },
+    h("span", { class: "tm-next-live" }, liveIcon(), "Live"),
+    ...choices.map((c) =>
+      h(
+        "span",
+        { class: `tm-next-card${c.picked ? " is-yours" : ""}${c.missed ? " is-gone" : ""}`, "data-next": String(c.at) },
+        h("strong", {}, nextLabel(c.at, now)),
+        h("small", {}, c.picked ? "yours" : clockTime(c.at)),
+      ),
+    ),
+  );
+}
+
+function nextLabel(at: number, now: number): string {
+  const mins = Math.round((at - now) / 60);
+  return at < now - 30 ? "gone" : mins <= 0 ? "now" : `${mins}m`;
+}
+
 /** When the bus comes: live from Bus Time, NICE's timetable, or how often it runs. */
-function busWait(step: PlanStep, plan: PlanResponse): HTMLElement {
+function busWait(step: PlanStep, plan: PlanResponse, departs: number): HTMLElement {
   const nice = step.agency === "NICE";
-  if (step.live && step.next_trains.length)
-    return h(
-      "span",
-      { class: "tm-live" },
-      h("span", { class: "live-dot", "aria-hidden": "true" }),
-      `Live · next buses ${step.next_trains.map(minutesLabel).join(", ")}`,
-    );
+  if (step.live && step.next_trains.length) return upcoming(step, plan, departs, "buses");
   if (nice && step.next_trains.length)
     return h(
       "span",

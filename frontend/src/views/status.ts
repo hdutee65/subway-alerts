@@ -36,17 +36,106 @@ export function alertCard(alert: AlertOut): HTMLElement {
   return details;
 }
 
-function lineButton(line: LineStatus, onOpen: (line: LineStatus) => void): HTMLElement {
-  const sev = severityClass(line.severity);
-  return h(
+const SEV_LABEL = ["Good service", "Planned work", "Delays", "Suspended"];
+
+type Open = (lines: LineStatus[], from: HTMLElement) => void;
+
+/** Lines hit by the same alert share one row, so a Queens-wide outage reads once, not four times. */
+export function groupTrouble(lines: LineStatus[]): LineStatus[][] {
+  const groups = new Map<string, LineStatus[]>();
+  for (const line of lines) {
+    const first = line.alerts.find((a) => a.active_now) ?? line.alerts[0];
+    const key = `${line.severity}|${line.status}|${first?.id ?? line.route}`;
+    groups.set(key, [...(groups.get(key) ?? []), line]);
+  }
+  return [...groups.values()];
+}
+
+/** Every alert on these lines, once each. */
+function alertsOf(lines: LineStatus[]): AlertOut[] {
+  const seen = new Map<string, AlertOut>();
+  for (const l of lines) for (const a of l.alerts) if (!seen.has(a.id)) seen.set(a.id, a);
+  return [...seen.values()];
+}
+
+/** Lines with trouble: a wide row with the first alert's headline so you can skim. */
+function lineRow(lines: LineStatus[], onOpen: Open): HTMLElement {
+  const [lead] = lines as [LineStatus, ...LineStatus[]];
+  const alerts = alertsOf(lines);
+  const first = alerts.find((a) => a.active_now) ?? alerts[0];
+  const more = alerts.length - 1;
+  const btn: HTMLElement = h(
     "button",
     {
-      class: `line sev-${sev}`,
+      class: `line line-row sev-${severityClass(lead.severity)}`,
+      "data-route": lead.route,
+      "data-routes": lines.map((l) => l.route).join(" "),
       type: "button",
-      onclick: () => onOpen(line),
+      "aria-expanded": "false",
+      onclick: () => onOpen(lines, btn),
+    },
+    h(
+      "span",
+      { class: "line-row-bullets" },
+      lines.map((l) => bullet(l.route, lines.length > 2 ? "md" : "lg")),
+    ),
+    h(
+      "span",
+      { class: "line-row-text" },
+      h("span", { class: "line-status" }, lead.status),
+      first ? h("span", { class: "line-row-head" }, ...richText(first.header)) : null,
+      more > 0 ? h("span", { class: "line-row-more" }, `+${more} more alert${more > 1 ? "s" : ""}`) : null,
+    ),
+    h("span", { class: "line-row-chev", "aria-hidden": "true" }, "›"),
+  );
+  return btn;
+}
+
+/** A line running fine: just its bullet with a small check. */
+function lineChip(line: LineStatus, onOpen: Open): HTMLElement {
+  const btn: HTMLElement = h(
+    "button",
+    {
+      class: `line line-chip sev-${severityClass(line.severity)}`,
+      "data-route": line.route,
+      type: "button",
+      "aria-expanded": "false",
+      onclick: () => onOpen([line], btn),
     },
     bullet(line.route, "lg"),
-    h("span", { class: "line-status" }, line.status),
+    h("span", { class: "line-status sr-only" }, line.status),
+    h("span", { class: "line-chip-ok", "aria-hidden": "true" }, "✓"),
+  );
+  return btn;
+}
+
+/** The whole system at a glance: one bar split by how many lines are in each state. */
+function overview(lines: LineStatus[]): HTMLElement {
+  const counts = [0, 1, 2, 3].map((sev) => lines.filter((l) => Math.max(0, Math.min(3, l.severity)) === sev).length);
+  const [, plannedN = 0, delaysN = 0, suspendedN = 0] = counts;
+  const bad = delaysN + suspendedN;
+  const mood = suspendedN ? "suspended" : delaysN ? "delays" : plannedN ? "planned" : "good";
+  const title = !bad
+    ? plannedN
+      ? "Trains are running · some planned work"
+      : "Good service on every line"
+    : `${bad} line${bad > 1 ? "s" : ""} need${bad > 1 ? "" : "s"} attention`;
+  return h(
+    "section",
+    { class: `status-hero sev-${mood}` },
+    h("p", { class: "status-hero-title" }, title),
+    h(
+      "div",
+      { class: "status-bar", role: "img", "aria-label": SEV_LABEL.map((l, i) => `${counts[i]} ${l}`).join(", ") },
+      counts.map((n, i) => (n ? h("span", { class: `sev-${severityClass(i)}`, style: `flex-grow:${n}` }) : null)),
+    ),
+    h(
+      "div",
+      { class: "status-counts" },
+      counts.map((n, i) =>
+        h("span", { class: `status-count sev-${severityClass(i)}` }, h("strong", {}, String(n)), SEV_LABEL[i]),
+      ),
+    ),
   );
 }
 
@@ -58,64 +147,125 @@ export async function renderStatus(root: HTMLElement, signal: AbortSignal): Prom
   const detail = h("section", { class: "line-detail", "aria-live": "polite" });
   let selected: string | null = null;
 
-  const showDetail = (line: LineStatus | undefined) => {
+  // Alerts open right under the line you tapped; tap it again to close.
+  const showDetail = (lines: LineStatus[] | undefined, from?: HTMLElement) => {
+    root.querySelector('.line[aria-expanded="true"]')?.setAttribute("aria-expanded", "false");
     clear(detail);
-    if (!line) return;
-    selected = line.route;
+    const lead = lines?.[0];
+    if (!lines || !lead || !from) {
+      selected = null;
+      detail.remove();
+      return;
+    }
+    selected = lead.route;
+    from.setAttribute("aria-expanded", "true");
+    const alerts = alertsOf(lines);
     detail.append(
       h(
         "div",
         { class: "line-detail-head" },
-        bullet(line.route, "lg"),
-        h("div", {}, h("h2", {}, routeName(line.route)), h("p", { class: "muted" }, line.status)),
+        h(
+          "span",
+          { class: "line-row-bullets" },
+          lines.map((l) => bullet(l.route, "lg")),
+        ),
+        h(
+          "div",
+          {},
+          h("h2", {}, lines.length === 1 ? routeName(lead.route) : `${lines.length} lines`),
+          h("p", { class: "muted" }, lead.status),
+        ),
+        h(
+          "button",
+          { class: "line-detail-close", type: "button", "aria-label": "Close", onclick: () => showDetail(undefined) },
+          "✕",
+        ),
       ),
-      line.alerts.length
-        ? h("div", { class: "alert-list" }, line.alerts.map(alertCard))
+      alerts.length
+        ? h("div", { class: "alert-list" }, alerts.map(alertCard))
         : h("p", { class: "muted" }, "No active alerts. Trains are running normally."),
     );
+    // Chips sit in a wrapping group, so the details go after the whole group.
+    const anchor = from.classList.contains("line-chip") ? (from.parentElement ?? from) : from;
+    anchor.after(detail);
     detail.scrollIntoView({ behavior: "smooth", block: "nearest" });
   };
+  const toggle: Open = (lines, from) =>
+    selected === lines[0]?.route ? showDetail(undefined) : showDetail(lines, from);
 
   const load = async () => {
     try {
       const data = await api.status();
       if (signal.aborted) return;
       clear(root);
-      const byRoute = new Map(data.lines.map((l) => [l.route, l]));
-      const affected = data.lines.filter((l) => l.severity >= 2).length;
-      root.append(
+      const order = GROUPS.flat();
+      const rank = (r: string) => (order.includes(r) ? order.indexOf(r) : order.length);
+      const lines = [...data.lines].sort((a, b) => b.severity - a.severity || rank(a.route) - rank(b.route));
+      const trouble = lines.filter((l) => l.severity >= 2);
+      const planned = lines.filter((l) => l.severity === 1);
+      const good = new Map(lines.filter((l) => l.severity < 1).map((l) => [l.route, l]));
+      const section = (title: string, ...body: (HTMLElement | null)[]) =>
+        h("section", { class: "status-section" }, h("h2", { class: "status-h" }, title), ...body);
+      const parts: (HTMLElement | null)[] = [
         h(
           "header",
           { class: "view-head" },
           h("h1", {}, "Line status"),
           h(
             "p",
-            { class: "muted" },
-            affected ? `${affected} line${affected > 1 ? "s" : ""} with delays or suspensions · ` : "",
-            `MTA feed updated ${agoLabel(data.feed_timestamp)}`,
+            { class: "muted small" },
+            `MTA feed updated ${agoLabel(data.feed_timestamp)} · tap a line for details`,
           ),
         ),
-        h(
-          "div",
-          { class: "line-grid" },
-          GROUPS.map((group) => {
-            const lines = group.map((r) => byRoute.get(r)).filter((l): l is LineStatus => !!l);
-            return lines.length
-              ? h("div", { class: "line-group" }, lines.map((l) => lineButton(l, showDetail)))
-              : null;
-          }),
-        ),
-        h(
-          "p",
-          { class: "legend muted" },
-          h("span", { class: "dot sev-good" }), "Good service ",
-          h("span", { class: "dot sev-planned" }), "Planned work ",
-          h("span", { class: "dot sev-delays" }), "Delays ",
-          h("span", { class: "dot sev-suspended" }), "Suspended",
-        ),
-        detail,
-      );
-      if (selected) showDetail(byRoute.get(selected));
+        overview(data.lines),
+        trouble.length
+          ? section(
+              "Needs attention",
+              h(
+                "div",
+                { class: "line-rows" },
+                groupTrouble(trouble).map((g) => lineRow(g, toggle)),
+              ),
+            )
+          : null,
+        planned.length
+          ? section(
+              "Planned work",
+              h(
+                "div",
+                { class: "line-rows" },
+                groupTrouble(planned).map((g) => lineRow(g, toggle)),
+              ),
+            )
+          : null,
+        good.size
+          ? section(
+              "Good service",
+              h(
+                "div",
+                { class: "line-grid" },
+                GROUPS.map((group) => {
+                  const ok = group.map((r) => good.get(r)).filter((l): l is LineStatus => !!l);
+                  return ok.length
+                    ? h(
+                        "div",
+                        { class: "line-group" },
+                        ok.map((l) => lineChip(l, toggle)),
+                      )
+                    : null;
+                }),
+              ),
+            )
+          : null,
+      ];
+      root.append(...parts.filter((p): p is HTMLElement => p !== null));
+      if (selected) {
+        // Reopen what was open, as the line's row now groups it (or undefined: it closes).
+        const btn = root.querySelector<HTMLElement>(`.line[data-route="${CSS.escape(selected)}"]`) ?? undefined;
+        const routes = (btn?.dataset.routes ?? selected).split(" ");
+        const again = data.lines.filter((l) => routes.includes(l.route));
+        showDetail(btn ? again : undefined, btn);
+      }
     } catch (err) {
       if (signal.aborted) return;
       clear(root);

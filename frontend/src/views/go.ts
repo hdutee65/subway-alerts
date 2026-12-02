@@ -17,6 +17,7 @@ import { h } from "../dom";
 import { clockTime, entranceText, minutesLabel } from "../format";
 import { haptic } from "../native";
 import { distanceM } from "../offline/planner";
+import { liveIcon } from "./departures";
 
 const NEAR_M = 150; // this close to a station counts as being at it
 const TICK_MS = 5000;
@@ -401,6 +402,7 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
         const choices = departureChoices(step, plan.generated_at, state.waitUntil, t);
         if (choices.length > 1) {
           picker.hidden = false;
+          if (step.live) picker.append(h("span", { class: "go-picker-live", title: "Live times" }, liveIcon()));
           for (const c of choices) {
             const mins = Math.round((c.at - t) / 60);
             picker.append(

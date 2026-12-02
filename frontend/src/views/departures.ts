@@ -4,7 +4,7 @@
 // minutes count down in between from the time of the last answer.
 
 import { type Board, type BusBoard, type BusStop, type DepartureStation, type DeparturesResponse, api } from "../api";
-import { bullet } from "../bullets";
+import { bullet, routeColor } from "../bullets";
 import { h } from "../dom";
 
 const REFRESH_MS = 30_000;
@@ -19,27 +19,48 @@ export function dueLabel(min: number): string {
   return min <= 0 ? "Now" : `${min}`;
 }
 
-function boardRow(board: Board, fetchedAt: number): HTMLElement {
-  const times = board.minutes.map((m) => minutesNow(m, fetchedAt, Date.now()));
+/** Little radio waves by a time that comes from the train or bus itself, not the timetable. */
+export function liveIcon(): HTMLElement {
+  return h("span", { class: "live-sig", "aria-hidden": "true", title: "Live" }, h("span", {}), h("span", {}));
+}
+
+/** The big minutes on the right of a board row: first train large, the next ones small. */
+function bigTimes(times: number[], live: boolean, label: string): HTMLElement {
   const [first, ...rest] = times;
   return h(
+    "span",
+    { class: "board-times", "aria-label": label },
+    h(
+      "span",
+      { class: "board-first" },
+      h("strong", { class: first !== undefined && first <= 1 ? "due" : "" }, dueLabel(first ?? 0)),
+      live ? liveIcon() : null,
+    ),
+    h(
+      "small",
+      { class: "board-more" },
+      first !== undefined && first > 0 ? "min" : "",
+      rest.length ? ` · ${rest.slice(0, 2).join(", ")}` : "",
+    ),
+  );
+}
+
+function boardRow(board: Board, fetchedAt: number): HTMLElement {
+  const times = board.minutes.map((m) => minutesNow(m, fetchedAt, Date.now()));
+  const row = h(
     "li",
     { class: "board" },
-    bullet(board.route, "md"),
+    bullet(board.route, "lg"),
     h(
       "span",
       { class: "board-to" },
-      h("strong", {}, board.toward ?? (board.direction === "N" ? "Uptown" : "Downtown")),
+      h("strong", {}, "→ ", board.toward ?? (board.direction === "N" ? "Uptown" : "Downtown")),
       h("small", { class: "muted" }, board.live ? "Live" : "Timetable"),
     ),
-    h(
-      "span",
-      { class: "board-times", "aria-label": `Next trains in ${times.join(", ")} minutes` },
-      h("strong", { class: first !== undefined && first <= 1 ? "due" : "" }, dueLabel(first ?? 0)),
-      first !== undefined && first > 0 ? h("small", {}, " min") : null,
-      rest.length ? h("small", { class: "muted" }, ` · ${rest.join(", ")}`) : null,
-    ),
+    bigTimes(times, board.live, `Next trains in ${times.join(", ")} minutes`),
   );
+  row.style.setProperty("--c", routeColor(board.route));
+  return row;
 }
 
 export function stationBoards(
@@ -158,15 +179,14 @@ function busPill(board: BusBoard): HTMLElement {
 
 function busRow(board: BusBoard, fetchedAt: number): HTMLElement {
   const times = board.minutes.map((m) => minutesNow(m, fetchedAt, Date.now()));
-  const [first, ...rest] = times;
-  return h(
+  const row = h(
     "li",
     { class: "board" },
     busPill(board),
     h(
       "span",
       { class: "board-to" },
-      h("strong", {}, board.destination),
+      h("strong", {}, "→ ", board.destination),
       h(
         "small",
         { class: "muted" },
@@ -179,18 +199,16 @@ function busRow(board: BusBoard, fetchedAt: number): HTMLElement {
           .join(" · "),
       ),
     ),
-    h(
-      "span",
-      { class: "board-times" },
-      first !== undefined
-        ? [
-            h("strong", { class: first <= 1 ? "due" : "" }, dueLabel(first)),
-            first > 0 ? h("small", {}, " min") : null,
-            rest.length ? h("small", { class: "muted" }, ` · ${rest.join(", ")}`) : null,
-          ]
-        : h("small", { class: "muted" }, board.every_minutes ? `~${board.every_minutes} min` : "—"),
-    ),
+    times.length
+      ? bigTimes(times, board.live, `Next buses in ${times.join(", ")} minutes`)
+      : h(
+          "span",
+          { class: "board-times" },
+          h("small", { class: "muted" }, board.every_minutes ? `~${board.every_minutes} min` : "—"),
+        ),
   );
+  row.style.setProperty("--c", board.color ?? "#0039A6");
+  return row;
 }
 
 /** Bus stops near you with their next buses, under the train boards. */
