@@ -3,6 +3,7 @@ import { bullet, isBus, richText, routeName } from "../bullets";
 import { clear, h } from "../dom";
 import { agoLabel, severityClass } from "../format";
 import { locate, locationBlocked } from "../locate";
+import { haptic } from "../native";
 import { loading, problem } from "./common";
 
 // Lines that share a trunk are shown together, like on station signs.
@@ -167,17 +168,30 @@ export function nearbyLines(dep: DeparturesResponse, now = Date.now()): Nearby {
 }
 
 /** Where you are, as lines. Null when location is off, unavailable or there's nothing near. */
+let nearProblem: string | null = null; // why "Near me" couldn't work, shown under the switch
+
+/**
+ * Where you are, as lines. A failed look keeps the last answer (so the page doesn't flip to
+ * every line on a weak GPS fix); with no answer at all, null and `nearProblem` says why.
+ */
 async function findNearby(signal: AbortSignal): Promise<Nearby | null> {
   if (nearbyCache && Date.now() - nearbyCache.at < NEARBY_MS) return nearbyCache;
-  if (await locationBlocked()) return null;
+  if (await locationBlocked()) {
+    nearProblem = "Location is off for this app. Turn it on in Settings to see the lines near you.";
+    return nearbyCache;
+  }
   try {
-    const dep = await api.departures(await locate(8000), signal);
-    const found = nearbyLines(dep);
-    if (!found.subway.size && !found.buses.length) return null;
+    const found = nearbyLines(await api.departures(await locate(20000, false), signal));
+    if (!found.subway.size && !found.buses.length) {
+      nearProblem = "No subway or bus stops within a short walk of you.";
+      return nearbyCache;
+    }
+    nearProblem = null;
     nearbyCache = found;
     return found;
-  } catch {
-    return null;
+  } catch (err) {
+    if (!signal.aborted) nearProblem = err instanceof Error ? err.message : "Couldn't find your location.";
+    return nearbyCache;
   }
 }
 
@@ -272,7 +286,7 @@ export async function renderStatus(root: HTMLElement, signal: AbortSignal): Prom
             "aria-pressed": String(!!mine),
             onclick: () => {
               showAll = false;
-              if (!near) nearbyCache = null; // ask for location again
+              haptic();
               clear(root);
               root.append(loading("Finding lines near you…"));
               void reload();
@@ -298,7 +312,7 @@ export async function renderStatus(root: HTMLElement, signal: AbortSignal): Prom
         ? `Trains and buses that stop near ${near.place ?? "you"}`
         : near
           ? "Every subway line"
-          : "Every subway line · turn on location to see just the ones near you";
+          : "Every subway line";
       const parts: (HTMLElement | null)[] = [
         h(
           "header",
@@ -307,6 +321,7 @@ export async function renderStatus(root: HTMLElement, signal: AbortSignal): Prom
           h("p", { class: "muted small" }, `${where} · updated ${agoLabel(data.feed_timestamp)}`),
         ),
         scope,
+        !mine && !showAll && nearProblem ? h("p", { class: "status-note", role: "status" }, "📍 ", nearProblem) : null,
         overview(lines),
         trouble.length
           ? section(

@@ -10,6 +10,7 @@ import { clockTime } from "../format";
 import { localPlanner } from "../offline/data";
 import { bearing, distanceM, walkSeconds } from "../offline/planner";
 import { type Place, walkMap } from "./walkmap";
+import { watchLocation } from "../locate";
 
 interface Point {
   lat: number;
@@ -164,21 +165,15 @@ export function walkGuide(station: { name: string } & Point, start: Point, trip?
     status.textContent = "Hold your phone flat. The map turns to match the way you face.";
   });
 
-  if (navigator.geolocation) {
-    const id = navigator.geolocation.watchPosition(
-      (pos) => {
-        if (!box.isConnected && box.dataset.shown) {
-          navigator.geolocation.clearWatch(id);
-          stopOrientation();
-          return;
-        }
-        here = { lat: pos.coords.latitude, lon: pos.coords.longitude };
-        draw();
-      },
-      () => undefined,
-      { enableHighAccuracy: true, maximumAge: 5000 },
-    );
-  }
+  const stopWatch = watchLocation((p) => {
+    if (!box.isConnected && box.dataset.shown) {
+      stopWatch();
+      stopOrientation();
+      return;
+    }
+    here = p;
+    draw();
+  });
   // Keep the "there by" time and the pace fresh even when standing still.
   const timer = setInterval(() => {
     if (box.isConnected) box.dataset.shown = "1";

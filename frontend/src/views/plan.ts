@@ -11,7 +11,7 @@ import {
   type RouteInfo,
 } from "../api";
 import { carTip } from "../boarding";
-import { type Point, locate } from "../locate";
+import { type Point, locate, locationAllowed } from "../locate";
 import { bullet, isLirr, routeColor, routeLabel, routeName, setRoutes } from "../bullets";
 import { clear, h, toast } from "../dom";
 import { clockTime, entranceText, minutesLabel, stationLabels } from "../format";
@@ -179,8 +179,20 @@ interface PlanSession {
 let session: PlanSession | null = null;
 const SESSION_FRESH_MS = 60_000; // older than this, refresh it quietly when you come back
 
+/** A friendly line over the title, by the time of day. */
+function greeting(hour = new Date().getHours()): string {
+  return hour < 5 ? "Late night ride?" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+}
+
 export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promise<void> {
-  root.append(h("header", { class: "view-head" }, h("h1", {}, "Plan a trip")));
+  root.append(
+    h(
+      "header",
+      { class: "view-head plan-head" },
+      h("p", { class: "plan-hello" }, greeting()),
+      h("h1", {}, "Plan a trip"),
+    ),
+  );
   const formBox = h("div", {}, loading("Loading stations…"));
   const results = h("section", { class: "plan-results", "aria-live": "polite" });
   const nearBox = nearMe(() => void openExploreMap((p) => goHere?.(p)));
@@ -219,13 +231,16 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
   const from = field("From", "My location");
   const to = field("To", "Where to?");
   /** The box around an input with its name on show, so From and To are never a guess. */
-  const fieldBox = (name: string, input: HTMLInputElement) =>
-    h(
+  const fieldBox = (name: string, input: HTMLInputElement) => {
+    // A long name stays scrolled to its end after typing; show its start once you leave.
+    input.addEventListener("blur", () => (input.scrollLeft = 0));
+    return h(
       "div",
       { class: "plan-field", onclick: () => input.focus() },
       h("span", { class: "plan-field-name", "aria-hidden": "true" }, name),
       input,
     );
+  };
   const stationNames = [...labels.keys()];
   const fromSuggest = suggestions(from, stationNames, () => to.focus());
   const toSuggest = suggestions(to, stationNames, () => {
@@ -255,20 +270,30 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
   };
   const drawQuick = () => {
     const { home, work, recent } = savedPlaces();
-    const chip = (icon: string, text: string, place: SavedPlace) =>
+    const chip = (icon: string | HTMLElement, text: string, place: SavedPlace, kind = "") =>
       h(
         "button",
-        { type: "button", class: "chip", onpointerdown: (e: Event) => e.preventDefault(), onclick: () => fill(place) },
-        h("span", { "aria-hidden": "true" }, icon),
-        text,
+        {
+          type: "button",
+          class: `place-tile${kind ? ` tile-${kind}` : ""}`,
+          title: text,
+          onpointerdown: (e: Event) => e.preventDefault(),
+          onclick: () => fill(place),
+        },
+        h("span", { class: "tile-icon", "aria-hidden": "true" }, icon),
+        h("span", { class: "tile-name" }, text),
       );
     const chips = [
-      home ? chip("🏠", "Home", home) : null,
-      work ? chip("💼", "Work", work) : null,
+      home ? chip("🏠", "Home", home, "home") : null,
+      work ? chip("💼", "Work", work, "work") : null,
       ...recent
         .filter((r) => !(home && r.name === home.name) && !(work && r.name === work.name))
         .slice(0, 4)
-        .map((r) => chip("🕘", r.name.replace(/ \(.*\)$/, ""), r)),
+        .map((r) => {
+          // A recent station wears its first line's bullet; an address gets a pin.
+          const line = r.station ? data.stations[r.station]?.routes[0] : undefined;
+          return chip(line ? bullet(line, "lg") : "📍", r.name.replace(/ \(.*\)$/, ""), r, line ? "line" : "spot");
+        }),
     ].filter((c): c is HTMLButtonElement => c !== null);
     quick.replaceChildren(...chips);
     quick.hidden = chips.length === 0;
@@ -730,13 +755,13 @@ function nearMe(explore: () => void): HTMLElement {
         box.replaceChildren(head(), h("p", { class: "muted small" }, err.message), button());
       });
   };
-  const button = () =>
-    h("button", { type: "button", class: "btn btn-ghost", onclick: open }, "📍 Trains & buses near me");
-  box.append(h("div", { class: "near-start" }, button(), exploreBtn()));
-  void navigator.permissions
-    ?.query({ name: "geolocation" })
-    .then((p) => p.state === "granted" && open())
-    .catch(() => undefined);
+  const button = () => h("button", { type: "button", class: "btn btn-ghost", onclick: open }, "📍 Show what's near me");
+  box.append(
+    head(),
+    h("p", { class: "muted small near-hint" }, "Live times at the stations and bus stops around you."),
+    button(),
+  );
+  void locationAllowed().then((ok) => ok && open());
   return box;
 }
 

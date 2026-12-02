@@ -17,6 +17,7 @@ import { h } from "../dom";
 import { clockTime, entranceText, minutesLabel } from "../format";
 import { haptic } from "../native";
 import { distanceM } from "../offline/planner";
+import { watchLocation } from "../locate";
 import { liveIcon } from "./departures";
 
 const NEAR_M = 150; // this close to a station counts as being at it
@@ -519,25 +520,21 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
   wake();
   const onVisible = () => document.visibilityState === "visible" && (wake(), draw());
   document.addEventListener("visibilitychange", onVisible);
-  const watch = navigator.geolocation?.watchPosition(
-    (pos) => {
-      const leg = legs[state.leg];
-      const stop = leg ? nearStop(leg, pos.coords.latitude, pos.coords.longitude) : null;
-      if (stop && stop.id !== near) {
-        near = stop.id || undefined;
-        draw();
-      }
-    },
-    () => undefined,
-    { enableHighAccuracy: true, maximumAge: 10_000 },
-  );
+  const stopWatch = watchLocation((p) => {
+    const leg = legs[state.leg];
+    const stop = leg ? nearStop(leg, p.lat, p.lon) : null;
+    if (stop && stop.id !== near) {
+      near = stop.id || undefined;
+      draw();
+    }
+  }, 10_000);
   const timer = setInterval(draw, TICK_MS);
   const onKey = (e: KeyboardEvent) => e.key === "Escape" && !panel.hidden && setMinimized(true);
   document.addEventListener("keydown", onKey);
 
   function close() {
     clearInterval(timer);
-    if (watch !== undefined) navigator.geolocation.clearWatch(watch);
+    stopWatch();
     document.removeEventListener("visibilitychange", onVisible);
     document.removeEventListener("keydown", onKey);
     void lock?.release().catch(() => undefined);
