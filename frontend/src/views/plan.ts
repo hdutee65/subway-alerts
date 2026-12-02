@@ -10,6 +10,7 @@ import {
   api,
   type RouteInfo,
 } from "../api";
+import { carTip } from "../boarding";
 import { bullet, isLirr, routeColor, routeLabel, routeName, setRoutes } from "../bullets";
 import { clear, h, toast } from "../dom";
 import { clockTime, entranceText, minutesLabel, stationLabels } from "../format";
@@ -960,7 +961,12 @@ function tripCard(plan: PlanResponse, option: PlanOption, origin: TripEnd, desti
           { class: "trip-go" },
           h(
             "button",
-            { type: "button", class: "btn btn-primary", onclick: () => startGo(plan, option, destination) },
+            {
+              type: "button",
+              class: "btn btn-primary",
+              onclick: () =>
+                startGo(plan, option, destination, () => void openRouteMap(option, origin, destination, goHere)),
+            },
             "▶ Start trip",
           ),
           h(
@@ -1178,6 +1184,7 @@ function tripMap(plan: PlanResponse, option: PlanOption, origin: TripEnd, destin
                   { class: "muted small" },
                   step.wait_minutes ? `About ${step.wait_minutes} min wait (schedule)` : "Trains come often",
                 ),
+        carTip(option, index),
       ),
     );
 

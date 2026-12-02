@@ -11,6 +11,7 @@
 // pages in the background, so an alert can't fire with the app closed.
 
 import type { PlanOption, PlanResponse, PlanStep, PlanStop, TripEnd } from "../api";
+import { carTip } from "../boarding";
 import { bullet, isLirr, routeColor, routeLabel } from "../bullets";
 import { h } from "../dom";
 import { clockTime, entranceText, minutesLabel } from "../format";
@@ -109,6 +110,81 @@ export function goView(legs: GoLeg[], state: GoState, now: number, near?: string
   return { leg, phase: "ride", stopIndex: index, stopsLeft, nextStop: stops[index + 1] ?? null };
 }
 
+/**
+ * When you'll get there, from how far off plan you are now. Walking slower than planned,
+ * waiting for a later train, or boarding late pushes it back; an earlier train pulls it in.
+ * Later steps are assumed to take their planned time (a simple, honest estimate).
+ */
+export function goEta(legs: GoLeg[], state: GoState, view: GoView, now: number): number {
+  const last = legs[legs.length - 1];
+  if (!last) return now;
+  if (view.phase === "arrived") return now;
+  const leg = view.leg;
+  const delay =
+    view.phase === "walk"
+      ? Math.max(0, now - leg.end)
+      : view.phase === "wait"
+        ? Math.max(state.waitUntil, now - BOARD_GRACE_S) - leg.start
+        : (state.boardedAt ?? state.waitUntil) - leg.start;
+  return last.end + delay;
+}
+
+/** One piece of the progress bar, in planned seconds. */
+export interface GoSegment {
+  kind: "walk" | "wait" | "ride";
+  start: number;
+  end: number;
+  leg: number;
+}
+
+/** The trip as pieces: each walk and ride, with the wait before a ride as its own piece. */
+export function goSegments(legs: GoLeg[]): GoSegment[] {
+  const out: GoSegment[] = [];
+  legs.forEach((leg, i) => {
+    const before = i > 0 ? (legs[i - 1]?.end ?? leg.start) : leg.start - leg.step.wait_minutes * 60;
+    if (leg.kind === "ride" && leg.start > before) out.push({ kind: "wait", start: before, end: leg.start, leg: i });
+    out.push({ kind: leg.kind, start: leg.start, end: leg.end, leg: i });
+  });
+  return out;
+}
+
+/** How far along the trip you are, 0 to 1, on the same planned-time scale as the bar. */
+export function goPosition(legs: GoLeg[], view: GoView, state: GoState, now: number): number {
+  const segments = goSegments(legs);
+  const first = segments[0];
+  const last = segments[segments.length - 1];
+  if (!first || !last) return 0;
+  if (view.phase === "arrived") return 1;
+  const leg = view.leg;
+  let at: number;
+  if (view.phase === "walk") {
+    // Never past the end of the walk until you're there.
+    const span = leg.end - leg.start;
+    const done = span > 0 ? Math.min(0.9, Math.max(0, (now - leg.start) / span)) : 0;
+    at = leg.start + done * span;
+  } else if (view.phase === "wait") {
+    at = segments.find((s) => s.leg === state.leg)?.start ?? leg.start; // on the platform
+  } else {
+    const n = Math.max(1, leg.step.stops.length - 1);
+    at = leg.start + (view.stopIndex / n) * (leg.end - leg.start);
+  }
+  const total = last.end - first.start;
+  return total > 0 ? Math.min(1, Math.max(0, (at - first.start) / total)) : 0;
+}
+
+/** The trains you could catch, from the plan's list: times, and which one you're on. */
+export function departureChoices(
+  step: PlanStep,
+  generatedAt: number,
+  chosen: number,
+  now: number,
+): { at: number; missed: boolean; picked: boolean }[] {
+  const times = [...new Set(step.next_trains)].sort((a, b) => a - b).map((m) => generatedAt + m * 60);
+  if (!times.length) return [];
+  const closest = times.reduce((best, t) => (Math.abs(t - chosen) < Math.abs(best - chosen) ? t : best));
+  return times.slice(0, 5).map((at) => ({ at, missed: at < now - 30, picked: at === closest }));
+}
+
 /** The station GPS puts you at, among the ones this leg cares about. */
 export function nearStop(leg: GoLeg, lat: number, lon: number): PlanStop | null {
   const candidates = leg.kind === "ride" ? leg.step.stops : leg.target ? [leg.target] : [];
@@ -146,32 +222,102 @@ const lineName = (step: PlanStep) =>
       ? `${step.agency === "NICE" ? "NICE " : ""}${step.route ?? ""} bus`
       : `${routeLabel(step.route ?? "")} train`;
 
-/** Open GO for one trip option. Returns when the rider ends it. */
-export function startGo(plan: PlanResponse, option: PlanOption, destination: TripEnd): void {
+/** Open GO for one trip option. `onMap` opens the trip on the map. */
+export function startGo(plan: PlanResponse, option: PlanOption, destination: TripEnd, onMap?: () => void): void {
   const legs = goLegs(plan, option, destination);
   if (!legs.length) return;
+  document.querySelector(".go")?.dispatchEvent(new Event("go-end")); // one trip at a time
   const now = () => Math.floor(Date.now() / 1000);
   const state: GoState = { leg: 0, boardedAt: null, waitUntil: legs[0]?.start ?? now() };
   let near: string | undefined;
   const alerted = new Set<string>();
 
+  // The top: when you'll get there, and a bar of the whole trip with you on it.
+  const etaTime = h("strong", { class: "go-eta-time" });
+  const etaState = h("span", { class: "go-eta-state" });
+  const etaLeft = h("span", { class: "go-eta-left" });
+  const puck = h("span", { class: "go-puck", "aria-hidden": "true" });
+  const bar = h("div", { class: "go-bar", "aria-hidden": "true" });
+  const segments = goSegments(legs);
+  const total = Math.max(1, (segments[segments.length - 1]?.end ?? 1) - (segments[0]?.start ?? 0));
+  for (const seg of segments) {
+    const piece = h("span", { class: `go-seg go-seg-${seg.kind}` });
+    piece.style.flexGrow = String(Math.max(0.04, (seg.end - seg.start) / total));
+    const leg = legs[seg.leg];
+    if (seg.kind === "ride" && leg)
+      piece.style.setProperty("--seg", leg.step.color ?? routeColor(leg.step.route ?? ""));
+    bar.append(piece);
+  }
+  bar.append(puck);
+
   const instruction = h("h2", { class: "go-title", "aria-live": "polite" });
   const detail = h("p", { class: "go-detail" });
+  const picker = h("div", { class: "go-picker", role: "group", "aria-label": "Pick your train" });
   const progress = h("ol", { class: "go-stops", "aria-label": "Stops on this train" });
   const action = h("button", { type: "button", class: "btn btn-primary go-action" });
   const upcoming = h("ol", { class: "go-next", "aria-label": "Next steps" });
-  const banner = h("div", { class: "go-banner", role: "alert", hidden: true });
-  const end = h("button", { type: "button", class: "btn btn-ghost go-end" }, "End trip");
+  const tipBox = h("p", { class: "go-tip" });
+  const card = h("section", { class: "go-card" }, instruction, detail, tipBox, picker, progress, action);
+  const end = h("button", { type: "button", class: "go-icon go-end", "aria-label": "End trip" }, "✕");
+  const minimize = h("button", { type: "button", class: "go-icon", "aria-label": "Minimize trip" }, "⌄");
+  // Let someone know when you'll be there: text only, never your location.
+  let shareText = "";
+  const share = h("button", { type: "button", class: "go-icon", "aria-label": "Share arrival time" }, "📤");
+  share.addEventListener("click", () => {
+    haptic();
+    if (navigator.share) void navigator.share({ text: shareText }).catch(() => undefined);
+    else void navigator.clipboard?.writeText(shareText);
+  });
+  const mapBtn = onMap
+    ? h("button", { type: "button", class: "go-icon", "aria-label": "Show trip on map" }, "🗺️")
+    : null;
   const panel = h(
     "div",
     { class: "go", role: "dialog", "aria-modal": "true", "aria-label": "Trip in progress" },
-    h("header", { class: "go-head" }, h("span", { class: "go-badge" }, "GO"), h("span", {}, `To ${plan.to_name}`), end),
-    banner,
-    h("section", { class: "go-card" }, instruction, detail, progress, action),
+    h(
+      "header",
+      { class: "go-head" },
+      h("span", { class: "go-badge" }, "GO"),
+      h("span", { class: "go-to" }, plan.to_name),
+      h("span", { class: "go-tools" }, share, mapBtn, minimize, end),
+    ),
+    h(
+      "section",
+      { class: "go-eta" },
+      h("span", { class: "go-eta-label" }, "Arrive"),
+      etaTime,
+      h("span", { class: "go-eta-side" }, etaState, etaLeft),
+      bar,
+    ),
+    card,
     h("h3", { class: "go-subhead" }, "Then"),
     upcoming,
-    h("p", { class: "muted small go-note" }, "Keep this screen open: it alerts you one stop before yours."),
+    h("p", { class: "muted small go-note" }, "Keep the app open: it buzzes one stop before yours."),
   );
+
+  // Minimized, the trip rides along as a pill on every screen. Tap it to come back.
+  const pillText = h("span", { class: "go-pill-text" });
+  const pillEta = h("span", { class: "go-pill-eta" });
+  const pillFill = h("span", { class: "go-pill-fill" });
+  const pill = h(
+    "button",
+    { type: "button", class: "go-pill", "aria-label": "Open trip in progress", hidden: true },
+    h("span", { class: "go-badge" }, "GO"),
+    h("span", { class: "go-pill-main" }, pillText, pillEta),
+    h("span", { class: "go-pill-track", "aria-hidden": "true" }, pillFill),
+  );
+  const setMinimized = (on: boolean) => {
+    panel.hidden = on;
+    pill.hidden = !on;
+    document.body.classList.toggle("go-open", !on);
+    if (!on) action.focus();
+  };
+  minimize.addEventListener("click", () => setMinimized(true));
+  pill.addEventListener("click", () => setMinimized(false));
+  mapBtn?.addEventListener("click", () => {
+    setMinimized(true);
+    onMap?.();
+  });
 
   const advance = () => {
     state.leg += 1;
@@ -184,24 +330,55 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
   };
 
   const draw = () => {
-    const view = goView(legs, state, now(), near);
+    const t = now();
+    const view = goView(legs, state, t, near);
     const step = view.leg.step;
     const color = step.color ?? routeColor(step.route ?? "");
-    panel.style.setProperty("--line", view.leg.kind === "ride" ? color : "var(--accent)");
+    const lineColor = view.leg.kind === "ride" && view.phase !== "arrived" ? color : "var(--accent)";
+    panel.style.setProperty("--line", lineColor);
+    pill.style.setProperty("--line", lineColor);
     progress.replaceChildren();
     progress.hidden = true;
-    banner.hidden = true;
+    picker.replaceChildren();
+    picker.hidden = true;
+    // On a train, where to stand so the transfer or exit is right there (boarding.ts).
+    const tip =
+      view.leg.kind === "ride" && view.phase !== "arrived" && view.stopsLeft > 0 ? carTip(option, state.leg) : null;
+    tipBox.replaceChildren(...(tip ? [tip] : []));
+    tipBox.hidden = !tip;
+    card.classList.remove("go-soon", "go-now", "go-done");
     action.hidden = false;
 
+    // Arrival, and how it compares to the plan.
+    const eta = goEta(legs, state, view, t);
+    const late = Math.round((eta - (legs[legs.length - 1]?.end ?? eta)) / 60); // vs. the plan GO started with
+    etaTime.textContent = clockTime(eta);
+    shareText =
+      view.phase === "arrived"
+        ? `I made it to ${plan.to_name}.`
+        : `On my way to ${plan.to_name}. I should get there around ${clockTime(eta)}.`;
+    etaState.textContent =
+      view.phase === "arrived" ? "Arrived" : late > 0 ? `+${late} min` : late < 0 ? `${-late} min early` : "On time";
+    etaState.className = `go-eta-state ${late > 1 ? "is-late" : "is-ok"}`;
+    const left = Math.max(0, Math.round((eta - t) / 60));
+    etaLeft.textContent = view.phase === "arrived" ? "" : left ? `${minutesLabel(left)} left` : "Almost there";
+    const pos = goPosition(legs, view, state, t);
+    puck.style.left = `${(pos * 100).toFixed(2)}%`;
+    pillFill.style.width = `${(pos * 100).toFixed(2)}%`;
+    pillEta.textContent = view.phase === "arrived" ? "Arrived" : `Arrive ${clockTime(eta)}`;
+
     if (view.phase === "arrived") {
-      instruction.textContent = "You've arrived";
-      detail.textContent = `${plan.to_name} · ${clockTime(now())}`;
+      card.classList.add("go-done");
+      instruction.textContent = "You've arrived 🎉";
+      detail.textContent = `${plan.to_name} · ${clockTime(t)}`;
+      pillText.textContent = "You've arrived";
       action.textContent = "Done";
       action.onclick = close;
     } else if (view.phase === "walk") {
       const last = state.leg === legs.length - 1;
       const to = view.leg.target?.name ?? plan.to_name;
       instruction.textContent = last ? `Walk to ${to}` : `Walk to ${to} station`;
+      pillText.textContent = `🚶 Walk to ${to}`;
       detail.textContent = [
         step.minutes ? `About ${minutesLabel(step.minutes)}` : "It's right here",
         step.entrance ? entranceText(step.entrance, !step.to_id) : "",
@@ -216,35 +393,68 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
       const alight = stops[stops.length - 1];
       instruction.replaceChildren(bullet(step.route ?? "", "md"), " ");
       if (view.phase === "wait") {
+        const due = Math.max(0, Math.round((state.waitUntil - t) / 60));
         instruction.append(`Board the ${lineName(step)}`);
+        pillText.replaceChildren(bullet(step.route ?? "", "sm"), due ? ` in ${minutesLabel(due)}` : " leaving now");
         detail.textContent = `${step.toward ? `Toward ${step.toward} · ` : ""}${stops.length - 1} stops to ${alight?.name ?? ""}`;
-        action.textContent = "I'm on the train";
+        // Missed it, or want a later one? Pick the train; the arrival time follows.
+        const choices = departureChoices(step, plan.generated_at, state.waitUntil, t);
+        if (choices.length > 1) {
+          picker.hidden = false;
+          for (const c of choices) {
+            const mins = Math.round((c.at - t) / 60);
+            picker.append(
+              h(
+                "button",
+                {
+                  type: "button",
+                  class: `go-choice${c.picked ? " is-picked" : ""}${c.missed ? " is-missed" : ""}`,
+                  "aria-pressed": String(c.picked),
+                  disabled: c.missed,
+                  onclick: () => {
+                    state.waitUntil = c.at;
+                    haptic();
+                    draw();
+                  },
+                },
+                h("strong", {}, c.missed ? clockTime(c.at) : mins <= 0 ? "Now" : String(mins)),
+                h("small", {}, c.missed ? "Missed" : mins <= 0 ? clockTime(c.at) : "min"),
+              ),
+            );
+          }
+        }
+        action.textContent = step.mode === "bus" ? "I'm on the bus" : "I'm on the train";
         action.onclick = () => {
           state.boardedAt = now();
           haptic();
           draw();
         };
       } else if (view.stopsLeft === 0) {
+        card.classList.add("go-now");
         instruction.append(`Get off at ${alight?.name ?? "this stop"}`);
+        pillText.textContent = `Get off now: ${alight?.name ?? ""}`;
         detail.textContent = state.leg < legs.length - 1 ? "Then follow the next step" : "";
         action.textContent = "Next";
         action.onclick = advance;
         notifyOnce(`${state.leg}:here`, `Get off now: ${alight?.name ?? ""}`, "This is your stop.");
         // Move on by itself shortly after, in case the phone is in a pocket.
         const boarded = state.boardedAt ?? state.waitUntil;
-        if (now() > boarded + rideSeconds(step) + LEAVE_TRAIN_S + 30) advance();
+        if (t > boarded + rideSeconds(step) + LEAVE_TRAIN_S + 30) advance();
       } else {
         const one = view.stopsLeft === 1;
-        instruction.append(one ? `Get off at the next stop` : `${view.stopsLeft} stops to go`);
+        instruction.append(one ? "Your stop is next: get off at the next stop" : `${view.stopsLeft} stops to go`);
+        pillText.replaceChildren(
+          bullet(step.route ?? "", "sm"),
+          one ? " Your stop is next" : ` ${view.stopsLeft} stops to ${alight?.name ?? ""}`,
+        );
         detail.textContent = one
           ? (alight?.name ?? "")
           : `Next: ${view.nextStop?.name ?? ""} · get off at ${alight?.name ?? ""}`;
         action.textContent = "I got off";
         action.onclick = advance;
         if (one) {
-          banner.hidden = false;
-          banner.textContent = `Next stop is yours: ${alight?.name ?? ""}`;
-          notifyOnce(`${state.leg}:next`, `Get off at the next stop`, alight?.name ?? "");
+          card.classList.add("go-soon");
+          notifyOnce(`${state.leg}:next`, "Your stop is next", alight?.name ?? "");
         }
       }
       if (view.phase === "ride") {
@@ -253,7 +463,14 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
           progress.append(
             h(
               "li",
-              { class: i < view.stopIndex ? "past" : i === view.stopIndex ? "here" : "" },
+              {
+                class: [
+                  i < view.stopIndex ? "past" : i === view.stopIndex ? "here" : "",
+                  i === stops.length - 1 ? "yours" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" "),
+              },
               h("span", { class: "go-dot", "aria-hidden": "true" }),
               h("span", {}, s.name),
             ),
@@ -313,7 +530,7 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
     { enableHighAccuracy: true, maximumAge: 10_000 },
   );
   const timer = setInterval(draw, TICK_MS);
-  const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
+  const onKey = (e: KeyboardEvent) => e.key === "Escape" && !panel.hidden && setMinimized(true);
   document.addEventListener("keydown", onKey);
 
   function close() {
@@ -322,13 +539,16 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
     document.removeEventListener("visibilitychange", onVisible);
     document.removeEventListener("keydown", onKey);
     void lock?.release().catch(() => undefined);
+    document.body.classList.remove("go-open");
     panel.remove();
+    pill.remove();
   }
   end.addEventListener("click", close);
+  panel.addEventListener("go-end", close);
 
   // Ask once for notifications so the "next stop" alert can show over the lock screen.
   if ("Notification" in window && Notification.permission === "default") void Notification.requestPermission();
-  document.body.append(panel);
+  document.body.append(panel, pill);
+  setMinimized(false);
   draw();
-  action.focus();
 }
