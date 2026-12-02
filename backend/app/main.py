@@ -14,6 +14,7 @@ import math
 import secrets
 from collections import defaultdict
 from collections.abc import AsyncIterator, Iterable, Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
@@ -31,7 +32,7 @@ from app.entrances import load_entrances, side_of
 from app.live import next_trains, prev_index, train_positions
 from app.matching import NYC, STATUS_LABELS, alert_hits_segment, line_status, watch_window
 from app.models import Commute, DailyVisits, Device, Notification, PushSubscription
-from app.mta.alerts import Alert
+from app.mta.alerts import Alert, Severity
 from app.mta.bustime import BusTime
 from app.mta.client import MtaClient
 from app.mta.elevators import Elevators
@@ -81,6 +82,16 @@ def alert_out(a: Alert, now: int) -> schemas.AlertOut:
         active_now=a.is_active(now),
         periods=list(a.periods)[:5],
     )
+
+
+def bus_key(route: str) -> str:
+    """One spelling for a bus route: our "Bx12-SBS" and the alert feed's "BX12+" both give "BX12+"."""
+    return route.strip().upper().replace("-SBS", "+")
+
+
+def _rekey(alert: Alert, key: str) -> Alert:
+    """The alert with its routes in `bus_key` spelling, so `line_status` can match it."""
+    return replace(alert, routes=frozenset({key}))
 
 
 def create_app(
@@ -226,23 +237,39 @@ def create_app(
         }
 
     @app.get("/api/status", response_model=schemas.StatusOut)
-    async def line_statuses(client: MtaDep) -> schemas.StatusOut:
+    async def line_statuses(
+        client: MtaDep,
+        buses: Annotated[str | None, Query(max_length=400, description="MTA bus routes, comma-separated")] = None,
+    ) -> schemas.StatusOut:
+        """Every subway line's status; with `buses`, also those MTA bus routes (the app asks
+        for the ones near you)."""
         try:
             ts, alerts = await client.alerts()
         except Exception as exc:
             raise HTTPException(503, "MTA alerts feed is unavailable right now") from exc
         now = int(datetime.now(UTC).timestamp())
-        lines = []
-        for route in static.routes:
-            worst, active = line_status(route, alerts, now)
-            lines.append(
-                schemas.LineStatusOut(
-                    route=route,
-                    status=STATUS_LABELS[worst],
-                    severity=int(worst),
-                    alerts=[alert_out(a, now) for a in active],
-                )
+
+        def out(route: str, worst: Severity, active: list[Alert]) -> schemas.LineStatusOut:
+            return schemas.LineStatusOut(
+                route=route,
+                status=STATUS_LABELS[worst],
+                severity=int(worst),
+                alerts=[alert_out(a, now) for a in active],
             )
+
+        lines = [out(route, *line_status(route, alerts, now)) for route in static.routes]
+        wanted = [r.strip() for r in (buses or "").split(",") if r.strip()][:40]
+        if wanted:
+            try:
+                _, bus_alerts = await client.bus_alerts()
+            except Exception:  # noqa: BLE001 - any feed failure: still answer with the subway
+                log.warning("bus alerts feed unavailable; showing subway status only")
+            else:
+                # The feed writes "Bx12+" for our "Bx12-SBS"; compare on one spelling.
+                for route in wanted:
+                    key = bus_key(route)
+                    hits = [a for a in bus_alerts if key in {bus_key(r) for r in a.routes}]
+                    lines.append(out(route, *line_status(key, [_rekey(a, key) for a in hits], now)))
         return schemas.StatusOut(feed_timestamp=ts, lines=lines)
 
     # The planner searches the subway, the LIRR and the buses (MTA and NICE); line status

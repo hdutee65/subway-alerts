@@ -130,7 +130,7 @@ def classify(alert_type: str) -> Severity:
     t = alert_type.lower().removeprefix("planned - ")
     if "suspended" in t:
         return Severity.SUSPENDED if not alert_type.startswith("Planned") else Severity.PLANNED
-    if "delay" in t or "reduced service" in t or "slow" in t:
+    if "delay" in t or "reduced service" in t or "slow" in t or "cancel" in t:
         return Severity.DELAYS
     if alert_type.startswith("Planned") or "reroute" in t or "skipped" in t or "express" in t or "local" in t:
         return Severity.PLANNED

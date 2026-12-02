@@ -323,7 +323,11 @@ const json = (body: unknown): RequestInit => ({ body: JSON.stringify(body) });
 
 export const api = {
   meta: () => request<Meta>("/api/meta"),
-  status: () => request<StatusResponse>("/api/status"),
+  /** Every subway line, plus these MTA bus routes when given (the ones near you). */
+  status: (buses: string[] = []) =>
+    request<StatusResponse>(
+      buses.length ? `/api/status?${new URLSearchParams({ buses: buses.join(",") }).toString()}` : "/api/status",
+    ),
   stations: () => request<StationsResponse>("/api/stations"),
   /** Addresses and landmarks matching free text (see backend/app/places.py). */
   places: (q: string, signal?: AbortSignal) =>

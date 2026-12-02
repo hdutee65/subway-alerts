@@ -1,7 +1,8 @@
-import { type AlertOut, type LineStatus, api } from "../api";
-import { bullet, richText, routeName } from "../bullets";
+import { type AlertOut, type DeparturesResponse, type LineStatus, api } from "../api";
+import { bullet, isBus, richText, routeName } from "../bullets";
 import { clear, h } from "../dom";
 import { agoLabel, severityClass } from "../format";
+import { locate, locationBlocked } from "../locate";
 import { loading, problem } from "./common";
 
 // Lines that share a trunk are shown together, like on station signs.
@@ -139,8 +140,49 @@ function overview(lines: LineStatus[]): HTMLElement {
   );
 }
 
+/** The lines that stop near you: subway at the stations around, MTA buses at the stops. */
+export interface Nearby {
+  at: number;
+  place: string | null;
+  subway: Set<string>;
+  buses: string[];
+}
+
+const NEARBY_MS = 5 * 60_000; // you don't walk far while the tab is open
+let nearbyCache: Nearby | null = null;
+let showAll = false; // "All lines" stays picked while the app is open
+
+export function nearbyLines(dep: DeparturesResponse, now = Date.now()): Nearby {
+  const subway = new Set(dep.stations.flatMap((s) => s.boards.filter((b) => b.mode === "subway").map((b) => b.route)));
+  // NICE buses aren't in the MTA alert feed, so we can't vouch for them here.
+  const buses = [
+    ...new Set((dep.bus_stops ?? []).flatMap((s) => s.boards.filter((b) => b.agency !== "NICE").map((b) => b.route))),
+  ];
+  return {
+    at: now,
+    place: (dep.stations.find((s) => s.boards.some((b) => b.mode === "subway")) ?? dep.stations[0])?.name ?? null,
+    subway,
+    buses,
+  };
+}
+
+/** Where you are, as lines. Null when location is off, unavailable or there's nothing near. */
+async function findNearby(signal: AbortSignal): Promise<Nearby | null> {
+  if (nearbyCache && Date.now() - nearbyCache.at < NEARBY_MS) return nearbyCache;
+  if (await locationBlocked()) return null;
+  try {
+    const dep = await api.departures(await locate(8000), signal);
+    const found = nearbyLines(dep);
+    if (!found.subway.size && !found.buses.length) return null;
+    nearbyCache = found;
+    return found;
+  } catch {
+    return null;
+  }
+}
+
 export async function renderStatus(root: HTMLElement, signal: AbortSignal): Promise<void> {
-  root.append(loading("Checking the MTA feed…"));
+  root.append(loading(showAll ? "Checking the MTA feed…" : "Finding lines near you…"));
   let refreshTimer: number | undefined;
   signal.addEventListener("abort", () => clearTimeout(refreshTimer));
 
@@ -195,29 +237,77 @@ export async function renderStatus(root: HTMLElement, signal: AbortSignal): Prom
 
   const load = async () => {
     try {
-      const data = await api.status();
+      // Location first (cached for a few minutes), then status for those lines' buses too.
+      const near = showAll ? nearbyCache : await findNearby(signal);
+      const data = await api.status(near?.buses ?? []);
       if (signal.aborted) return;
       clear(root);
+      const mine = near && !showAll;
+      const shown = mine
+        ? data.lines.filter((l) => near.subway.has(l.route) || near.buses.includes(l.route))
+        : data.lines.filter((l) => !isBus(l.route));
       const order = GROUPS.flat();
       const rank = (r: string) => (order.includes(r) ? order.indexOf(r) : order.length);
-      const lines = [...data.lines].sort((a, b) => b.severity - a.severity || rank(a.route) - rank(b.route));
+      const lines = [...shown].sort((a, b) => b.severity - a.severity || rank(a.route) - rank(b.route));
       const trouble = lines.filter((l) => l.severity >= 2);
       const planned = lines.filter((l) => l.severity === 1);
       const good = new Map(lines.filter((l) => l.severity < 1).map((l) => [l.route, l]));
+      const goodBuses = [...good.values()].filter((l) => isBus(l.route));
       const section = (title: string, ...body: (HTMLElement | null)[]) =>
         h("section", { class: "status-section" }, h("h2", { class: "status-h" }, title), ...body);
+      const chips = (ls: LineStatus[]) =>
+        h(
+          "div",
+          { class: "line-group" },
+          ls.map((l) => lineChip(l, toggle)),
+        );
+      const scope = h(
+        "div",
+        { class: "status-scope", role: "group", "aria-label": "Which lines" },
+        h(
+          "button",
+          {
+            type: "button",
+            class: `chip${mine ? " is-on" : ""}`,
+            "aria-pressed": String(!!mine),
+            onclick: () => {
+              showAll = false;
+              if (!near) nearbyCache = null; // ask for location again
+              clear(root);
+              root.append(loading("Finding lines near you…"));
+              void reload();
+            },
+          },
+          "📍 Near me",
+        ),
+        h(
+          "button",
+          {
+            type: "button",
+            class: `chip${mine ? "" : " is-on"}`,
+            "aria-pressed": String(!mine),
+            onclick: () => {
+              showAll = true;
+              void reload();
+            },
+          },
+          "All subway lines",
+        ),
+      );
+      const where = mine
+        ? `Trains and buses that stop near ${near.place ?? "you"}`
+        : near
+          ? "Every subway line"
+          : "Every subway line · turn on location to see just the ones near you";
       const parts: (HTMLElement | null)[] = [
         h(
           "header",
           { class: "view-head" },
           h("h1", {}, "Line status"),
-          h(
-            "p",
-            { class: "muted small" },
-            `MTA feed updated ${agoLabel(data.feed_timestamp)} · tap a line for details`,
-          ),
+          h("p", { class: "muted small" }, `${where} · updated ${agoLabel(data.feed_timestamp)}`),
         ),
-        overview(data.lines),
+        scope,
+        overview(lines),
         trouble.length
           ? section(
               "Needs attention",
@@ -246,14 +336,9 @@ export async function renderStatus(root: HTMLElement, signal: AbortSignal): Prom
                 { class: "line-grid" },
                 GROUPS.map((group) => {
                   const ok = group.map((r) => good.get(r)).filter((l): l is LineStatus => !!l);
-                  return ok.length
-                    ? h(
-                        "div",
-                        { class: "line-group" },
-                        ok.map((l) => lineChip(l, toggle)),
-                      )
-                    : null;
+                  return ok.length ? chips(ok) : null;
                 }),
+                goodBuses.length ? chips(goodBuses) : null,
               ),
             )
           : null,
@@ -272,6 +357,10 @@ export async function renderStatus(root: HTMLElement, signal: AbortSignal): Prom
       root.append(problem(err, load));
     }
     refreshTimer = window.setTimeout(load, 60_000);
+  };
+  const reload = () => {
+    clearTimeout(refreshTimer);
+    return load();
   };
   await load();
 }

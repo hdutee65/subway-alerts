@@ -62,6 +62,8 @@ def mta_transport(fail: bool = False) -> httpx.MockTransport:
         if fail:
             return httpx.Response(503)
         url = str(request.url)
+        if "bus-alerts" in url:
+            return httpx.Response(200, content=(FIXTURES / "bus-alerts.json").read_bytes())
         if "subway-alerts" in url:
             return httpx.Response(200, content=(FIXTURES / "subway-alerts.json").read_bytes())
         if "gtfs-ace" in url:
@@ -144,6 +146,21 @@ def test_status_board_uses_alerts(api: tuple[TestClient, FakePusher]) -> None:
     # The recorded F delay alert is open-ended, so it is still active "now".
     assert lines["F"]["status"] == "Delays"
     assert lines["L"]["status"] == "Good service"
+
+
+def test_status_board_adds_the_bus_routes_asked_for(api: tuple[TestClient, FakePusher]) -> None:
+    client, _ = api
+    lines = {line["route"]: line for line in client.get("/api/status?buses=B44-SBS,M5,Bx1").json()["lines"]}
+    # The feed spells Select Bus Service "B44+"; we ask for "B44-SBS".
+    assert lines["B44-SBS"]["status"] == "Delays"
+    assert lines["M5"]["status"] == "Delays"
+    assert lines["Bx1"]["status"] == "Good service"
+    assert lines["F"]["status"] == "Delays"  # the subway is still all there
+
+
+def test_status_board_without_buses_is_subway_only(api: tuple[TestClient, FakePusher]) -> None:
+    client, _ = api
+    assert "M5" not in {line["route"] for line in client.get("/api/status").json()["lines"]}
 
 
 def test_status_board_reports_upstream_outage(tmp_path: Path) -> None:

@@ -3317,3 +3317,95 @@ body:has(.go-pill:not([hidden])) #view {
   border-bottom-color: var(--border);
   padding: 6px;
 }
+.status-scope {
+  display: flex;
+  gap: 8px;
+  margin: -4px 0 14px;
+}
+
+/* Plan form: each box shows its name, so From and To are never a guess. */
+.plan-field {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 54px;
+  padding: 6px 12px 4px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  cursor: text;
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
+}
+.plan-field:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+.plan-field-name {
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.plan-inputs .plan-field input {
+  min-height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 1.02rem;
+  font-weight: 600;
+}
+.plan-inputs .plan-field input:focus-visible {
+  outline: none;
+}
+.plan-field input::placeholder {
+  color: var(--muted);
+  font-weight: 500;
+}
+.from-row .plan-field input::placeholder {
+  color: var(--accent);
+  font-weight: 600;
+}
+.locate {
+  height: auto;
+  min-height: 54px;
+  border-radius: 14px;
+  font-size: 1.2rem;
+}
+.go-btn {
+  min-width: 96px;
+  font-weight: 800;
+  font-size: 1.05rem;
+}
+.near-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.near-head h2 {
+  margin: 0 !important;
+}
+.near-start {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.plan-form .form-error:empty,
+.plan-form .quick-places[hidden] {
+  display: none;
+}
+.routes-intro {
+  margin: 0 2px 10px;
+  font-size: 0.92rem;
+}
+.route:not(.is-open) .route-head:active {
+  transform: scale(0.99);
+}

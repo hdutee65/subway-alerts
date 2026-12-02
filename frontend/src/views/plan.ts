@@ -11,6 +11,7 @@ import {
   type RouteInfo,
 } from "../api";
 import { carTip } from "../boarding";
+import { type Point, locate } from "../locate";
 import { bullet, isLirr, routeColor, routeLabel, routeName, setRoutes } from "../bullets";
 import { clear, h, toast } from "../dom";
 import { clockTime, entranceText, minutesLabel, stationLabels } from "../format";
@@ -33,35 +34,9 @@ const MY_LOCATION = "📍 My location";
 const API_TIMEOUT_MS = 8000;
 const LONG_WALK_MIN = 30; // a walk this long to or from a typed place gets a note
 
-interface Point {
-  lat: number;
-  lon: number;
-}
 /** A point with a name is a typed place; without one it's the phone's own location. */
 type NamedPoint = Point & { name?: string };
 const gps = (end: TripEnd): Point | null => (typeof end === "string" || end.name ? null : end);
-
-/** Ask the phone where it is. GPS works without a data connection. */
-function locate(): Promise<Point> {
-  return new Promise((resolve, reject) => {
-    if (!navigator.geolocation) {
-      reject(new Error("This browser can't share your location."));
-      return;
-    }
-    navigator.geolocation.getCurrentPosition(
-      (pos) => resolve({ lat: pos.coords.latitude, lon: pos.coords.longitude }),
-      (err) =>
-        reject(
-          new Error(
-            err.code === err.PERMISSION_DENIED
-              ? "Location is off for this site. Turn it on in your browser settings."
-              : "Couldn't find your location. Try again, or pick a station.",
-          ),
-        ),
-      { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 },
-    );
-  });
-}
 
 /**
  * Live plan from the API when there's signal; otherwise the same search on the phone,
@@ -208,7 +183,7 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
   root.append(h("header", { class: "view-head" }, h("h1", {}, "Plan a trip")));
   const formBox = h("div", {}, loading("Loading stations…"));
   const results = h("section", { class: "plan-results", "aria-live": "polite" });
-  const nearBox = nearMe();
+  const nearBox = nearMe(() => void openExploreMap((p) => goHere?.(p)));
   root.append(formBox, results, nearBox);
 
   let data: StationsResponse;
@@ -241,8 +216,16 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
       enterkeyhint: "go",
       "aria-label": label,
     });
-  const from = field("From", "Station, address or place");
-  const to = field("To", "Station, address or place");
+  const from = field("From", "My location");
+  const to = field("To", "Where to?");
+  /** The box around an input with its name on show, so From and To are never a guess. */
+  const fieldBox = (name: string, input: HTMLInputElement) =>
+    h(
+      "div",
+      { class: "plan-field", onclick: () => input.focus() },
+      h("span", { class: "plan-field-name", "aria-hidden": "true" }, name),
+      input,
+    );
   const stationNames = [...labels.keys()];
   const fromSuggest = suggestions(from, stationNames, () => to.focus());
   const toSuggest = suggestions(to, stationNames, () => {
@@ -255,7 +238,7 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
   for (const input of [from, to]) input.addEventListener("focus", () => (target = input));
   const quick = h("div", { class: "quick-places", role: "group", "aria-label": "Saved and recent places" });
   const fill = (place: SavedPlace) => {
-    const input = target ?? (from.value.trim() ? to : from);
+    const input = target ?? to; // most taps pick where you're going; From can stay "my location"
     const box = input === from ? fromSuggest : toSuggest;
     const label = place.station ? labelOf.get(place.station) : undefined;
     input.value = label ?? place.name;
@@ -266,8 +249,9 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
     );
     if (input === from) here = null;
     haptic();
-    if (from.value.trim() && to.value.trim()) form.requestSubmit();
-    else (input === from ? to : from).focus();
+    if (to.value.trim())
+      form.requestSubmit(); // an empty From means "from here"
+    else to.focus();
   };
   const drawQuick = () => {
     const { home, work, recent } = savedPlaces();
@@ -352,6 +336,24 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
   from.addEventListener("input", () => {
     if (from.value !== MY_LOCATION) here = null;
   });
+  /** Find the phone and make it the start. False (with the reason shown) if it can't. */
+  const findMe = async (): Promise<boolean> => {
+    near.textContent = "Finding you…";
+    try {
+      here = await locate();
+      from.value = MY_LOCATION;
+      fromSuggest.setPlace(null);
+      const planner = await localPlanner().catch(() => null);
+      const closest = planner ? [...planner.nearby(here.lat, here.lon)].sort((a, b) => a[1] - b[1])[0] : null;
+      near.textContent = closest
+        ? `You're near ${planner?.name(closest[0])} · about ${Math.max(1, Math.round(closest[1] / 60))} min walk`
+        : "Got your location.";
+      return true;
+    } catch (err) {
+      near.textContent = err instanceof Error ? err.message : "Couldn't find your location.";
+      return false;
+    }
+  };
   const locateBtn = h(
     "button",
     {
@@ -361,44 +363,27 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
       title: "Start from my location",
       onclick: async () => {
         locateBtn.disabled = true;
-        near.textContent = "Finding you…";
-        try {
-          here = await locate();
-          from.value = MY_LOCATION;
-          const planner = await localPlanner().catch(() => null);
-          const closest = planner ? [...planner.nearby(here.lat, here.lon)].sort((a, b) => a[1] - b[1])[0] : null;
-          near.textContent = closest
-            ? `You're near ${planner?.name(closest[0])} · about ${Math.max(1, Math.round(closest[1] / 60))} min walk`
-            : "Got your location.";
-          if (labels.has(to.value.trim()) || toSuggest.place()) form.requestSubmit();
-          else to.focus();
-        } catch (err) {
-          near.textContent = err instanceof Error ? err.message : "Couldn't find your location.";
-        } finally {
-          locateBtn.disabled = false;
-        }
+        const ok = await findMe();
+        locateBtn.disabled = false;
+        if (!ok) return;
+        if (to.value.trim()) form.requestSubmit();
+        else to.focus();
       },
     },
-    h("span", { "aria-hidden": "true" }, "◎"),
+    h("span", { "aria-hidden": "true" }, "📍"),
   );
   // A place picked on a map: plan there, from where you are unless you typed a start.
   goHere = (place) => {
     to.value = place.name;
     toSuggest.setPlace({ name: place.name, detail: "", lat: place.lat, lon: place.lon });
     haptic();
-    if (from.value.trim()) form.requestSubmit();
-    else locateBtn.click(); // finds you, then plans
+    form.requestSubmit(); // from where you are unless you typed a start
   };
-  const exploreBtn = h(
-    "button",
-    { type: "button", class: "chip", onclick: () => void openExploreMap((p) => goHere?.(p)) },
-    "🗺️ Explore",
-  );
   const error = h("p", { class: "form-error", role: "alert" });
   const go = h(
     "button",
     { class: "btn btn-primary go-btn", type: "submit", "aria-label": "Find the fastest route" },
-    "Go",
+    "Go ›",
   );
   const swap = h(
     "button",
@@ -433,15 +418,15 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
       h(
         "div",
         { class: "plan-inputs" },
-        h("div", { class: "from-row" }, from, locateBtn),
+        h("div", { class: "from-row" }, fieldBox("From", from), locateBtn),
         fromSuggest.box,
-        to,
+        fieldBox("To", to),
         toSuggest.box,
       ),
       swap,
     ),
     quick,
-    h("div", { class: "plan-actions" }, h("span", { class: "plan-actions-left" }, timeBtn, exploreBtn), go),
+    h("div", { class: "plan-actions" }, h("span", { class: "plan-actions-left" }, timeBtn), go),
     leaveRow,
     error,
   );
@@ -590,6 +575,18 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
     e.preventDefault();
     error.textContent = "";
     void (async () => {
+      if (!from.value.trim()) {
+        if (!to.value.trim()) {
+          error.textContent = "Where are you going?";
+          to.focus();
+          return;
+        }
+        if (!(await findMe())) {
+          error.textContent = "Type where you're starting, or turn on location.";
+          from.focus();
+          return;
+        }
+      }
       const a = here && from.value === MY_LOCATION ? { end: here } : await resolve(from, fromSuggest.place);
       if ("problem" in a) {
         error.textContent = a.problem;
@@ -694,10 +691,18 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
  * when location is already allowed; otherwise it waits for a tap, so the app never asks
  * for location just for being opened. Tapping a station opens its stop sheet.
  */
-function nearMe(): HTMLElement {
+function nearMe(explore: () => void): HTMLElement {
   const box = h("section", { class: "card near-me" });
+  const exploreBtn = () =>
+    h(
+      "button",
+      { type: "button", class: "chip", onclick: explore },
+      h("span", { "aria-hidden": "true" }, "🗺️"),
+      "Explore",
+    );
+  const head = () => h("div", { class: "near-head" }, h("h2", {}, "Trains & buses near you"), exploreBtn());
   const open = () => {
-    box.replaceChildren(h("h2", {}, "Trains & buses near you"), h("p", { class: "muted small" }, "Finding you…"));
+    box.replaceChildren(head(), h("p", { class: "muted small" }, "Finding you…"));
     locate()
       .then((here) => {
         const pick = (s: DepartureStation) =>
@@ -708,7 +713,7 @@ function nearMe(): HTMLElement {
             }),
           );
         box.replaceChildren(
-          h("h2", {}, "Trains & buses near you"),
+          head(),
           liveBoards(
             (signal) => api.departures(here, signal),
             (data, fetchedAt) => {
@@ -722,16 +727,12 @@ function nearMe(): HTMLElement {
         );
       })
       .catch((err: Error) => {
-        box.replaceChildren(
-          h("h2", {}, "Trains & buses near you"),
-          h("p", { class: "muted small" }, err.message),
-          button(),
-        );
+        box.replaceChildren(head(), h("p", { class: "muted small" }, err.message), button());
       });
   };
   const button = () =>
-    h("button", { type: "button", class: "btn btn-ghost", onclick: open }, "📍 Show trains & buses near me");
-  box.append(button());
+    h("button", { type: "button", class: "btn btn-ghost", onclick: open }, "📍 Trains & buses near me");
+  box.append(h("div", { class: "near-start" }, button(), exploreBtn()));
   void navigator.permissions
     ?.query({ name: "geolocation" })
     .then((p) => p.state === "granted" && open())
@@ -833,6 +834,7 @@ function planView(plan: PlanResponse, origin: TripEnd, destination: TripEnd): HT
       head.setAttribute("aria-expanded", String(open));
       if (open && !body.firstChild) body.append(...tripCard(plan, option, origin, destination));
       body.hidden = !open;
+      if (open && index >= 0 && cards.length > 1) card.scrollIntoView({ behavior: "smooth", block: "start" });
     }
   };
 
@@ -865,8 +867,18 @@ function planView(plan: PlanResponse, origin: TripEnd, destination: TripEnd): HT
     );
   }
   list.append(...cards.map((c) => c.card));
+  // Several ways to go: see them all first, then open one for its steps.
+  if (cards.length > 1)
+    box.append(
+      h(
+        "p",
+        { class: "routes-intro" },
+        h("strong", {}, `${cards.length} ways to go`),
+        h("span", { class: "muted" }, " · tap one for the steps"),
+      ),
+    );
   box.append(list);
-  show(0);
+  if (cards.length === 1) show(0);
   // Count down to each first train while the options are on screen, like the step list.
   let shown = false;
   const timer = setInterval(() => {

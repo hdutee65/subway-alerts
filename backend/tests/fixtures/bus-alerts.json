@@ -1,0 +1,238 @@
+{
+ "header": {
+  "gtfs_realtime_version": "2.0",
+  "incrementality": "FULL_DATASET",
+  "timestamp": 1796243982,
+  "transit_realtime.mercury_feed_header": {
+   "mercury_version": "1.0"
+  }
+ },
+ "entity": [
+  {
+   "id": "lmm:planned_work:36885",
+   "alert": {
+    "active_period": [
+     {
+      "start": 1700000000
+     }
+    ],
+    "informed_entity": [
+     {
+      "agency_id": "MTA NYCT",
+      "route_id": "B44+",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "MTA:B44+:12"
+      }
+     },
+     {
+      "agency_id": "MTA NYCT",
+      "route_id": "B44",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "MTA:B44:12"
+      }
+     }
+    ],
+    "header_text": {
+     "translation": [
+      {
+       "text": "B44 and B44-SBS buses may experience delays on Nostrand Ave between Kings Hwy and Quentin Rd due to the Flatbush Menorah parade",
+       "language": "en"
+      },
+      {
+       "text": "<p><strong>B44</strong> and <strong>B44-SBS</strong> buses may experience delays on Nostrand Ave between Kings Hwy and Quentin Rd due to the Flatbush Menorah parade</p>",
+       "language": "en-html"
+      }
+     ]
+    },
+    "description_text": {
+     "translation": [
+      {
+       "text": "No stops will be missed. \n\nNote: Bus arrival information may be unavailable or inaccurate.",
+       "language": "en"
+      },
+      {
+       "text": "<p>No stops will be missed. </p><p></p><p><strong>Note</strong>: Bus arrival information may be unavailable or inaccurate.</p>",
+       "language": "en-html"
+      }
+     ]
+    },
+    "transit_realtime.mercury_alert": {
+     "created_at": 1796145323,
+     "updated_at": 1796145323,
+     "alert_type": "Expect Delays",
+     "display_before_active": 3600,
+     "human_readable_active_period": {
+      "translation": [
+       {
+        "text": "Dec 7, Monday, 6:00 PM to 7:30 PM",
+        "language": "en"
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": "lmm:planned_work:36876",
+   "alert": {
+    "active_period": [
+     {
+      "start": 1700000000
+     }
+    ],
+    "informed_entity": [
+     {
+      "agency_id": "MTABC",
+      "route_id": "BXM2",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "MTA:BXM2:12"
+      }
+     },
+     {
+      "agency_id": "MTA NYCT",
+      "route_id": "M5",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "MTA:M5:12"
+      }
+     },
+     {
+      "agency_id": "MTA NYCT",
+      "route_id": "M7",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "MTA:M7:12"
+      }
+     },
+     {
+      "agency_id": "MTABC",
+      "route_id": "QM10",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "MTA:QM10:12"
+      }
+     },
+     {
+      "agency_id": "MTABC",
+      "route_id": "QM12",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "MTA:QM12:12"
+      }
+     },
+     {
+      "agency_id": "MTABC",
+      "route_id": "QM15",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "MTA:QM15:12"
+      }
+     },
+     {
+      "agency_id": "MTABC",
+      "route_id": "QM16",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "MTA:QM16:12"
+      }
+     },
+     {
+      "agency_id": "MTABC",
+      "route_id": "QM17",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "MTA:QM17:12"
+      }
+     },
+     {
+      "agency_id": "MTABC",
+      "route_id": "QM18",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "MTA:QM18:12"
+      }
+     },
+     {
+      "agency_id": "MTABC",
+      "route_id": "QM1",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "MTA:QM1:12"
+      }
+     },
+     {
+      "agency_id": "MTABC",
+      "route_id": "QM20",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "MTA:QM20:12"
+      }
+     },
+     {
+      "agency_id": "MTABC",
+      "route_id": "QM24",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "MTA:QM24:12"
+      }
+     },
+     {
+      "agency_id": "MTABC",
+      "route_id": "QM2",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "MTA:QM2:12"
+      }
+     },
+     {
+      "agency_id": "MTABC",
+      "route_id": "QM4",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "MTA:QM4:12"
+      }
+     },
+     {
+      "agency_id": "MTABC",
+      "route_id": "QM5",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "MTA:QM5:12"
+      }
+     },
+     {
+      "agency_id": "MTABC",
+      "route_id": "QM6",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "MTA:QM6:12"
+      }
+     }
+    ],
+    "header_text": {
+     "translation": [
+      {
+       "text": "Expect delays on buses traveling via 6th Ave from 42nd St to 57th St",
+       "language": "en"
+      },
+      {
+       "text": "<p>Expect delays on buses traveling via 6th Ave from 42nd St to 57th St</p>",
+       "language": "en-html"
+      }
+     ]
+    },
+    "description_text": {
+     "translation": [
+      {
+       "text": "What\u2019s happening?\nRockefeller Tree Lighting\n\nNote: Bus arrival information may be unavailable or inaccurate while buses are detoured.",
+       "language": "en"
+      },
+      {
+       "text": "<p><strong>What\u2019s happening?</strong></p><p><a title=\"\" href=\"https://www.rockefellercenter.com\" rel=\"noopener noreferrer nofollow\" target=\"_blank\">Rockefeller Tree Lighting</a></p><p></p><p><strong>Note</strong>: Bus arrival information may be unavailable or inaccurate while buses are detoured.</p>",
+       "language": "en-html"
+      }
+     ]
+    },
+    "transit_realtime.mercury_alert": {
+     "created_at": 1796073009,
+     "updated_at": 1796152508,
+     "alert_type": "Expect Delays",
+     "display_before_active": 3600,
+     "human_readable_active_period": {
+      "translation": [
+       {
+        "text": "Dec 2, Wed 4:00 PM - until event traffic clears",
+        "language": "en"
+       }
+      ]
+     }
+    }
+   }
+  }
+ ]
+}
