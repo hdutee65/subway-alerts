@@ -12,6 +12,11 @@ test("status board shows every line and opens alerts", async ({ page }) => {
   await mockApi(page);
   await page.goto("./");
   await expect(page.getByRole("heading", { name: "Line status" })).toBeVisible();
+  // A long planned-work list folds after three lines, and opens with one tap.
+  const more = page.getByRole("button", { name: /more with planned work/ });
+  await expect(more).toBeVisible();
+  await more.click();
+  await expect(more).toHaveCount(0);
   await expect(page.getByRole("button", { name: / train / })).toHaveCount(26);
 
   const six = page.getByRole("button", { name: "6 train Delays" });
@@ -32,6 +37,7 @@ test("status shows only the lines near you, and every line on request", async ({
   await expect(page.getByRole("button", { name: /^6 train/ })).toHaveCount(0);
 
   await page.getByRole("button", { name: "All subway lines" }).click();
+  await page.getByRole("button", { name: /more with planned work/ }).click();
   await expect(page.getByRole("button", { name: / train / })).toHaveCount(26);
 });
 

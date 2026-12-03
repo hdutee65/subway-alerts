@@ -168,7 +168,7 @@ function overview(lines: LineStatus[], scope = "every line"): HTMLElement {
       "div",
       { class: "status-hero-top" },
       h("p", { class: "status-hero-title" }, title),
-      h("span", { class: "live-dot", title: "Live from the MTA" }, "Live"),
+      h("span", { class: "live-badge", title: "Live from the MTA" }, "Live"),
     ),
     h(
       "div",
@@ -260,6 +260,8 @@ export function linesNear(data: NetData, lat: number, lon: number, now = Date.no
 
 let nearbyCache: Nearby | null = readNear();
 let showAll = false; // "All lines" stays picked while the app is open
+let plannedOpen = false; // the folded planned-work list, once opened
+const PLANNED_SHOWN = 3;
 
 function readNear(): Nearby | null {
   try {
@@ -491,6 +493,40 @@ export async function renderStatus(root: HTMLElement, signal: AbortSignal): Prom
     const goodRail = [...good.values()].filter((l) => isLirr(l.route));
     const section = (title: string, ...body: (HTMLElement | null)[]) =>
       h("section", { class: "status-section" }, h("h2", { class: "status-h" }, title), ...body);
+    // Planned work rarely changes today's trip, so a long list folds after a few lines.
+    const plannedSection = (groups: LineStatus[][]) => {
+      const folded = !plannedOpen && groups.length > PLANNED_SHOWN + 1;
+      const rows = h(
+        "div",
+        { class: "line-rows" },
+        (folded ? groups.slice(0, PLANNED_SHOWN) : groups).map((g) => lineRow(g, toggle)),
+      );
+      const rest = groups.slice(PLANNED_SHOWN);
+      return section(
+        "Planned work",
+        rows,
+        folded
+          ? h(
+              "button",
+              {
+                type: "button",
+                class: "status-more",
+                onclick: () => {
+                  haptic();
+                  plannedOpen = true;
+                  draw();
+                },
+              },
+              h(
+                "span",
+                { class: "status-more-bullets", "aria-hidden": "true" },
+                rest.flat().slice(0, 8).map((l) => bullet(l.route, "sm")),
+              ),
+              `${rest.flat().length} more with planned work`,
+            )
+          : null,
+      );
+    };
     const chips = (ls: LineStatus[]) =>
       h(
         "div",
@@ -559,16 +595,7 @@ export async function renderStatus(root: HTMLElement, signal: AbortSignal): Prom
             ),
           )
         : null,
-      planned.length
-        ? section(
-            "Planned work",
-            h(
-              "div",
-              { class: "line-rows" },
-              groupTrouble(planned).map((g) => lineRow(g, toggle)),
-            ),
-          )
-        : null,
+      planned.length ? plannedSection(groupTrouble(planned)) : null,
       goodRail.length
         ? section(
             "LIRR",
