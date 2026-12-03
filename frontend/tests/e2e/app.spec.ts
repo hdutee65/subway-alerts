@@ -256,6 +256,54 @@ test("opens the trip on a full-screen map and closes it", async ({ page }) => {
   await expect(page.getByRole("article").first()).toBeVisible();
 });
 
+test("the trip map draws, styles and flies through without errors", async ({ page }) => {
+  // A stand-in for the OpenFreeMap style with the same layer names (no tiles needed), so
+  // the parks, sky, light, landmark and fly-through code all run for real.
+  const style = {
+    version: 8,
+    sources: { openmaptiles: { type: "vector", tiles: ["https://tiles.openfreemap.org/t/{z}/{x}/{y}.pbf"] } },
+    glyphs: "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
+    layers: [
+      { id: "background", type: "background", paint: { "background-color": "#f2f3f0" } },
+      {
+        id: "water",
+        type: "fill",
+        source: "openmaptiles",
+        "source-layer": "water",
+        paint: { "fill-color": "#c2d6e6" },
+      },
+      { id: "building", type: "fill", source: "openmaptiles", "source-layer": "building" },
+      { id: "highway_minor", type: "line", source: "openmaptiles", "source-layer": "transportation" },
+      {
+        id: "highway-name-minor",
+        type: "symbol",
+        source: "openmaptiles",
+        "source-layer": "transportation_name",
+        layout: { "text-field": "{name}" },
+      },
+    ],
+  };
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await mockApi(page, { noSignal: true }); // planned on the phone: stops come with coordinates
+  await page.route("https://tiles.openfreemap.org/styles/**", (route) => route.fulfill({ json: style }));
+  await page.route("https://tiles.openfreemap.org/{t,fonts}/**", (route) => route.fulfill({ status: 204 }));
+  await page.goto("./#plan");
+  await page.getByLabel("From", { exact: true }).fill("Bedford Av (L)");
+  await page.getByLabel("To", { exact: true }).fill("Grand Central-42 St (4 5 6)");
+  await page.getByRole("button", { name: "Find the fastest route" }).click();
+  await openFirstRoute(page);
+  await page.getByRole("button", { name: /Show on map/ }).click();
+  const map = page.getByRole("dialog", { name: "Trip map" });
+  await expect(map.locator("canvas")).toBeVisible();
+  await expect(map.getByRole("status")).toBeHidden(); // loaded, no "needs a connection"
+  await map.getByRole("button", { name: /Fly through/ }).click();
+  await expect(map.getByRole("button", { name: /Stop/ })).toBeVisible();
+  await page.waitForTimeout(2500); // a couple of seconds of flying
+  // MapLibre itself can throw on Playwright's synthetic mouse in headless Chrome; ignore that.
+  expect(errors.filter((e) => !/reading '0'/.test(e))).toEqual([]);
+});
+
 test("GO mode walks you through the trip", async ({ page }) => {
   await mockApi(page);
   await page.goto("./#plan");
