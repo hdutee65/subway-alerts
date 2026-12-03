@@ -81,6 +81,31 @@ class DeviceOut(BaseModel):
     token: str = Field(description="Keep this secret: it is the only key to this device's commutes")
 
 
+# Good enough to catch typos; the confirmation email is the real check.
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+class EmailIn(BaseModel):
+    address: str = Field(min_length=6, max_length=254)
+
+    @field_validator("address")
+    @classmethod
+    def _looks_like_email(cls, v: str) -> str:
+        v = v.strip()
+        if not EMAIL_RE.match(v):
+            raise ValueError("that doesn't look like an email address")
+        return v
+
+
+class EmailOut(BaseModel):
+    address: str
+    confirmed: bool
+
+
+class EmailTokenIn(BaseModel):
+    token: str = Field(min_length=20, max_length=100)
+
+
 class SubscriptionIn(BaseModel):
     endpoint: str = Field(min_length=10, max_length=2000)
     keys: dict[str, str]

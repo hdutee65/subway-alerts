@@ -32,4 +32,9 @@ class Settings:
     trust_proxy: bool = field(default_factory=lambda: os.getenv("TRUST_PROXY", "false").lower() == "true")
     # Free key for MTA Bus Time (register.developer.obanyc.com). Empty: no buses shown.
     bus_time_key: str = field(default_factory=lambda: os.getenv("MTA_BUS_TIME_KEY", ""), repr=False)
+    # Email alerts through Resend (resend.com, free tier). Both empty: email is off.
+    resend_api_key: str = field(default_factory=lambda: os.getenv("RESEND_API_KEY", ""), repr=False)
+    email_from: str = field(default_factory=lambda: os.getenv("EMAIL_FROM", ""))
+    # Where the app lives, for the links in emails.
+    app_url: str = field(default_factory=lambda: os.getenv("APP_URL", "https://hdutee65.github.io/subway-alerts/"))
     max_commutes_per_device: int = 10

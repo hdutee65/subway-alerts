@@ -9,6 +9,7 @@ import status from "./fixtures/status.json" with { type: "json" };
 export interface MockState {
   commutes: (typeof commute)[];
   created: unknown[];
+  email: { address: string; confirmed: boolean } | null;
 }
 
 const PLACES = [
@@ -21,7 +22,7 @@ export async function mockApi(
   page: Page,
   opts: { withCommute?: boolean; noSignal?: boolean } = {},
 ): Promise<MockState> {
-  const state: MockState = { commutes: opts.withCommute ? [{ ...commute, id: 1 }] : [], created: [] };
+  const state: MockState = { commutes: opts.withCommute ? [{ ...commute, id: 1 }] : [], created: [], email: null };
   if (opts.withCommute) {
     await page.addInitScript(() => localStorage.setItem("subway-alerts:token", "test-token"));
   }
@@ -110,7 +111,27 @@ export async function mockApi(
       });
     }
     if (path === "/api/trains") return json(route, { generated_at: Math.floor(Date.now() / 1000), trains: [] });
-    if (path === "/api/meta") return json(route, { vapid_public_key: "", push_enabled: false });
+    if (path === "/api/meta") return json(route, { vapid_public_key: "", push_enabled: false, email_enabled: true });
+    // Email alerts: the token "good-token" confirms or stops; anything else has expired.
+    if (path === "/api/email" && method === "GET") return json(route, state.email);
+    if (path === "/api/email" && method === "PUT") {
+      state.email = { address: (req.postDataJSON() as { address: string }).address, confirmed: false };
+      return json(route, state.email);
+    }
+    if (path === "/api/email" && method === "DELETE") {
+      state.email = null;
+      return route.fulfill({ status: 204 });
+    }
+    if (path === "/api/email/confirm" || path === "/api/email/stop") {
+      if ((req.postDataJSON() as { token: string }).token !== "good-token")
+        return json(route, { detail: "That link has expired or was already used" }, 404);
+      if (path.endsWith("stop")) {
+        state.email = null;
+        return route.fulfill({ status: 204 });
+      }
+      state.email = { address: state.email?.address ?? "rider@example.com", confirmed: true };
+      return json(route, state.email);
+    }
     if (path === "/api/visit") return route.fulfill({ status: 204 });
     if (path === "/api/stats") return json(route, { visits_today: 1, visits_total: 1, days_counted: 1 });
     if (path === "/api/devices" && method === "POST") return json(route, { token: "test-token" }, 201);

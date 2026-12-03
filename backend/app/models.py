@@ -16,6 +16,11 @@ def utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+def aware(when: datetime) -> datetime:
+    """SQLite gives back naive datetimes (in UTC, as stored); treat them as UTC."""
+    return when if when.tzinfo else when.replace(tzinfo=UTC)
+
+
 class Base(DeclarativeBase):
     pass
 
@@ -29,6 +34,7 @@ class Device(Base):
 
     commutes: Mapped[list[Commute]] = relationship(back_populates="device", cascade="all, delete-orphan")
     subscriptions: Mapped[list[PushSubscription]] = relationship(back_populates="device", cascade="all, delete-orphan")
+    email: Mapped[EmailAddress | None] = relationship(back_populates="device", cascade="all, delete-orphan")
 
 
 class PushSubscription(Base):
@@ -45,6 +51,26 @@ class PushSubscription(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     device: Mapped[Device] = relationship(back_populates="subscriptions")
+
+
+class EmailAddress(Base):
+    """Where a device also wants its alerts by email. Nothing but the confirmation is sent
+    until the link in it is opened. The confirm token is stored hashed, like device tokens;
+    the stop token is kept as is, because every alert email carries it in its unsubscribe link,
+    and all it can do is remove this address."""
+
+    __tablename__ = "email_addresses"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    device_id: Mapped[int] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"), unique=True)
+    address: Mapped[str] = mapped_column(String(254))
+    confirm_hash: Mapped[str | None] = mapped_column(String(64), unique=True, index=True)
+    stop_token: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    sent_confirm_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    device: Mapped[Device] = relationship(back_populates="email")
 
 
 class Commute(Base):

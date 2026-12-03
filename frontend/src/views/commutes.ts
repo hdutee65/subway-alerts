@@ -227,21 +227,22 @@ export async function renderCommutes(root: HTMLElement, signal: AbortSignal): Pr
   }
   root.append(loading("Loading your commutes…"));
   try {
-    const [commutes, push, sent] = await Promise.all([
+    const [commutes, push, sent, email] = await Promise.all([
       api.commutes(),
       pushState(),
       api.notifications().catch(() => [] as NotificationOut[]),
+      api.email().catch(() => null), // alerts by email count as a way to reach you
     ]);
     if (signal.aborted) return;
     clear(root);
     root.append(head);
-    if (commutes.length && push !== "subscribed") {
+    if (commutes.length && push !== "subscribed" && !email?.confirmed) {
       root.append(
         h(
           "a",
           { class: "banner", href: "#settings" },
           push === "unsupported"
-            ? "This browser can't show notifications. On iPhone, add the app to your Home Screen first."
+            ? "This browser can't show notifications. Settings has other ways to get alerts →"
             : "Turn on notifications so we can alert you →",
         ),
       );

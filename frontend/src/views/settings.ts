@@ -2,6 +2,7 @@ import { clearPlaces } from "../saved-places";
 import { api, hasDevice } from "../api";
 import { clear, h, toast } from "../dom";
 import { type Theme, getTheme, setTheme } from "../theme";
+import { emailCard, handleEmailLink } from "./email";
 import { type PushStatus, disablePush, enablePush, isIosBrowserTab, isNativeApp, pushHelp, pushState } from "../push";
 
 const PUSH_TEXT: Record<PushStatus, string> = {
@@ -137,6 +138,7 @@ export async function renderSettings(root: HTMLElement, signal: AbortSignal): Pr
     h("header", { class: "view-head" }, h("h1", {}, "Settings")),
     appearance(),
     pushBox,
+    emailCard(signal),
     historyBox,
     h(
       "section",
@@ -145,7 +147,8 @@ export async function renderSettings(root: HTMLElement, signal: AbortSignal): Pr
       h(
         "p",
         {},
-        "No account, no email, no tracking. Your commutes are tied to a random key stored in this browser. ",
+        "No account and no tracking. Your commutes are tied to a random key stored in this browser. ",
+        "An email address is kept only if you ask for alerts by email, used for nothing else, and removed with one tap. ",
         "The visit counter stores one number per day and nothing about who visited.",
       ),
       h(
@@ -205,6 +208,7 @@ export async function renderSettings(root: HTMLElement, signal: AbortSignal): Pr
       ),
     ),
   );
+  void handleEmailLink(); // opened from a link in one of our emails
   await Promise.all([drawPush(), drawHistory()]);
   api
     .stats()

@@ -23,6 +23,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.email import Mailer, alert_message
 from app.matching import CommuteSpec, Leg, Match, Window, leg_segments, match_alerts, match_gaps, watch_window
 from app.models import Commute, Notification, PushSubscription
 from app.mta.alerts import Alert
@@ -66,8 +67,11 @@ def find_active(session: Session, now: datetime) -> list[tuple[Commute, CommuteS
     return active
 
 
-def record_and_send(session: Session, commute: Commute, match: Match, pusher: Pusher) -> bool:
-    """Store the notification; if it is new, push it to every browser on the device."""
+def record_and_send(
+    session: Session, commute: Commute, match: Match, pusher: Pusher, mailer: Mailer | None = None
+) -> bool:
+    """Store the notification; if it is new, push it to every browser on the device, and
+    email it if the device has a confirmed address."""
     note = Notification(
         commute_id=commute.id, dedupe_key=match.dedupe_key, kind=match.kind, title=match.title, body=match.body
     )
@@ -85,8 +89,20 @@ def record_and_send(session: Session, commute: Commute, match: Match, pusher: Pu
             session.delete(sub)
         elif result:
             note.delivered += 1
+    email = commute.device.email
+    if mailer and mailer.enabled and email and email.verified_at:
+        sent = mailer.send(
+            alert_message(mailer.app_url, email.address, match.title, f"{commute.name}: {match.body}", email.stop_token)
+        )
+        note.delivered += int(sent)
     session.commit()
     return True
+
+
+def reachable(commute: Commute) -> bool:
+    """Somewhere to send an alert: a browser with push on, or a confirmed email."""
+    email = commute.device.email
+    return bool(commute.device.subscriptions) or bool(email and email.verified_at)
 
 
 def already_sent(session: Session, commute_id: int, key: str) -> bool:
@@ -106,12 +122,13 @@ def process(
     alerts: list[Alert],
     trips: TripFeed,
     result: PollResult,
+    mailer: Mailer | None = None,
 ) -> None:
     by_stop = trips.by_stop()
     with sessions() as session:
         for commute, spec, window in find_active(session, now):
-            if not commute.device.subscriptions:
-                continue  # nowhere to send it; matching again once they turn on notifications
+            if not reachable(commute):
+                continue  # nowhere to send it; matching again once they turn on notifications or email
             try:
                 segments = leg_segments(spec, static)
             except SegmentError as exc:
@@ -122,18 +139,28 @@ def process(
             )
             result.matches += len(matches)
             for m in matches:
-                if not already_sent(session, commute.id, m.dedupe_key) and record_and_send(session, commute, m, pusher):
+                if not already_sent(session, commute.id, m.dedupe_key) and record_and_send(
+                    session, commute, m, pusher, mailer
+                ):
                     result.sent += 1
         session.execute(delete(Notification).where(Notification.created_at < now - KEEP_NOTIFICATIONS))
         session.commit()
 
 
 class Poller:
-    def __init__(self, sessions: sessionmaker[Session], client: MtaClient, static: StaticData, pusher: Pusher) -> None:
+    def __init__(
+        self,
+        sessions: sessionmaker[Session],
+        client: MtaClient,
+        static: StaticData,
+        pusher: Pusher,
+        mailer: Mailer | None = None,
+    ) -> None:
         self.sessions = sessions
         self.client = client
         self.static = static
         self.pusher = pusher
+        self.mailer = mailer
         self._lock = asyncio.Lock()
         self.last: PollResult | None = None
 
@@ -154,7 +181,9 @@ class Poller:
                 trips = await self.client.trips(routes)  # failed feeds are listed in trips.unavailable
                 if trips.unavailable:
                     result.errors.append(f"trip feeds unavailable for {sorted(trips.unavailable)}")
-                await asyncio.to_thread(process, self.sessions, self.static, self.pusher, now, alerts, trips, result)
+                await asyncio.to_thread(
+                    process, self.sessions, self.static, self.pusher, now, alerts, trips, result, self.mailer
+                )
             self.last = result
             if result.sent or result.errors:
                 log.info("poll: %s", result)
