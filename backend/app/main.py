@@ -37,7 +37,7 @@ from app.mta.bustime import BusTime
 from app.mta.client import MtaClient
 from app.mta.elevators import Elevators
 from app.mta.static import Direction, Segment, SegmentError, StaticData, load_buses, load_lirr, load_static
-from app.mta.trips import Arrival
+from app.mta.trips import LIRR_PREFIX, Arrival
 from app.places import PlaceSearch
 from app.planner import (
     HERE,
@@ -240,9 +240,10 @@ def create_app(
     async def line_statuses(
         client: MtaDep,
         buses: Annotated[str | None, Query(max_length=400, description="MTA bus routes, comma-separated")] = None,
+        lirr: Annotated[str | None, Query(max_length=200, description="LIRR branches: LI1,LI4")] = None,
     ) -> schemas.StatusOut:
-        """Every subway line's status; with `buses`, also those MTA bus routes (the app asks
-        for the ones near you)."""
+        """Every subway line's status; with `buses` and `lirr`, also those bus routes and LIRR
+        branches (the app asks for the ones near you)."""
         try:
             ts, alerts = await client.alerts()
         except Exception as exc:
@@ -270,6 +271,16 @@ def create_app(
                     key = bus_key(route)
                     hits = [a for a in bus_alerts if key in {bus_key(r) for r in a.routes}]
                     lines.append(out(route, *line_status(key, [_rekey(a, key) for a in hits], now)))
+        branches = [r.strip() for r in (lirr or "").split(",") if r.strip().startswith(LIRR_PREFIX)][:20]
+        if branches:
+            try:
+                _, rail_alerts = await client.lirr_alerts()
+            except Exception:  # noqa: BLE001 - any feed failure: still answer with the subway
+                log.warning("LIRR alerts feed unavailable; showing subway status only")
+            else:
+                # The feed uses the LIRR's own ids ("4"); ours carry a prefix ("LI4").
+                rekeyed = [replace(a, routes=frozenset(LIRR_PREFIX + r for r in a.routes)) for a in rail_alerts]
+                lines.extend(out(r, *line_status(r, rekeyed, now)) for r in branches)
         return schemas.StatusOut(feed_timestamp=ts, lines=lines)
 
     # The planner searches the subway, the LIRR and the buses (MTA and NICE); line status
@@ -352,7 +363,10 @@ def create_app(
         lifts = None if isinstance(lifts_res, BaseException) else lifts_res
         blocked, delayed = alert_constraints(alerts, now)
         try:
-            options = planner.options(origin, destination, now_dt, blocked=blocked, delayed=delayed)
+            # In a thread: a long trip's alternatives take a few hundred ms of pure CPU.
+            options = await asyncio.to_thread(
+                planner.options, origin, destination, now_dt, blocked=blocked, delayed=delayed, budget_s=0.6
+            )
         except PlanError as exc:
             raise HTTPException(404 if "Unknown" in str(exc) else 422, str(exc)) from exc
 

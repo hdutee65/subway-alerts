@@ -1,7 +1,7 @@
-import { type Commute, type CommuteIn, api, hasDevice } from "../api";
+import { type Commute, type CommuteIn, type NotificationOut, api, hasDevice } from "../api";
 import { bullet } from "../bullets";
 import { clear, h, toast } from "../dom";
-import { describeDays, directionLabel, formatWindow, minutesLabel } from "../format";
+import { agoLabel, describeDays, directionLabel, formatWindow, minutesLabel, severityClass } from "../format";
 import { pushState } from "../push";
 import { loading, problem } from "./common";
 import { openEditor } from "./editor";
@@ -20,23 +20,78 @@ function toInput(c: Commute): CommuteIn {
   };
 }
 
-async function loadLive(c: Commute, box: HTMLElement): Promise<void> {
-  clear(box);
-  box.append(h("p", { class: "muted small" }, "Loading next trains…"));
+const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+/** Weekday (0 = Monday) and minutes after midnight in New York, where the trains are. */
+function nyNow(now: Date): { day: number; minutes: number } {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York",
+    weekday: "short",
+    hour: "numeric",
+    minute: "numeric",
+    hourCycle: "h23",
+  }).formatToParts(now);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  return {
+    day: Math.max(0, DAY_NAMES.indexOf(get("weekday"))),
+    minutes: (Number(get("hour")) % 24) * 60 + Number(get("minute")),
+  };
+}
+
+const toMinutes = (hhmm: string) => {
+  const [hh = "0", mm = "0"] = hhmm.split(":");
+  return Number(hh) * 60 + Number(mm);
+};
+
+/**
+ * When we next start watching this commute: its window opens `lead_minutes` before the
+ * start time on one of its days. "now" while it's open, null if it has no days.
+ */
+export function nextWatch(
+  c: Pick<Commute, "days" | "start" | "end" | "lead_minutes">,
+  now = new Date(),
+): string | null {
+  if (!c.days.length) return null;
+  const { day, minutes } = nyNow(now);
+  const open = toMinutes(c.start) - c.lead_minutes;
+  const close = toMinutes(c.end);
+  if (c.days.includes(day) && minutes >= open && minutes < close) return "now";
+  for (let ahead = 0; ahead <= 7; ahead++) {
+    const d = (day + ahead) % 7;
+    if (!c.days.includes(d) || (ahead === 0 && minutes >= open)) continue;
+    const at = Math.max(0, open);
+    const time = new Date(2000, 0, 1, Math.floor(at / 60), at % 60).toLocaleTimeString("en-US", {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    return ahead === 0 ? `today ${time}` : ahead === 1 ? `tomorrow ${time}` : `${DAY_NAMES[d]} ${time}`;
+  }
+  return null;
+}
+
+/** The next trains for each leg, right on the card, refreshed while it's on screen. */
+async function loadLive(c: Commute, box: HTMLElement, badge: HTMLElement): Promise<void> {
   try {
     const live = await api.live(c.id);
-    clear(box);
-    for (const leg of live.legs) {
-      box.append(
-        h(
+    if (live.watching_now) {
+      badge.className = "watch-badge is-live";
+      badge.textContent = "Watching now";
+    }
+    box.replaceChildren(
+      ...live.legs.map((leg) => {
+        const worst = Math.max(0, ...leg.alerts.filter((a) => a.active_now).map((a) => a.severity));
+        return h(
           "div",
           { class: "live-leg" },
           h(
             "p",
             { class: "live-head" },
             bullet(leg.route, "sm"),
-            ` ${leg.origin_name} · `,
-            h("span", { class: "muted" }, directionLabel(leg.direction)),
+            h("span", {}, ` ${leg.origin_name} `),
+            h("span", { class: "muted small" }, directionLabel(leg.direction)),
+            worst >= 1
+              ? h("span", { class: `leg-sev sev-${severityClass(worst)}` }, STATUS[worst] ?? "Alert")
+              : h("span", { class: "leg-sev sev-good" }, "Good service"),
           ),
           !leg.feed_ok
             ? h("p", { class: "muted small" }, "Live arrivals are unavailable right now.")
@@ -44,37 +99,44 @@ async function loadLive(c: Commute, box: HTMLElement): Promise<void> {
               ? h(
                   "ol",
                   { class: "arrivals", "aria-label": "Next trains" },
-                  leg.arrivals.map((a) => h("li", {}, minutesLabel(a.minutes))),
+                  leg.arrivals.map((a, i) => h("li", { class: i === 0 ? "is-next" : "" }, minutesLabel(a.minutes))),
                 )
               : h("p", { class: "muted small" }, "No trains predicted in the next hour."),
-          leg.alerts.length ? h("div", { class: "alert-list" }, leg.alerts.map(alertCard)) : null,
-        ),
-      );
-    }
+          leg.alerts.some((a) => a.severity >= 1)
+            ? h(
+                "details",
+                { class: "leg-alerts" },
+                h("summary", {}, `${leg.alerts.length} alert${leg.alerts.length > 1 ? "s" : ""} on this line`),
+                h("div", { class: "alert-list" }, leg.alerts.map(alertCard)),
+              )
+            : null,
+        );
+      }),
+    );
   } catch (err) {
-    clear(box);
-    box.append(problem(err, () => void loadLive(c, box)));
+    if (!box.firstChild || box.querySelector(".loading-line")) {
+      box.replaceChildren(problem(err, () => void loadLive(c, box, badge)));
+    }
   }
 }
 
-function commuteCard(c: Commute, refresh: () => void): HTMLElement {
-  const live = h("div", { class: "live", hidden: true });
-  const toggleLive = h(
-    "button",
-    {
-      class: "btn btn-ghost",
-      type: "button",
-      "aria-expanded": "false",
-      onclick: () => {
-        const open = live.hasAttribute("hidden");
-        live.toggleAttribute("hidden", !open);
-        toggleLive.setAttribute("aria-expanded", String(open));
-        toggleLive.textContent = open ? "Hide trains" : "Next trains";
-        if (open) void loadLive(c, live);
-      },
-    },
-    "Next trains",
+const STATUS = ["Good service", "Planned work", "Delays", "Suspended"];
+
+function commuteCard(c: Commute, refresh: () => void, last: NotificationOut | undefined): HTMLElement {
+  const watch = c.enabled ? nextWatch(c) : null;
+  const badge = h(
+    "span",
+    { class: `watch-badge${watch === "now" ? " is-live" : ""}` },
+    !c.enabled ? "Alerts paused" : watch === "now" ? "Watching now" : watch ? `Next watch: ${watch}` : "No days set",
   );
+  const live = h("div", { class: "live" }, h("p", { class: "muted small loading-line" }, "Loading next trains…"));
+  void loadLive(c, live, badge);
+  // Keep the times fresh while the card is on screen (and the app is in front).
+  const timer = setInterval(() => {
+    if (!live.isConnected) return clearInterval(timer);
+    if (document.visibilityState === "visible") void loadLive(c, live, badge);
+  }, 60_000);
+
   const enabled = h("input", {
     type: "checkbox",
     role: "switch",
@@ -91,13 +153,16 @@ function commuteCard(c: Commute, refresh: () => void): HTMLElement {
       }
     },
   });
+  const first = c.legs[0];
+  const final = c.legs[c.legs.length - 1];
+  const planHref = first && final ? `#plan?from=${first.origin}&to=${final.destination}` : "#plan";
   return h(
     "article",
     { class: `card commute${c.enabled ? "" : " paused"}` },
     h(
       "div",
       { class: "commute-head" },
-      h("h2", {}, c.name),
+      h("div", {}, h("h2", {}, c.name), badge),
       h("label", { class: "switch" }, enabled, h("span", { class: "switch-ui", "aria-hidden": "true" })),
     ),
     h(
@@ -115,17 +180,27 @@ function commuteCard(c: Commute, refresh: () => void): HTMLElement {
     ),
     h(
       "p",
-      { class: "muted" },
+      { class: "muted small" },
       `${describeDays(c.days)} · ${formatWindow(c.start, c.end)}`,
       c.lead_minutes ? ` · alerts from ${c.lead_minutes} min before` : "",
     ),
+    live,
+    last
+      ? h(
+          "p",
+          { class: "last-alert small" },
+          h("strong", {}, "Last alert "),
+          h("span", { class: "muted" }, agoLabel(Date.parse(last.created_at) / 1000)),
+          ": ",
+          last.title,
+        )
+      : null,
     h(
       "div",
       { class: "card-actions" },
-      toggleLive,
+      h("a", { class: "btn btn-primary", href: planHref }, "Plan this trip →"),
       h("button", { class: "btn btn-ghost", type: "button", onclick: () => openEditor(c, refresh) }, "Edit"),
     ),
-    live,
   );
 }
 
@@ -138,7 +213,11 @@ export async function renderCommutes(root: HTMLElement, signal: AbortSignal): Pr
     "header",
     { class: "view-head" },
     h("h1", {}, "My commutes"),
-    h("p", { class: "muted" }, "We watch your lines during these times and alert you if something goes wrong."),
+    h(
+      "p",
+      { class: "muted" },
+      "The trips you take often. During the times you pick, we watch your lines and send a notification if there are delays, a suspension or an unusually long wait, so you hear before you leave. Each card shows your next trains.",
+    ),
   );
   const add = h(
     "button",
@@ -152,7 +231,11 @@ export async function renderCommutes(root: HTMLElement, signal: AbortSignal): Pr
   }
   root.append(loading("Loading your commutes…"));
   try {
-    const [commutes, push] = await Promise.all([api.commutes(), pushState()]);
+    const [commutes, push, sent] = await Promise.all([
+      api.commutes(),
+      pushState(),
+      api.notifications().catch(() => [] as NotificationOut[]),
+    ]);
     if (signal.aborted) return;
     clear(root);
     root.append(head);
@@ -167,7 +250,12 @@ export async function renderCommutes(root: HTMLElement, signal: AbortSignal): Pr
         ),
       );
     }
-    root.append(...(commutes.length ? commutes.map((c) => commuteCard(c, refresh)) : [emptyState()]), add);
+    // Newest first from the server: the first one per commute is its last alert.
+    const lastFor = (id: number) => sent.find((n) => n.commute_id === id);
+    root.append(
+      ...(commutes.length ? commutes.map((c) => commuteCard(c, refresh, lastFor(c.id))) : [emptyState()]),
+      add,
+    );
   } catch (err) {
     if (signal.aborted) return;
     clear(root);

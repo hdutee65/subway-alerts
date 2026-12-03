@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PlanOption, PlanResponse, PlanStep } from "../../src/api";
-import { dayAndTime, optionTags, planArriveBy } from "../../src/views/plan";
+import { dayAndTime, optionTags, planArriveBy, sortOptions } from "../../src/views/plan";
 
 const walk = (minutes: number): PlanStep =>
   ({
@@ -42,6 +42,17 @@ describe("route choice tags", () => {
 
   it("gives no tag to an option that is only slower", () => {
     expect(optionTags([option(30, 1, 5), option(33, 1, 6)])).toEqual(["Fastest", ""]);
+  });
+});
+
+describe("sorting the ways to go", () => {
+  const cards = [option(30, 2, 8), option(34, 0, 9), option(36, 2, 2), option(40, 0, 4)].map((o) => ({ option: o }));
+  const totals = (key: Parameters<typeof sortOptions>[1]) => sortOptions(cards, key).map((c) => c.option.total_minutes);
+
+  it("by time, changes or walking; ties go to the faster trip", () => {
+    expect(totals("fastest")).toEqual([30, 34, 36, 40]);
+    expect(totals("changes")).toEqual([34, 40, 30, 36]);
+    expect(totals("walking")).toEqual([36, 40, 30, 34]);
   });
 });
 

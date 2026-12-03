@@ -50,6 +50,7 @@ export function routeGeometry(option: PlanOption, origin: TripEnd, destination: 
       });
     }
   };
+  let alighted = ""; // the last station got off at: changing there needs its name only once
   for (const step of option.steps) {
     const door = step.kind === "walk" ? step.entrance : null;
     if (door) {
@@ -78,12 +79,14 @@ export function routeGeometry(option: PlanOption, origin: TripEnd, destination: 
     });
     for (const [i, s] of [step.stops[0], step.stops[step.stops.length - 1]].entries()) {
       if (!s) continue;
+      const name = i === 0 && s.name === alighted ? "" : s.name;
       stops.push({
         type: "Feature",
-        properties: { name: s.name, color, role: i === 0 ? "board" : "alight" },
+        properties: { name, color, role: i === 0 ? "board" : "alight" },
         geometry: { type: "Point", coordinates: [s.lon, s.lat] },
       });
     }
+    alighted = step.stops[step.stops.length - 1]?.name ?? "";
     here = last;
   }
   const end = pointOf(destination);
@@ -291,6 +294,46 @@ export function traced(lines: RouteGeometry["lines"], f: number): RouteGeometry[
   return { type: "FeatureCollection", features };
 }
 
+/**
+ * Each train's line as a smooth curve through its stops (Catmull-Rom: it still passes
+ * through every stop, so the stop dots stay on the line), instead of a straight zig-zag
+ * from stop to stop. Walks stay straight. The fly-through follows this curve too, so the
+ * camera glides round bends instead of snapping at each station.
+ */
+export function smoothLines(lines: RouteGeometry["lines"], steps = 8): RouteGeometry["lines"] {
+  const curve = (c: Position[]): Position[] => {
+    if (c.length < 3) return c;
+    const out: Position[] = [c[0] as Position];
+    for (let i = 0; i < c.length - 1; i++) {
+      const p0 = (c[i - 1] ?? c[i]) as Position;
+      const p1 = c[i] as Position;
+      const p2 = c[i + 1] as Position;
+      const p3 = (c[i + 2] ?? c[i + 1]) as Position;
+      for (let k = 1; k <= steps; k++) {
+        const t = k / steps;
+        const t2 = t * t;
+        const t3 = t2 * t;
+        const at = (j: 0 | 1) =>
+          0.5 *
+          (2 * p1[j] +
+            (p2[j] - p0[j]) * t +
+            (2 * p0[j] - 5 * p1[j] + 4 * p2[j] - p3[j]) * t2 +
+            (3 * p1[j] - p0[j] - 3 * p2[j] + p3[j]) * t3);
+        out.push([at(0), at(1)]);
+      }
+    }
+    return out;
+  };
+  return {
+    type: "FeatureCollection",
+    features: lines.features.map((x) =>
+      x.geometry.type === "LineString" && x.properties.kind === "ride"
+        ? { ...x, geometry: { type: "LineString", coordinates: curve(x.geometry.coordinates) } }
+        : x,
+    ),
+  };
+}
+
 /** Every stop each train or bus makes on the trip, as small dots on its line. */
 function viaStops(option: PlanOption): { type: "FeatureCollection"; features: Feature[] } {
   return {
@@ -344,6 +387,14 @@ export function pathSampler(
     }
     return { at: [0, 0], color: "#2f80ff", heading: 0 };
   };
+}
+
+const LOOK_AHEAD = 0.04; // share of the trip the camera looks ahead to choose its heading
+
+/** Compass heading from one point to another, degrees clockwise from north. */
+export function headingBetween(a: Position, b: Position): number {
+  const east = (b[0] - a[0]) * Math.cos((a[1] * Math.PI) / 180);
+  return ((Math.atan2(east, b[1] - a[1]) * 180) / Math.PI + 360) % 360;
 }
 
 /** Turn from one heading toward another by `k` of the way, the short way round. */
@@ -462,6 +513,23 @@ const placeLabel = (kind: unknown) =>
     .replace(/_/g, " ")
     .replace(/^./, (c) => c.toUpperCase());
 
+/** A round dot as a signed distance field, so MapLibre can tint it and ring it crisply. */
+function placeDot(size = 32): { width: number; height: number; data: Uint8Array } {
+  const data = new Uint8Array(size * size * 4);
+  const c = (size - 1) / 2;
+  const radius = size * 0.28;
+  const buffer = size * 0.22; // room for the halo around the dot
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const d = Math.hypot(x - c, y - c);
+      // 0.75 is the edge in MapLibre's SDF images; it falls off over `buffer` pixels outside.
+      const a = Math.max(0, Math.min(1, 0.75 + ((radius - d) / buffer) * 0.75));
+      data.set([255, 255, 255, Math.round(a * 255)], (y * size + x) * 4);
+    }
+  }
+  return { width: size, height: size, data };
+}
+
 /**
  * The look shared by every map: 3D buildings shaded by height, a quieter base map, and the
  * places around (parks, sights, stadiums, food...) that you can tap to go there.
@@ -472,6 +540,11 @@ interface PlaceControls {
   setKinds(kinds: readonly string[] | null): void;
   /** Open the "Go here" card for a place and glide to it. */
   showPlace(place: PickedPlace, kind?: string): void;
+  /**
+   * Hide place names (on) or bring them back (off). Low and tilted, names can't hide behind
+   * buildings, so they float over the 3D city as clutter; the fly-through turns them off.
+   */
+  calm(on: boolean): void;
 }
 
 /** Kinds of places, for the filter chips on Explore. */
@@ -504,6 +577,73 @@ function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere
     -1,
   );
   const firstLabel = styleLayers.find((l, i) => l.type === "symbol" && i > lastRoad)?.id;
+  const sourceLayer = (l: (typeof styleLayers)[number]) => ("source-layer" in l ? l["source-layer"] : undefined);
+  const firstStreet = styleLayers.find((l) => sourceLayer(l) === "transportation")?.id;
+  const water = styleLayers.find((l) => l.type === "fill" && sourceLayer(l) === "water")?.id;
+
+  // Green where it's green: parks, lawns, woods and playing fields. The grey base style
+  // barely tells a park from a parking lot. Drawn under the streets; water is drawn again
+  // on top, so a lake or reservoir inside a park stays blue.
+  const greens: [string, string, string[] | null, string, string][] = [
+    ["green-wood", "landcover", ["wood", "forest"], dark ? "#16301f" : "#cfe8c8", dark ? "#1f3d29" : "#bfe0b5"],
+    ["green-grass", "landcover", ["grass", "park"], dark ? "#183322" : "#d8efcf", dark ? "#21432c" : "#c8e8bc"],
+    ["green-park", "park", null, dark ? "#173321" : "#d3edca", dark ? "#204430" : "#c2e5b6"],
+    [
+      "green-landuse",
+      "landuse",
+      ["pitch", "playground", "cemetery", "grass", "park", "garden", "zoo"],
+      dark ? "#173321" : "#dcf0d4",
+      dark ? "#204430" : "#cbe9c0",
+    ],
+  ];
+  for (const [id, layer, classes, low, high] of greens) {
+    m.addLayer(
+      {
+        id,
+        type: "fill",
+        source: "openmaptiles",
+        "source-layer": layer,
+        ...(classes ? { filter: ["in", ["get", "class"], ["literal", classes]] as FilterSpecification } : {}),
+        paint: {
+          // A touch richer as you zoom in, where you'd look for the path across the park.
+          "fill-color": ["interpolate", ["linear"], ["zoom"], 11, low, 16, high],
+          "fill-antialias": true,
+        },
+      },
+      firstStreet,
+    );
+  }
+  if (water) {
+    m.addLayer(
+      {
+        id: "water-over-green",
+        type: "fill",
+        source: "openmaptiles",
+        "source-layer": "water",
+        paint: { "fill-color": (m.getPaintProperty(water, "fill-color") as string) ?? "#a8d4ee" },
+      },
+      firstStreet,
+    );
+  }
+
+  // Tilted, the map meets a sky with haze at the horizon instead of ending in a blank band,
+  // and buildings are lit from one side so their walls read as walls.
+  m.setSky({
+    "sky-color": dark ? "#0b1220" : "#9fc8f2",
+    "horizon-color": dark ? "#1c2a40" : "#e6eef7",
+    "fog-color": dark ? "#121a26" : "#eef2f6",
+    "sky-horizon-blend": 0.6,
+    "horizon-fog-blend": 0.7,
+    "fog-ground-blend": 0.35,
+    "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 10, 1, 16, 0.4],
+  });
+  // Late-afternoon sun from the southwest: warm on the lit walls, so the city has depth.
+  m.setLight({
+    anchor: "map",
+    position: [1.4, 215, 40],
+    color: dark ? "#c9d6ff" : "#fff3e0",
+    intensity: dark ? 0.3 : 0.5,
+  });
 
   // 3D buildings, rising as you zoom in. Taller ones catch more light.
   if (m.getLayer("building")) {
@@ -520,12 +660,17 @@ function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere
             "interpolate",
             ["linear"],
             ["coalesce", ["get", "render_height"], 0],
+            // Brownstone and brick low, stone in the middle, glass and steel up high.
             0,
-            dark ? "#1b2433" : "#d9dee5",
-            60,
-            dark ? "#2a3850" : "#c9d1db",
-            200,
-            dark ? "#3d5276" : "#b4c0ce",
+            dark ? "#2a2c36" : "#f3eee7",
+            25,
+            dark ? "#2f3444" : "#eae4db",
+            80,
+            dark ? "#334058" : "#dedfe3",
+            180,
+            dark ? "#3b5072" : "#cad4e2",
+            350,
+            dark ? "#4d6a9c" : "#b1c3db",
           ],
           "fill-extrusion-height": [
             "interpolate",
@@ -533,7 +678,7 @@ function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere
             ["zoom"],
             13,
             0,
-            15,
+            15.5,
             ["coalesce", ["get", "render_height"], 10],
           ],
           "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
@@ -586,44 +731,46 @@ function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere
       [">=", ["coalesce", ["get", "rank"], 100], from],
       ["<", ["coalesce", ["get", "rank"], 100], to],
     ] as FilterSpecification;
+  // One crisp dot image (drawn at twice the size for sharp screens), tinted per kind.
+  if (!m.hasImage("place-dot")) m.addImage("place-dot", placeDot(), { sdf: true, pixelRatio: 2 });
   for (const [id, from, to, minzoom] of PLACE_TIERS) {
-    const filter = placeFilter(id, from, to, null);
-    m.addLayer({
-      id: `${id}-dot`,
-      type: "circle",
-      source: "openmaptiles",
-      "source-layer": "poi",
-      minzoom,
-      filter,
-      paint: {
-        "circle-radius": 5,
-        "circle-color": PLACE_COLOR as unknown as string,
-        "circle-stroke-width": 1.5,
-        "circle-stroke-color": dark ? "#0b0f14" : "#ffffff",
-      },
-    });
+    // Dot and name are one symbol: they show and hide together, so zoomed out there are
+    // no stray dots without a name, and they fade in instead of popping.
+    const fade = ["interpolate", ["linear"], ["zoom"], minzoom, 0, minzoom + 0.6, 1];
     m.addLayer({
       id,
       type: "symbol",
       source: "openmaptiles",
       "source-layer": "poi",
       minzoom,
-      filter,
+      filter: placeFilter(id, from, to, null),
       layout: {
+        "icon-image": "place-dot",
+        "icon-size": ["interpolate", ["linear"], ["zoom"], 13, 0.7, 17, 1],
+        "icon-pitch-alignment": "viewport",
         "text-field": ["get", "name"],
         "text-font": ["Noto Sans Regular"],
-        "text-size": 12,
-        "text-offset": [0, 0.9],
-        "text-anchor": "top",
+        "text-size": ["interpolate", ["linear"], ["zoom"], 13, 11, 17, 13],
+        "text-variable-anchor": ["top", "bottom", "right", "left"],
+        "text-radial-offset": 0.75,
+        "text-justify": "auto",
         "text-max-width": 8,
+        "text-pitch-alignment": "viewport",
+        "symbol-sort-key": ["coalesce", ["get", "rank"], 100], // bigger places win a tie
+        "symbol-z-order": "viewport-y",
       },
       paint: {
+        "icon-color": PLACE_COLOR as unknown as string,
+        "icon-halo-color": dark ? "#0b0f14" : "#ffffff",
+        "icon-halo-width": 1.6,
+        "icon-opacity": fade as unknown as number,
         "text-color": PLACE_COLOR as unknown as string,
         "text-halo-color": dark ? "#0b0f14" : "#ffffff",
         "text-halo-width": 1.5,
+        "text-opacity": fade as unknown as number,
       },
     });
-    layers.push(id, `${id}-dot`);
+    layers.push(id);
   }
   let popup: InstanceType<MapLib["Popup"]> | null = null;
   let pin: InstanceType<MapLib["Marker"]> | null = null;
@@ -683,15 +830,19 @@ function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere
   return {
     setKinds: (kinds) => {
       for (const [id, from, to, minzoom] of PLACE_TIERS) {
-        for (const layer of [id, `${id}-dot`]) {
-          m.setFilter(layer, placeFilter(id, from, to, kinds));
-          m.setLayerZoomRange(layer, kinds ? 12.5 : minzoom, 24);
-        }
+        m.setFilter(id, placeFilter(id, from, to, kinds));
+        m.setLayerZoomRange(id, kinds ? 12.5 : minzoom, 24);
       }
     },
     showPlace: (place, kind) => {
       pin?.remove();
       showPlace(place, kind);
+    },
+    calm: (on) => {
+      const names = m
+        .getStyle()
+        .layers.filter((l) => l.type === "symbol" && "source-layer" in l && l["source-layer"] === "poi");
+      for (const l of names) m.setLayoutProperty(l.id, "visibility", on ? "none" : "visible");
     },
   };
 }
@@ -704,6 +855,7 @@ export async function openRouteMap(
   onGo?: GoHere,
 ): Promise<void> {
   const geo = routeGeometry(option, origin, destination);
+  const path = smoothLines(geo.lines);
   const dark = prefersDark();
   const still = lessMotion();
   const canvas = h("div", { class: "route-map-canvas" });
@@ -767,13 +919,15 @@ export async function openRouteMap(
     };
     // Fly-through: the camera rides along the trip, low and tilted, turning with the line,
     // with a glowing puck where "you" are. Dragging the map, or the button, stops it.
-    const sample = pathSampler(geo.lines);
+    const sample = pathSampler(path);
     let flying = 0; // animation frame, 0 when not flying
+    let places: PlaceControls | null = null; // set once the map has loaded
     const puckEl = h("div", { class: "map-puck", "aria-hidden": "true" });
     const puck = new maplibre.Marker({ element: puckEl });
     const land = (btn: HTMLButtonElement | null) => {
       if (flying) cancelAnimationFrame(flying);
       flying = 0;
+      places?.calm(false);
       puck.remove();
       if (btn) btn.textContent = "▶ Fly through";
     };
@@ -786,7 +940,7 @@ export async function openRouteMap(
         return;
       }
       btn.textContent = "■ Stop";
-      const kms = geo.lines.features.reduce((n, x) => {
+      const kms = path.features.reduce((n, x) => {
         const c = x.geometry.type === "LineString" ? x.geometry.coordinates : [];
         return (
           n + c.slice(1).reduce((s, q, i) => s + Math.hypot(q[0] - (c[i]?.[0] ?? 0), q[1] - (c[i]?.[1] ?? 0)) * 100, 0)
@@ -794,20 +948,37 @@ export async function openRouteMap(
       }, 0);
       const duration = Math.max(9000, Math.min(22000, kms * 1400));
       const first = sample(0);
-      let heading = first.heading;
+      // Face down the line: from the start toward a point a little way ahead.
+      let heading = headingBetween(first.at, sample(LOOK_AHEAD).at);
+      let cam: Position = first.at;
       puck.setLngLat(first.at).addTo(m);
-      m.easeTo({ center: first.at, zoom: 15.3, pitch: 62, bearing: heading, duration: still ? 0 : 1200 });
-      const begin = performance.now() + (still ? 0 : 1200);
+      places?.calm(true);
+      m.easeTo({ center: first.at, zoom: 15.6, pitch: 60, bearing: heading, duration: still ? 0 : 1400 });
+      const begin = performance.now() + (still ? 0 : 1400);
+      let lastT = begin;
       const frame = (now: number) => {
         if (!overlay.isConnected) return;
         const k = Math.max(0, Math.min(1, (now - begin) / duration));
         // Ease in and out so it starts and stops gently.
         const f = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
         const here = sample(f);
-        heading = turnToward(heading, sample(Math.min(1, f + 0.01)).heading, 0.06);
         puckEl.style.setProperty("--puck", here.color);
         puck.setLngLat(here.at);
-        if (now >= begin) m.jumpTo({ center: here.at, bearing: heading });
+        if (now >= begin) {
+          // Smoothing by elapsed time, not per frame, so it glides the same at 30 or 120 fps.
+          // The camera trails the puck a touch and turns toward where the line is going,
+          // like a driver looking down the road, instead of snapping to each bend.
+          const dt = Math.min(64, now - lastT);
+          lastT = now;
+          const follow = 1 - Math.exp(-dt / 260);
+          const turn = 1 - Math.exp(-dt / 700);
+          cam = [cam[0] + (here.at[0] - cam[0]) * follow, cam[1] + (here.at[1] - cam[1]) * follow];
+          const ahead = sample(Math.min(1, f + LOOK_AHEAD)).at;
+          if (ahead[0] !== here.at[0] || ahead[1] !== here.at[1]) {
+            heading = turnToward(heading, headingBetween(here.at, ahead), turn);
+          }
+          m.jumpTo({ center: cam, bearing: heading });
+        }
         if (k < 1) flying = requestAnimationFrame(frame);
         else {
           land(btn);
@@ -831,13 +1002,13 @@ export async function openRouteMap(
       status.hidden = true;
       // The credits start folded to an (i), like other map apps.
       overlay.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
-      dressMap(m, maplibre, dark, (place) => {
+      places = dressMap(m, maplibre, dark, (place) => {
         close();
         onGo?.(place);
       });
 
       // The route starts empty and traces itself in once the camera lands.
-      m.addSource("trip-lines", { type: "geojson", data: still ? geo.lines : traced(geo.lines, 0) });
+      m.addSource("trip-lines", { type: "geojson", data: still ? path : traced(path, 0) });
       m.addSource("trip-via", { type: "geojson", data: viaStops(option) });
       m.addSource("trip-stops", { type: "geojson", data: geo.stops });
       const ride: FilterSpecification = ["==", ["get", "kind"], "ride"];
@@ -971,7 +1142,7 @@ export async function openRouteMap(
           const step = (now: number) => {
             if (!overlay.isConnected) return;
             const k = Math.min(1, (now - start) / DRAW_MS);
-            lines?.setData(traced(geo.lines, 1 - (1 - k) ** 3));
+            lines?.setData(traced(path, 1 - (1 - k) ** 3));
             if (k < 1) requestAnimationFrame(step);
           };
           requestAnimationFrame(step);

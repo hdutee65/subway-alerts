@@ -439,6 +439,12 @@ nav a[aria-current="page"] {
   color: var(--text);
   cursor: pointer;
 }
+.btn:is(a) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
 .btn.small {
   min-height: 36px;
   font-size: 0.9rem;
@@ -2934,16 +2940,28 @@ body:has(.go-pill:not([hidden])) #view {
 
 /* Where to stand on the train (boarding.ts). */
 .car-tip {
-  display: inline-flex;
+  display: inline-grid;
+  grid-template-columns: auto 1fr;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
+  column-gap: 8px;
+  row-gap: 1px;
   margin-top: 6px;
   padding: 5px 10px;
   border-radius: 12px;
   font-size: 0.85rem;
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   border: 1px dashed color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.car-tip-icon {
+  grid-row: span 2;
+  font-size: 1.15rem;
+}
+.car-tip-why {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.8rem;
+  opacity: 0.8;
 }
 .go-tip {
   margin: 12px 0 0;
@@ -3610,4 +3628,439 @@ body:has(.go-pill:not([hidden])) #view {
 }
 .near-start .btn {
   flex: 1;
+}
+
+/* --- Status: a livelier first look -------------------------------------------------- */
+.status-hero {
+  position: relative;
+  overflow: hidden;
+  box-shadow: 0 10px 30px -18px color-mix(in srgb, var(--sev) 70%, transparent);
+}
+.status-hero::after {
+  /* a slow sheen across the card, like light on a platform sign */
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 35%, rgb(255 255 255 / 0.22) 50%, transparent 65%);
+  transform: translateX(-100%);
+  animation: hero-sheen 1.4s ease-out 0.25s both;
+  pointer-events: none;
+}
+@keyframes hero-sheen {
+  to {
+    transform: translateX(100%);
+  }
+}
+.status-hero-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 3px 9px 3px 7px;
+  border-radius: 99px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--good);
+  background: color-mix(in srgb, var(--good) 14%, var(--surface));
+}
+.live-badge::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 0 currentColor;
+  animation: live-ping 1.8s ease-out infinite;
+}
+@keyframes live-ping {
+  70% {
+    box-shadow: 0 0 0 7px transparent;
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+.status-bar span {
+  transform-origin: left;
+  animation: bar-grow 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both 0.1s;
+}
+@keyframes bar-grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+/* Lines arrive one after another, then sit still on refreshes. */
+.status-section .line {
+  animation: fade-up 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation-delay: calc(var(--i, 0) * 28ms + 0.1s);
+  transition:
+    transform 0.15s ease,
+    box-shadow 0.15s ease;
+}
+.status-section .line:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px -14px rgb(0 0 0 / 0.45);
+}
+.status-section .line:active {
+  transform: scale(0.97);
+}
+.line.line-chip .bullet {
+  transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.line.line-chip:hover .bullet {
+  transform: scale(1.08) rotate(-4deg);
+}
+.status-settled .status-hero,
+.status-settled .status-hero::after,
+.status-settled .status-bar span,
+.status-settled .status-section .line {
+  animation: none;
+}
+.line-row-name {
+  font-weight: 700;
+}
+.line-rail .line-chip-ok {
+  margin-left: auto;
+}
+.status-note p {
+  margin: 0 0 8px;
+}
+.status-picker {
+  position: relative;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.status-place-input {
+  flex: 1;
+  min-width: 180px;
+  font: inherit;
+  min-height: 42px;
+  padding: 0 12px 0 36px;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  background: var(--surface)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23888' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='7' cy='7' r='5'/%3E%3Cpath d='m11 11 3.5 3.5'/%3E%3C/svg%3E")
+    no-repeat 13px center;
+  color: var(--text);
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+.status-place-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+.status-change {
+  display: block;
+  margin: 4px auto 0;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 99px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.status-change:hover {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.chip.is-busy {
+  opacity: 0.85;
+}
+.spinner.spinner-sm {
+  width: 14px;
+  height: 14px;
+  border-width: 2px;
+  vertical-align: -2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .status-hero::after,
+  .live-badge::before,
+  .status-bar span,
+  .status-section .line {
+    animation: none;
+  }
+}
+.status-picker .suggest {
+  flex-basis: 100%;
+  margin: 0;
+}
+.chip.is-on .spinner {
+  border-color: rgb(255 255 255 / 0.35);
+  border-top-color: #fff;
+}
+.status-hero-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* --- Plan: more ways to go, sortable --------------------------------------------------- */
+.route-extra {
+  align-self: center;
+  margin-left: 6px;
+  padding: 2px 7px;
+  border-radius: 99px;
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: #fff;
+  background: rgb(255 255 255 / 0.16);
+  font-variant-numeric: tabular-nums;
+}
+.route-sort {
+  display: flex;
+  gap: 6px;
+  margin: -4px 0 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.route-sort .chip {
+  flex: none;
+  font-size: 0.85rem;
+}
+/* Moving a card to sort the list would replay its entrance; the slide (FLIP) is enough. */
+.routes.is-sorted .route {
+  animation: none;
+}
+.route-head {
+  transition: transform 0.15s ease;
+}
+.route-head:active {
+  transform: scale(0.985);
+}
+
+/* --- Commutes: live at a glance ------------------------------------------------------- */
+.commute-head h2 {
+  margin-bottom: 4px;
+}
+.watch-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: 99px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+.watch-badge.is-live {
+  color: var(--good);
+  border-color: color-mix(in srgb, var(--good) 40%, transparent);
+  background: color-mix(in srgb, var(--good) 12%, var(--surface));
+}
+.watch-badge.is-live::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: live-ping 1.8s ease-out infinite;
+}
+.commute .live {
+  margin: 10px 0 4px;
+  padding: 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 5%, var(--bg));
+}
+.leg-sev {
+  margin-left: auto;
+  padding: 1px 8px;
+  border-radius: 99px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: var(--sev);
+  background: color-mix(in srgb, var(--sev) 14%, transparent);
+}
+.arrivals li {
+  animation: fade-up 0.3s ease-out both;
+}
+.arrivals li.is-next {
+  font-size: 1.05rem;
+  padding: 5px 12px;
+  box-shadow: 0 4px 12px -6px var(--accent);
+}
+.leg-alerts summary {
+  cursor: pointer;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.last-alert {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--planned) 10%, var(--surface));
+}
+.commute .card-actions .btn-primary {
+  text-decoration: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .watch-badge.is-live::before,
+  .arrivals li {
+    animation: none;
+  }
+}
+
+/* --- notification help ------------------------------------------------------------------ */
+.push-help {
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-2, rgba(127, 127, 127, 0.08));
+  font-size: 0.92rem;
+}
+.push-help p {
+  margin: 0 0 6px;
+}
+.push-help summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.push-help[open] summary {
+  margin-bottom: 6px;
+}
+.push-steps {
+  margin: 0;
+  padding-left: 1.3em;
+  display: grid;
+  gap: 4px;
+}
+
+/* --- Status: the folded planned-work list ------------------------------------------------ */
+.status-more {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin-top: 8px;
+  padding: 10px 14px;
+  border: 1px dashed color-mix(in srgb, var(--planned) 55%, var(--border));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--planned) 7%, var(--surface));
+  color: var(--text);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+.status-more:hover {
+  background: color-mix(in srgb, var(--planned) 14%, var(--surface));
+}
+.status-more-bullets {
+  display: flex;
+  flex: none;
+}
+.status-more-bullets > * + * {
+  margin-left: -3px;
+}
+.status-more-bullets > * {
+  box-shadow: 0 0 0 2px var(--surface);
+  border-radius: 50%;
+}
+
+/* --- Plan: recent trips ------------------------------------------------------------------ */
+.recent-trips {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0 4px;
+}
+.recent-trips[hidden] {
+  display: none;
+}
+.recent-trips-h {
+  margin: 0 2px 2px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.recent-trip {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  animation: fade-up 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation-delay: calc(var(--i, 0) * 50ms);
+  transition:
+    transform 0.15s ease,
+    box-shadow 0.15s ease,
+    border-color 0.15s ease;
+}
+.recent-trip:hover {
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+  box-shadow: 0 8px 20px -14px rgb(0 0 0 / 0.45);
+}
+.recent-trip:active {
+  transform: scale(0.985);
+}
+.recent-trip-ends {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+.recent-trip-from,
+.recent-trip-to {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recent-trip-from {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.recent-trip-to {
+  font-weight: 700;
+}
+.recent-trip-to::before {
+  content: "→ ";
+  color: var(--muted);
+  font-weight: 400;
+}
+.recent-trip-lines {
+  display: flex;
+  gap: 3px;
+}
+.recent-trip-min {
+  font-size: 1.25rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  text-align: right;
+}
+.recent-trip-min small {
+  display: block;
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+@media (prefers-reduced-motion: reduce) {
+  .recent-trip {
+    animation: none;
+  }
 }

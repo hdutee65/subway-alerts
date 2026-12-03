@@ -32,6 +32,10 @@ export function mergeData(a: Subway, b: Subway): Subway {
 }
 
 export const TRANSFER_PENALTY_S = 120;
+const FEW_TRANSFERS_PENALTY_S = 900; // the "fewest changes" search: a change must save 15 min
+const MAX_OPTIONS = 6;
+const MAX_SEARCHES = 16;
+const MAX_EXCLUDED = 2;
 export const MAX_WAIT_S = 15 * 60;
 const RAIL_MAX_WAIT_S = 30 * 60;
 export const HERE = "@here"; // your location, or a typed place you start from
@@ -269,7 +273,13 @@ export class Planner {
     return times.slice(lo, lo + count).map((t) => t * 60 - seconds);
   }
 
-  plan(origin: Origin, destination: Destination, when: Date, exclude: Set<string> = new Set()): Itinerary {
+  plan(
+    origin: Origin,
+    destination: Destination,
+    when: Date,
+    exclude: Set<string> = new Set(),
+    transferPenalty = TRANSFER_PENALTY_S,
+  ): Itinerary {
     // To a place: each nearby station ends the trip with a walk of finish.get(station).
     let goals = new Set<string>();
     let finish = new Map<string, number>();
@@ -320,7 +330,7 @@ export class Planner {
           if (wait === null) continue;
           push(
             { kind: "ride", station: state.station, route, dir },
-            cost + wait + (state.ridden ? TRANSFER_PENALTY_S : 0),
+            cost + wait + (state.ridden ? transferPenalty : 0),
             state,
           );
         }
@@ -338,28 +348,72 @@ export class Planner {
     throw new PlanError("No subway route found between those places right now");
   }
 
-  options(origin: Origin, destination: Destination, when: Date, limit = 3): Itinerary[] {
+  /**
+   * Every reasonable way to go, fastest first: the same search as Planner.options in
+   * planner.py (a breadth-first search over which lines to leave out, plus a "fewest
+   * changes" search), so offline answers match the server's.
+   */
+  options(origin: Origin, destination: Destination, when: Date, limit = MAX_OPTIONS): Itinerary[] {
+    const attempt = (exclude: Set<string>, penalty = TRANSFER_PENALTY_S): Itinerary | null => {
+      try {
+        const it = this.plan(origin, destination, when, exclude, penalty);
+        const routes = it.rides.map((r) => r.route);
+        const uTurn = routes.some((r, i) => i > 0 && r === routes[i - 1]); // the same line twice in a row
+        return it.rides.length && !uTurn ? it : null;
+      } catch (err) {
+        if (!(err instanceof PlanError)) throw err;
+        return null;
+      }
+    };
     const best = this.plan(origin, destination, when);
     if (!best.rides.length)
       throw new PlanError(
         `It's about a ${Math.max(1, Math.round(best.total_s / 60))} min walk, faster than the subway`,
       );
     const found = new Map([[best.signature, best]]);
-    for (const route of new Set(best.rides.map((r) => r.route))) {
-      try {
-        const alt = this.plan(origin, destination, when, new Set([route]));
-        const routes = alt.rides.map((r) => r.route);
-        const uTurn = routes.some((r, i) => i > 0 && r === routes[i - 1]); // the same line twice in a row
-        if (!uTurn && !found.has(alt.signature)) found.set(alt.signature, alt);
-      } catch (err) {
-        if (!(err instanceof PlanError)) throw err;
+    const keyOf = (set: Set<string>) => [...set].sort().join(" ");
+    const frontier: [Set<string>, Itinerary][] = [[new Set(), best]];
+    const seen = new Set([""]);
+    let searches = 1;
+    while (frontier.length && searches < MAX_SEARCHES) {
+      const [leftOut, trip] = frontier.shift()!;
+      for (const route of new Set(trip.rides.map((r) => r.route))) {
+        const child = new Set([...leftOut, route]);
+        if (child.size > MAX_EXCLUDED || seen.has(keyOf(child)) || searches >= MAX_SEARCHES) continue;
+        seen.add(keyOf(child));
+        searches += 1;
+        const alt = attempt(child);
+        if (alt) {
+          if (!found.has(alt.signature)) found.set(alt.signature, alt);
+          frontier.push([child, alt]);
+        }
       }
     }
-    const cutoff = best.total_s * 1.5 + 300;
-    return [...found.values()]
-      .filter((it) => it.total_s <= cutoff)
-      .sort((a, b) => a.total_s - b.total_s || a.transfers - b.transfers)
-      .slice(0, limit);
+    const few = attempt(new Set(), FEW_TRANSFERS_PENALTY_S);
+    if (few && !found.has(few.signature)) found.set(few.signature, few);
+
+    const near = best.total_s * 1.5 + 300;
+    const far = best.total_s * 2 + 600;
+    const byTime = (a: Itinerary, b: Itinerary) => a.total_s - b.total_s || a.transfers - b.transfers;
+    const ranked = [...found.values()].filter((it) => it.total_s <= far).sort(byTime);
+    const close = ranked.filter((it) => it.total_s <= near);
+    const firsts = new Map<string, Itinerary>();
+    for (const it of close) if (!firsts.has(this.shape(it))) firsts.set(this.shape(it), it);
+    const picked = [...firsts.values()].slice(0, limit);
+    picked.push(...close.filter((it) => !picked.includes(it)).slice(0, limit - picked.length));
+    for (const it of ranked) {
+      if (picked.length >= limit) break;
+      if (!picked.includes(it) && (!firsts.has(this.shape(it)) || it.transfers < best.transfers)) {
+        if (!firsts.has(this.shape(it))) firsts.set(this.shape(it), it);
+        picked.push(it);
+      }
+    }
+    return picked.sort(byTime);
+  }
+
+  /** Where each ride gets on and off, by station name (a complex counts once). */
+  shape(it: Itinerary): string {
+    return it.rides.map((r) => `${this.name(r.stops[0] ?? "")}>${this.name(r.stops.at(-1) ?? "")}`).join("|");
   }
 
   terminal(route: string, dir: Direction, station: string): string | null {

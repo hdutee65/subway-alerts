@@ -79,9 +79,33 @@ def test_skips_lines_that_are_not_running(planner: Planner) -> None:
 
 def test_alternatives_are_distinct_and_sorted(planner: Planner) -> None:
     options = planner.options("A41", "A32", WEEKDAY_RUSH)
-    assert 2 <= len(options) <= 3
+    assert 2 <= len(options) <= 6
     assert len({o.signature for o in options}) == len(options)
     assert [o.total_s for o in options] == sorted(o.total_s for o in options)
+
+
+def test_alternatives_include_other_ways_not_just_other_trains(planner: Planner) -> None:
+    # Jay St -> Union Sq: the A then the 4 or 5 from Fulton St are one way to go; the F to
+    # the 6 and the R all the way are others. Each way gets a slot before a second train.
+    options = planner.options("A41", "R20", WEEKDAY_RUSH, limit=3)
+    signatures = {"+".join(o.signature) for o in options}
+    assert len({planner.shape(o) for o in options}) == 3
+    assert "R" in signatures  # no change at all, a few minutes slower
+    assert not {"A+4", "A+5"} <= signatures  # one of the two, not both
+    more = planner.options("A41", "R20", WEEKDAY_RUSH)
+    assert {"A+4", "A+5"} <= {"+".join(o.signature) for o in more}  # with room, both
+
+
+def test_alternatives_include_the_fewest_changes(planner: Planner) -> None:
+    # Van Cortlandt Park -> Bay Ridge: the fastest changes trains; a one-seat-ish ride may be slower.
+    options = planner.options("101", "R36", WEEKDAY_RUSH)
+    assert min(o.transfers for o in options) <= options[0].transfers
+    assert len(options) >= 3
+
+
+def test_alternatives_stop_when_out_of_time(planner: Planner) -> None:
+    options = planner.options("101", "R36", WEEKDAY_RUSH, budget_s=0)
+    assert len(options) >= 1  # the fastest trip, at least, always comes back
 
 
 def test_unknown_or_same_station(planner: Planner) -> None:

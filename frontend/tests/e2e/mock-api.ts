@@ -33,7 +33,15 @@ export async function mockApi(
     const path = new URL(req.url()).pathname.replace(/^.*\/api\//, "/api/");
     const method = req.method();
     if (opts.noSignal) return route.abort("internetdisconnected"); // like being in a tunnel
-    if (path === "/api/status") return json(route, { ...status, feed_timestamp: Math.floor(Date.now() / 1000) - 30 });
+    if (path === "/api/status") {
+      // LIRR branches asked for (the ones near you) come back with good service.
+      const lirr = (new URL(req.url()).searchParams.get("lirr") ?? "").split(",").filter(Boolean);
+      const lines = [
+        ...status.lines,
+        ...lirr.map((route) => ({ route, status: "Good service", severity: 0, alerts: [] })),
+      ];
+      return json(route, { ...status, lines, feed_timestamp: Math.floor(Date.now() / 1000) - 30 });
+    }
     if (path === "/api/stations") return json(route, stations);
     const query = new URL(req.url()).searchParams;
     if (path === "/api/places") {
