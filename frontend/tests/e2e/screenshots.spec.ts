@@ -23,7 +23,6 @@ for (const scheme of ["light", "dark"] as const) {
     await page.screenshot({ path: `${OUT}/plan-${scheme}.png` });
 
     await page.goto("./#commutes");
-    await page.getByRole("button", { name: "Next trains" }).click();
     await expect(page.getByRole("list", { name: "Next trains" })).toBeVisible();
     await page.screenshot({ path: `${OUT}/commute-${scheme}.png` });
 

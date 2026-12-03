@@ -439,6 +439,12 @@ nav a[aria-current="page"] {
   color: var(--text);
   cursor: pointer;
 }
+.btn:is(a) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
 .btn.small {
   min-height: 36px;
   font-size: 0.9rem;
@@ -3804,4 +3810,77 @@ body:has(.go-pill:not([hidden])) #view {
 }
 .route-head:active {
   transform: scale(0.985);
+}
+
+/* --- Commutes: live at a glance ------------------------------------------------------- */
+.commute-head h2 {
+  margin-bottom: 4px;
+}
+.watch-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: 99px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+.watch-badge.is-live {
+  color: var(--good);
+  border-color: color-mix(in srgb, var(--good) 40%, transparent);
+  background: color-mix(in srgb, var(--good) 12%, var(--surface));
+}
+.watch-badge.is-live::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: live-ping 1.8s ease-out infinite;
+}
+.commute .live {
+  margin: 10px 0 4px;
+  padding: 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 5%, var(--bg));
+}
+.leg-sev {
+  margin-left: auto;
+  padding: 1px 8px;
+  border-radius: 99px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: var(--sev);
+  background: color-mix(in srgb, var(--sev) 14%, transparent);
+}
+.arrivals li {
+  animation: fade-up 0.3s ease-out both;
+}
+.arrivals li.is-next {
+  font-size: 1.05rem;
+  padding: 5px 12px;
+  box-shadow: 0 4px 12px -6px var(--accent);
+}
+.leg-alerts summary {
+  cursor: pointer;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.last-alert {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--planned) 10%, var(--surface));
+}
+.commute .card-actions .btn-primary {
+  text-decoration: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .watch-badge.is-live::before,
+  .arrivals li {
+    animation: none;
+  }
 }

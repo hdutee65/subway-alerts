@@ -87,8 +87,10 @@ test("add a commute and see next trains", async ({ page }) => {
   ]);
   await expect(page.getByText("Jay St-MetroTech → W 4 St-Wash Sq")).toBeVisible();
 
-  await page.getByRole("button", { name: "Next trains" }).click();
+  // The next trains show on the card by themselves, with the line's status and a way to plan it.
   await expect(page.getByRole("list", { name: "Next trains" }).getByRole("listitem")).toHaveCount(4);
+  await expect(page.getByText("Watching now")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Plan this trip →" })).toHaveAttribute("href", "#plan?from=A41&to=D20");
 });
 
 test("editor requires stations before saving", async ({ page }) => {
