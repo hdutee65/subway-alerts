@@ -1,0 +1,39 @@
+{
+ "header": {
+  "gtfs_realtime_version": "2.0",
+  "incrementality": "FULL_DATASET",
+  "timestamp": 1795876271
+ },
+ "entity": [
+  {
+   "id": "lmm:lirr:test:1",
+   "alert": {
+    "active_period": [
+     {
+      "start": 1795875398
+     }
+    ],
+    "informed_entity": [
+     {
+      "agency_id": "LI",
+      "route_id": "10"
+     }
+    ],
+    "header_text": {
+     "translation": [
+      {
+       "text": "Port Jefferson Branch trains are running up to 15 minutes late due to signal trouble near Hicksville.",
+       "language": "en"
+      }
+     ]
+    },
+    "transit_realtime.mercury_alert": {
+     "created_at": 1795875398,
+     "updated_at": 1795876270,
+     "alert_type": "Delays",
+     "display_before_active": 0
+    }
+   }
+  }
+ ]
+}

@@ -26,13 +26,39 @@ test("status shows only the lines near you, and every line on request", async ({
   await context.setGeolocation({ latitude: 40.718, longitude: -73.958 }); // by Bedford Av (L)
   await mockApi(page);
   await page.goto("./");
-  await expect(page.getByText(/Trains and buses that stop near/)).toBeVisible();
+  await expect(page.getByText(/^Near Bedford Av/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Near me" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("button", { name: /^L train/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /^6 train/ })).toHaveCount(0);
 
   await page.getByRole("button", { name: "All subway lines" }).click();
   await expect(page.getByRole("button", { name: / train / })).toHaveCount(26);
+});
+
+test("out on Long Island, near me is the LIRR, not every subway line", async ({ page, context }) => {
+  await context.grantPermissions(["geolocation"]);
+  await context.setGeolocation({ latitude: 40.7684, longitude: -73.5251 }); // Hicksville
+  await mockApi(page);
+  await page.goto("./");
+  await expect(page.getByText(/^Near Hicksville/)).toBeVisible();
+  await expect(page.getByRole("button", { name: /Port Jefferson Branch/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: / train / })).toHaveCount(3); // three LIRR branches
+  await expect(page.getByRole("button", { name: /^J train/ })).toHaveCount(0);
+});
+
+test("when location fails, you can type where you are", async ({ page }) => {
+  await page.addInitScript(() => {
+    navigator.geolocation.getCurrentPosition = (_ok, fail) =>
+      fail?.({ code: 2, message: "unavailable", PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 } as never);
+  });
+  await mockApi(page);
+  await page.goto("./");
+  const where = page.getByRole("combobox", { name: "Where are you?" });
+  await expect(where).toBeVisible();
+  await where.fill("Hicksv");
+  await page.getByRole("option", { name: /Hicksville/ }).click();
+  await expect(page.getByText(/^Near Hicksville \(picked\)/)).toBeVisible();
+  await expect(page.getByRole("button", { name: /Ronkonkoma Branch/ })).toBeVisible();
 });
 
 test("add a commute and see next trains", async ({ page }) => {

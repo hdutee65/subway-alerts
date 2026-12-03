@@ -62,6 +62,8 @@ def mta_transport(fail: bool = False) -> httpx.MockTransport:
         if fail:
             return httpx.Response(503)
         url = str(request.url)
+        if "lirr-alerts" in url:  # hand-written in the feed's format (no recording yet)
+            return httpx.Response(200, content=(FIXTURES / "lirr-alerts.json").read_bytes())
         if "bus-alerts" in url:
             return httpx.Response(200, content=(FIXTURES / "bus-alerts.json").read_bytes())
         if "subway-alerts" in url:
@@ -156,6 +158,16 @@ def test_status_board_adds_the_bus_routes_asked_for(api: tuple[TestClient, FakeP
     assert lines["M5"]["status"] == "Delays"
     assert lines["Bx1"]["status"] == "Good service"
     assert lines["F"]["status"] == "Delays"  # the subway is still all there
+
+
+def test_status_board_adds_the_lirr_branches_asked_for(api: tuple[TestClient, FakePusher]) -> None:
+    client, _ = api
+    lines = {line["route"]: line for line in client.get("/api/status?lirr=LI10,LI4,10").json()["lines"]}
+    assert lines["LI10"]["status"] == "Delays"  # the feed says "10"; we call it LI10
+    assert "Hicksville" in lines["LI10"]["alerts"][0]["header"]
+    assert lines["LI4"]["status"] == "Good service"
+    assert "10" not in lines  # only our LIRR ids are accepted
+    assert lines["F"]["status"] == "Delays"
 
 
 def test_status_board_without_buses_is_subway_only(api: tuple[TestClient, FakePusher]) -> None:

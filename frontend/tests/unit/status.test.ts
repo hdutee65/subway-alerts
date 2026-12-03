@@ -1,6 +1,13 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { AlertOut, LineStatus } from "../../src/api";
-import { groupTrouble, nearbyLines } from "../../src/views/status";
+import { type Subway, mergeData } from "../../src/offline/planner";
+import { groupTrouble, linesNear, nearbyLines } from "../../src/views/status";
+
+const read = (name: string) =>
+  JSON.parse(readFileSync(resolve(__dirname, `../../../backend/app/data/${name}`), "utf8")) as Subway;
+const net = mergeData(read("subway.json"), read("lirr.json"));
 
 const alert = (id: string): AlertOut => ({
   id,
@@ -82,5 +89,25 @@ describe("lines near you", () => {
     expect([...near.subway]).toEqual(["A", "C"]);
     expect(near.buses).toEqual(["B44-SBS"]); // once, and no NICE (not in the MTA alert feed)
     expect(near.place).toBe("Nostrand Av"); // the subway station, not the LIRR one
+  });
+});
+
+describe("lines near a point (from the station list)", () => {
+  it("in the city: the lines at the stations a short walk away", () => {
+    const near = linesNear(net, 40.718, -73.958); // by Bedford Av
+    expect(near?.subway.has("L")).toBe(true);
+    expect(near?.subway.has("J")).toBe(false);
+    expect(near?.lirr).toEqual([]);
+  });
+
+  it("out on Long Island: the LIRR branches, no subway lines", () => {
+    const near = linesNear(net, 40.7684, -73.5251); // Hicksville, a few blocks from the station
+    expect(near?.place).toBe("Hicksville");
+    expect([...(near?.subway ?? [])]).toEqual([]);
+    expect(near?.lirr.sort()).toEqual(["LI10", "LI4", "LI5"].sort());
+  });
+
+  it("nothing at all when far from everything", () => {
+    expect(linesNear(net, 41.1, -73.0)).toBeNull(); // out in Long Island Sound
   });
 });
