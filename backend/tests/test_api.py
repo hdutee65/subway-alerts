@@ -62,7 +62,7 @@ def mta_transport(fail: bool = False) -> httpx.MockTransport:
         if fail:
             return httpx.Response(503)
         url = str(request.url)
-        if "lirr-alerts" in url:  # hand-written in the feed's format (no recording yet)
+        if "lirr-alerts" in url:  # recorded Dec 3 2026; the one delay's end moved to 2100 so it stays active
             return httpx.Response(200, content=(FIXTURES / "lirr-alerts.json").read_bytes())
         if "bus-alerts" in url:
             return httpx.Response(200, content=(FIXTURES / "bus-alerts.json").read_bytes())
@@ -162,11 +162,11 @@ def test_status_board_adds_the_bus_routes_asked_for(api: tuple[TestClient, FakeP
 
 def test_status_board_adds_the_lirr_branches_asked_for(api: tuple[TestClient, FakePusher]) -> None:
     client, _ = api
-    lines = {line["route"]: line for line in client.get("/api/status?lirr=LI10,LI4,10").json()["lines"]}
-    assert lines["LI10"]["status"] == "Delays"  # the feed says "10"; we call it LI10
-    assert "Hicksville" in lines["LI10"]["alerts"][0]["header"]
-    assert lines["LI4"]["status"] == "Good service"
-    assert "10" not in lines  # only our LIRR ids are accepted
+    lines = {line["route"]: line for line in client.get("/api/status?lirr=LI3,LI2,12").json()["lines"]}
+    assert lines["LI3"]["status"] == "Delays"  # the feed says "3"; we call it LI3
+    assert "Oyster Bay" in lines["LI3"]["alerts"][0]["header"]
+    assert lines["LI2"]["status"] == "Good service"  # its skipped stops are planned for later
+    assert "12" not in lines  # only our LIRR ids are accepted
     assert lines["F"]["status"] == "Delays"
 
 

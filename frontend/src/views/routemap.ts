@@ -50,6 +50,7 @@ export function routeGeometry(option: PlanOption, origin: TripEnd, destination: 
       });
     }
   };
+  let alighted = ""; // the last station got off at: changing there needs its name only once
   for (const step of option.steps) {
     const door = step.kind === "walk" ? step.entrance : null;
     if (door) {
@@ -78,12 +79,14 @@ export function routeGeometry(option: PlanOption, origin: TripEnd, destination: 
     });
     for (const [i, s] of [step.stops[0], step.stops[step.stops.length - 1]].entries()) {
       if (!s) continue;
+      const name = i === 0 && s.name === alighted ? "" : s.name;
       stops.push({
         type: "Feature",
-        properties: { name: s.name, color, role: i === 0 ? "board" : "alight" },
+        properties: { name, color, role: i === 0 ? "board" : "alight" },
         geometry: { type: "Point", coordinates: [s.lon, s.lat] },
       });
     }
+    alighted = step.stops[step.stops.length - 1]?.name ?? "";
     here = last;
   }
   const end = pointOf(destination);
@@ -537,6 +540,11 @@ interface PlaceControls {
   setKinds(kinds: readonly string[] | null): void;
   /** Open the "Go here" card for a place and glide to it. */
   showPlace(place: PickedPlace, kind?: string): void;
+  /**
+   * Hide place names (on) or bring them back (off). Low and tilted, names can't hide behind
+   * buildings, so they float over the 3D city as clutter; the fly-through turns them off.
+   */
+  calm(on: boolean): void;
 }
 
 /** Kinds of places, for the filter chips on Explore. */
@@ -629,7 +637,13 @@ function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere
     "fog-ground-blend": 0.35,
     "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 10, 1, 16, 0.4],
   });
-  m.setLight({ anchor: "map", position: [1.4, 215, 35], color: "#ffffff", intensity: dark ? 0.25 : 0.4 });
+  // Late-afternoon sun from the southwest: warm on the lit walls, so the city has depth.
+  m.setLight({
+    anchor: "map",
+    position: [1.4, 215, 40],
+    color: dark ? "#c9d6ff" : "#fff3e0",
+    intensity: dark ? 0.3 : 0.5,
+  });
 
   // 3D buildings, rising as you zoom in. Taller ones catch more light.
   if (m.getLayer("building")) {
@@ -646,14 +660,17 @@ function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere
             "interpolate",
             ["linear"],
             ["coalesce", ["get", "render_height"], 0],
+            // Brownstone and brick low, stone in the middle, glass and steel up high.
             0,
-            dark ? "#1d2636" : "#e4e7ec",
-            40,
-            dark ? "#27344a" : "#d5dbe3",
-            120,
-            dark ? "#33445f" : "#c3ccd8",
-            300,
-            dark ? "#4a6088" : "#a9b7c9",
+            dark ? "#2a2c36" : "#f3eee7",
+            25,
+            dark ? "#2f3444" : "#eae4db",
+            80,
+            dark ? "#334058" : "#dedfe3",
+            180,
+            dark ? "#3b5072" : "#cad4e2",
+            350,
+            dark ? "#4d6a9c" : "#b1c3db",
           ],
           "fill-extrusion-height": [
             "interpolate",
@@ -821,6 +838,12 @@ function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere
       pin?.remove();
       showPlace(place, kind);
     },
+    calm: (on) => {
+      const names = m
+        .getStyle()
+        .layers.filter((l) => l.type === "symbol" && "source-layer" in l && l["source-layer"] === "poi");
+      for (const l of names) m.setLayoutProperty(l.id, "visibility", on ? "none" : "visible");
+    },
   };
 }
 
@@ -898,11 +921,13 @@ export async function openRouteMap(
     // with a glowing puck where "you" are. Dragging the map, or the button, stops it.
     const sample = pathSampler(path);
     let flying = 0; // animation frame, 0 when not flying
+    let places: PlaceControls | null = null; // set once the map has loaded
     const puckEl = h("div", { class: "map-puck", "aria-hidden": "true" });
     const puck = new maplibre.Marker({ element: puckEl });
     const land = (btn: HTMLButtonElement | null) => {
       if (flying) cancelAnimationFrame(flying);
       flying = 0;
+      places?.calm(false);
       puck.remove();
       if (btn) btn.textContent = "▶ Fly through";
     };
@@ -927,6 +952,7 @@ export async function openRouteMap(
       let heading = headingBetween(first.at, sample(LOOK_AHEAD).at);
       let cam: Position = first.at;
       puck.setLngLat(first.at).addTo(m);
+      places?.calm(true);
       m.easeTo({ center: first.at, zoom: 15.6, pitch: 60, bearing: heading, duration: still ? 0 : 1400 });
       const begin = performance.now() + (still ? 0 : 1400);
       let lastT = begin;
@@ -976,7 +1002,7 @@ export async function openRouteMap(
       status.hidden = true;
       // The credits start folded to an (i), like other map apps.
       overlay.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
-      dressMap(m, maplibre, dark, (place) => {
+      places = dressMap(m, maplibre, dark, (place) => {
         close();
         onGo?.(place);
       });

@@ -2,36 +2,945 @@
  "header": {
   "gtfs_realtime_version": "2.0",
   "incrementality": "FULL_DATASET",
-  "timestamp": 1795876271
+  "timestamp": 1796323288,
+  "transit_realtime.mercury_feed_header": {
+   "mercury_version": "1.0"
+  }
  },
  "entity": [
   {
-   "id": "lmm:lirr:test:1",
+   "id": "lmm:alert:279081:24",
    "alert": {
     "active_period": [
      {
-      "start": 1795875398
+      "start": 1796323288,
+      "end": 4102444800
      }
     ],
     "informed_entity": [
      {
       "agency_id": "LI",
-      "route_id": "10"
+      "route_id": "3",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "LI:3:24"
+      }
+     },
+     {
+      "agency_id": "LI",
+      "trip": {
+       "trip_id": "GO203_26_555",
+       "start_date": "2026-12-03",
+       "route_id": "3"
+      }
      }
     ],
     "header_text": {
      "translation": [
       {
-       "text": "Port Jefferson Branch trains are running up to 15 minutes late due to signal trouble near Hicksville.",
+       "text": "The 12:49pm train from Oyster Bay to Jamaica is operating 10-15 minutes late due to equipment trouble.",
        "language": "en"
+      },
+      {
+       "text": "<p>The <strong>12:49pm train from Oyster Bay to Jamaica</strong> is operating 10-15 minutes late due to equipment trouble. </p>",
+       "language": "en-html"
       }
      ]
     },
     "transit_realtime.mercury_alert": {
-     "created_at": 1795875398,
-     "updated_at": 1795876270,
-     "alert_type": "Delays",
+     "created_at": 1796323288,
+     "updated_at": 1796323288,
+     "alert_type": "Some Delays",
      "display_before_active": 0
+    }
+   }
+  },
+  {
+   "id": "lmm:planned_work:36838",
+   "alert": {
+    "active_period": [
+     {
+      "start": 1798174800,
+      "end": 1798261140
+     }
+    ],
+    "informed_entity": [
+     {
+      "agency_id": "LI",
+      "route_id": "10",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "LI:10:6"
+      }
+     },
+     {
+      "agency_id": "LI",
+      "route_id": "12",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "LI:12:6"
+      }
+     },
+     {
+      "agency_id": "LI",
+      "route_id": "13",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "LI:13:6"
+      }
+     },
+     {
+      "agency_id": "LI",
+      "route_id": "1",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "LI:1:6"
+      }
+     },
+     {
+      "agency_id": "LI",
+      "route_id": "2",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "LI:2:6"
+      }
+     },
+     {
+      "agency_id": "LI",
+      "route_id": "3",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "LI:3:6"
+      }
+     },
+     {
+      "agency_id": "LI",
+      "route_id": "4",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "LI:4:6"
+      }
+     },
+     {
+      "agency_id": "LI",
+      "route_id": "5",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "LI:5:6"
+      }
+     },
+     {
+      "agency_id": "LI",
+      "route_id": "6",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "LI:6:6"
+      }
+     },
+     {
+      "agency_id": "LI",
+      "route_id": "7",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "LI:7:6"
+      }
+     },
+     {
+      "agency_id": "LI",
+      "route_id": "8",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "LI:8:6"
+      }
+     },
+     {
+      "agency_id": "LI",
+      "route_id": "9",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "LI:9:6"
+      }
+     }
+    ],
+    "header_text": {
+     "translation": [
+      {
+       "text": "LIRR trains run on a weekend schedule on Christmas Day",
+       "language": "en"
+      },
+      {
+       "text": "<p>LIRR trains run on a weekend schedule on Christmas Day</p>",
+       "language": "en-html"
+      }
+     ]
+    },
+    "description_text": {
+     "translation": [
+      {
+       "text": "",
+       "language": "en"
+      },
+      {
+       "text": "<p></p>",
+       "language": "en-html"
+      }
+     ]
+    },
+    "transit_realtime.mercury_alert": {
+     "created_at": 1796047399,
+     "updated_at": 1796047399,
+     "alert_type": "Weekend Schedule",
+     "display_before_active": 0,
+     "human_readable_active_period": {
+      "translation": [
+       {
+        "text": "Friday, December 25",
+        "language": "en"
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": "lmm:planned_work:36837",
+   "alert": {
+    "active_period": [
+     {
+      "start": 1797260400,
+      "end": 1797278400
+     },
+     {
+      "start": 1797346800,
+      "end": 1797364800
+     },
+     {
+      "start": 1797433200,
+      "end": 1797451200
+     },
+     {
+      "start": 1797519600,
+      "end": 1797537600
+     },
+     {
+      "start": 1797606000,
+      "end": 1797624000
+     }
+    ],
+    "informed_entity": [
+     {
+      "agency_id": "LI",
+      "route_id": "2",
+      "stop_id": "89",
+      "direction_id": 1,
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "LI:2:16"
+      }
+     },
+     {
+      "agency_id": "LI",
+      "route_id": "2",
+      "stop_id": "175",
+      "direction_id": 1,
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "LI:2:16"
+      }
+     },
+     {
+      "agency_id": "LI",
+      "route_id": "2",
+      "stop_id": "359",
+      "direction_id": 1,
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "LI:2:16"
+      }
+     }
+    ],
+    "header_text": {
+     "translation": [
+      {
+       "text": "Westbound trains skip Elmont-UBS Arena, Queens Village, and Hollis",
+       "language": "en"
+      },
+      {
+       "text": "<p>Westbound trains skip <strong>Elmont-UBS Arena</strong>, <strong>Queens Village</strong>, and <strong>Hollis</strong></p>",
+       "language": "en-html"
+      }
+     ]
+    },
+    "description_text": {
+     "translation": [
+      {
+       "text": "MTA buses will accept LIRR tickets for travel from Queens Village and Hollis to Jamaica. View a map of your route options.\nElmont-UBS Arena riders should use Bellerose station instead.\n\nFollow this link for information about transferring at the Jamaica Bus Terminal.\n\nWhat's happening?\nAccessibility improvements",
+       "language": "en"
+      },
+      {
+       "text": "<p>MTA buses will accept LIRR tickets for travel from <strong>Queens Village</strong> and <strong>Hollis</strong> to <strong>Jamaica</strong>. <a title=\"\" href=\"https://www.mta.info/image/177216\" rel=\"noopener noreferrer nofollow\" data-link-auto=\"\" target=\"_blank\">View a map of your route options.</a></p><p><strong>Elmont-UBS Arena</strong> riders should use <strong>Bellerose</strong> station instead.</p><p style=\"min-height:10px\"></p><p>Follow <a title=\"\" href=\"https://new.mta.info/stations/jamaica/local-buses\" rel=\"noopener noreferrer nofollow\" data-link-auto=\"\" target=\"_blank\">this link</a> for information about transferring at the Jamaica Bus Terminal.</p><p style=\"min-height:10px\"></p><p><strong>What's happening?</strong></p><p><a title=\"\" href=\"https://www.mta.info/article/service-changes-hollis-queens-village-and-elmont-through-2027\" rel=\"noopener noreferrer nofollow\" data-link-auto=\"\" target=\"_blank\">Accessibility improvements</a></p>",
+       "language": "en-html"
+      }
+     ]
+    },
+    "transit_realtime.mercury_alert": {
+     "created_at": 1796047331,
+     "updated_at": 1796047331,
+     "alert_type": "Planned - Stops Skipped",
+     "station_alternative": [
+      {
+       "affected_entity": {
+        "agency_id": "LI",
+        "stop_id": "359"
+       },
+       "notes": {
+        "translation": [
+         {
+          "text": "Use nearby Bellerose station instead.",
+          "language": "en"
+         },
+         {
+          "text": "<p>Use nearby <strong>Bellerose</strong> station instead.</p>",
+          "language": "en-html"
+         }
+        ]
+       }
+      },
+      {
+       "affected_entity": {
+        "agency_id": "LI",
+        "stop_id": "175"
+       },
+       "notes": {
+        "translation": [
+         {
+          "text": "Q2 or Q82 to Jamaica Bus Terminal, or Q110 to Parsons Blvd, for Q6 to Jamaica LIRR",
+          "language": "en"
+         },
+         {
+          "text": "<p><strong>Q2</strong> or <strong>Q82</strong> to Jamaica Bus Terminal, or <strong>Q110</strong> to Parsons Blvd, for <strong>Q6</strong> to Jamaica LIRR</p>",
+          "language": "en-html"
+         }
+        ]
+       }
+      },
+      {
+       "affected_entity": {
+        "agency_id": "LI",
+        "stop_id": "89"
+       },
+       "notes": {
+        "translation": [
+         {
+          "text": "Q2 or Q3 to Jamaica Bus Terminal, or Q110 to Parsons Blvd, for Q6 to Jamaica LIRR",
+          "language": "en"
+         },
+         {
+          "text": "<p><strong>Q2</strong> or <strong>Q3</strong> to Jamaica Bus Terminal, or <strong>Q110</strong> to Parsons Blvd, for <strong>Q6</strong> to Jamaica LIRR</p>",
+          "language": "en-html"
+         }
+        ]
+       }
+      }
+     ],
+     "display_before_active": 3600,
+     "human_readable_active_period": {
+      "translation": [
+       {
+        "text": "Dec 14 - 18, Mon to Fri, 10:00 AM to 3:00 PM",
+        "language": "en"
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": "lmm:planned_work:36787",
+   "alert": {
+    "active_period": [
+     {
+      "start": 1796439600,
+      "end": 1796526000
+     }
+    ],
+    "informed_entity": [
+     {
+      "agency_id": "LI",
+      "route_id": "12",
+      "stop_id": "55",
+      "direction_id": 1,
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "LI:12:16"
+      }
+     },
+     {
+      "agency_id": "LI",
+      "route_id": "12",
+      "stop_id": "107",
+      "direction_id": 1,
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "LI:12:16"
+      }
+     },
+     {
+      "agency_id": "LI",
+      "route_id": "12",
+      "stop_id": "214",
+      "direction_id": 1,
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "LI:12:16"
+      }
+     }
+    ],
+    "header_text": {
+     "translation": [
+      {
+       "text": "No westbound service at Kew Gardens and Forest Hills; westbound trains from Jamaica bypass Woodside",
+       "language": "en"
+      },
+      {
+       "text": "<p>No westbound service at <strong>Kew Gardens</strong> and <strong>Forest Hills</strong>; westbound trains from <strong>Jamaica</strong> bypass <strong>Woodside</strong></p>",
+       "language": "en-html"
+      }
+     ]
+    },
+    "description_text": {
+     "translation": [
+      {
+       "text": "Westbound trains run nonstop from Jamaica to Manhattan. Port Washington Branch trains continue to stop at Woodside in both directions.\n\nThe subway will allow LIRR riders to enter the following stations at no cost:\nSutphin Blvd-Archer Av [E]\nKew Gardens-Union Turnpike [E][F]\nForest Hills-71 Av [E][F]\nWoodside-61 St [7]\nPresent your LIRR ticket to the station booth agent for access to the subway system.\n\nWhat's happening?\nTrack maintenance",
+       "language": "en"
+      },
+      {
+       "text": "<p>Westbound trains run nonstop from <strong>Jamaica</strong> to Manhattan. <strong>Port Washington</strong> Branch trains continue to stop at <strong>Woodside</strong> in both directions.</p><p style=\"min-height:10px\"></p><p>The subway will allow LIRR riders to enter the following stations at no cost:</p><ul><li><p>Sutphin Blvd-Archer Av [E]</p></li><li><p>Kew Gardens-Union Turnpike [E][F]</p></li><li><p>Forest Hills-71 Av [E][F]</p></li><li><p>Woodside-61 St [7]</p></li></ul><p>Present your LIRR ticket to the station booth agent for access to the subway system.</p><p style=\"min-height:10px\"></p><p><strong>What's happening?</strong></p><p>Track maintenance</p>",
+       "language": "en-html"
+      }
+     ]
+    },
+    "transit_realtime.mercury_alert": {
+     "created_at": 1795622146,
+     "updated_at": 1795622146,
+     "alert_type": "Planned - Stops Skipped",
+     "display_before_active": 3600,
+     "human_readable_active_period": {
+      "translation": [
+       {
+        "text": "Dec 4 - 5, Fri 10:00 PM to Sat 10:00 PM",
+        "language": "en"
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": "lmm:planned_work:36764",
+   "alert": {
+    "active_period": [
+     {
+      "start": 1796659200,
+      "end": 1796666400
+     },
+     {
+      "start": 1796674500,
+      "end": 1796680800
+     }
+    ],
+    "informed_entity": [
+     {
+      "agency_id": "LI",
+      "route_id": "10",
+      "stop_id": "359",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "LI:10:9"
+      }
+     },
+     {
+      "agency_id": "LI",
+      "route_id": "4",
+      "stop_id": "359",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "LI:4:9"
+      }
+     }
+    ],
+    "header_text": {
+     "translation": [
+      {
+       "text": "Some trains will make added stops at Elmont-UBS Arena",
+       "language": "en"
+      },
+      {
+       "text": "<p>Some trains will make added stops at <strong>Elmont-UBS Arena</strong></p>",
+       "language": "en-html"
+      }
+     ]
+    },
+    "description_text": {
+     "translation": [
+      {
+       "text": "",
+       "language": "en"
+      },
+      {
+       "text": "<p></p>",
+       "language": "en-html"
+      }
+     ]
+    },
+    "transit_realtime.mercury_alert": {
+     "created_at": 1795445184,
+     "updated_at": 1795445184,
+     "alert_type": "Extra Service",
+     "display_before_active": 3600,
+     "human_readable_active_period": {
+      "translation": [
+       {
+        "text": "Monday, December 7",
+        "language": "en"
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": "lmm:planned_work:36763",
+   "alert": {
+    "active_period": [
+     {
+      "start": 1796050800,
+      "end": 1796068500
+     },
+     {
+      "start": 1796137200,
+      "end": 1796154900
+     },
+     {
+      "start": 1796223600,
+      "end": 1796241300
+     },
+     {
+      "start": 1796310000,
+      "end": 1796327700
+     },
+     {
+      "start": 1796396400,
+      "end": 1796414100
+     }
+    ],
+    "informed_entity": [
+     {
+      "agency_id": "LI",
+      "route_id": "12",
+      "stop_id": "55",
+      "direction_id": 0,
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "LI:12:16"
+      }
+     },
+     {
+      "agency_id": "LI",
+      "route_id": "12",
+      "stop_id": "107",
+      "direction_id": 0,
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "LI:12:16"
+      }
+     },
+     {
+      "agency_id": "LI",
+      "route_id": "12",
+      "stop_id": "214",
+      "direction_id": 0,
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "LI:12:16"
+      }
+     }
+    ],
+    "header_text": {
+     "translation": [
+      {
+       "text": "No eastbound service at Forest Hills and Kew Gardens; eastbound trains towards Jamaica bypass Woodside",
+       "language": "en"
+      },
+      {
+       "text": "<p>No eastbound service at <strong>Forest Hills</strong> and <strong>Kew Gardens</strong>; eastbound trains towards <strong>Jamaica</strong> bypass <strong>Woodside</strong></p>",
+       "language": "en-html"
+      }
+     ]
+    },
+    "description_text": {
+     "translation": [
+      {
+       "text": "Trains run nonstop from Manhattan to Jamaica. Port Washington Branch trains continue to stop at Woodside in both directions.\n\nThe subway will allow LIRR riders to enter the following stations at no cost:\n34 St-Penn Station [E]\n42 St-Grand Central [6][7]\nWoodside-61 St [7]\nForest Hills-71 Av [E]\nKew Gardens-Union Turnpike [E]\nPresent your LIRR ticket to the station booth agent for access to the subway system.\n\nWhat's happening?\nAccessibility improvements",
+       "language": "en"
+      },
+      {
+       "text": "<p>Trains run nonstop from Manhattan to <strong>Jamaica</strong>. <strong>Port Washington</strong> Branch trains continue to stop at <strong>Woodside</strong> in both directions.</p><p style=\"min-height:10px\"></p><p>The subway will allow LIRR riders to enter the following stations at no cost:</p><ul><li><p>34 St-Penn Station [E]</p></li><li><p>42 St-Grand Central [6][7]</p></li><li><p>Woodside-61 St [7]</p></li><li><p>Forest Hills-71 Av [E]</p></li><li><p>Kew Gardens-Union Turnpike [E]</p></li></ul><p>Present your LIRR ticket to the station booth agent for access to the subway system.</p><p style=\"min-height:10px\"></p><p><strong>What's happening?</strong></p><p><a title=\"\" href=\"https://www.mta.info/article/service-changes-kew-gardens-forest-hills-and-woodside-through-2027\" rel=\"noopener noreferrer nofollow\" data-link-auto=\"\" target=\"_blank\">Accessibility improvements</a></p>",
+       "language": "en-html"
+      }
+     ]
+    },
+    "transit_realtime.mercury_alert": {
+     "created_at": 1795445100,
+     "updated_at": 1795445100,
+     "alert_type": "Planned - Stops Skipped",
+     "display_before_active": 3600,
+     "human_readable_active_period": {
+      "translation": [
+       {
+        "text": "Nov 30 - Dec 4, Mon to Fri, 10:00 AM to 2:55 PM",
+        "language": "en"
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": "lmm:planned_work:36753",
+   "alert": {
+    "active_period": [
+     {
+      "start": 1796049000,
+      "end": 1796068800
+     },
+     {
+      "start": 1796135400,
+      "end": 1796155200
+     },
+     {
+      "start": 1796221800,
+      "end": 1796241600
+     },
+     {
+      "start": 1796308200,
+      "end": 1796328000
+     },
+     {
+      "start": 1796394600,
+      "end": 1796414400
+     },
+     {
+      "start": 1796653800,
+      "end": 1796673600
+     },
+     {
+      "start": 1796740200,
+      "end": 1796760000
+     },
+     {
+      "start": 1796826600,
+      "end": 1796846400
+     },
+     {
+      "start": 1796913000,
+      "end": 1796932800
+     },
+     {
+      "start": 1796999400,
+      "end": 1797019200
+     }
+    ],
+    "informed_entity": [
+     {
+      "agency_id": "LI",
+      "route_id": "2",
+      "stop_id": "89",
+      "direction_id": 0,
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "LI:2:16"
+      }
+     },
+     {
+      "agency_id": "LI",
+      "route_id": "2",
+      "stop_id": "175",
+      "direction_id": 0,
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "LI:2:16"
+      }
+     }
+    ],
+    "header_text": {
+     "translation": [
+      {
+       "text": "Eastbound trains skip Hollis and Queens Village",
+       "language": "en"
+      },
+      {
+       "text": "<p>Eastbound trains skip <strong>Hollis</strong> and <strong>Queens Village</strong></p>",
+       "language": "en-html"
+      }
+     ]
+    },
+    "description_text": {
+     "translation": [
+      {
+       "text": "MTA buses will accept LIRR tickets for travel from Jamaica to Hollis and Queens Village. View a map of your route options.\n\nFollow this link for information about transferring at the Jamaica Bus Terminal.\n\nWhat's happening?\nAccessibility improvements",
+       "language": "en"
+      },
+      {
+       "text": "<p>MTA buses will accept LIRR tickets for travel from <strong>Jamaica</strong> to <strong>Hollis</strong> and <strong>Queens Village</strong>. <a title=\"\" href=\"https://www.mta.info/image/186256\" rel=\"noopener noreferrer nofollow\" data-link-auto=\"\" target=\"_blank\">View a map of your route options</a><a title=\"\" href=\"https://new.mta.info/sites/default/files/2024-07/LIRR%20PSC.png\" rel=\"noopener noreferrer nofollow\" data-link-auto=\"\" target=\"_blank\">.</a></p><p style=\"min-height:10px\"></p><p>Follow <a title=\"\" href=\"https://new.mta.info/stations/jamaica/local-buses\" rel=\"noopener noreferrer nofollow\" data-link-auto=\"\" target=\"_blank\">this link</a> for information about transferring at the Jamaica Bus Terminal.</p><p style=\"min-height:10px\"></p><p><strong>What's happening?</strong></p><p><a title=\"\" href=\"https://www.mta.info/article/service-changes-hollis-queens-village-and-elmont-through-2027\" rel=\"noopener noreferrer nofollow\" data-link-auto=\"\" target=\"_blank\">Accessibility improvements</a></p>",
+       "language": "en-html"
+      }
+     ]
+    },
+    "transit_realtime.mercury_alert": {
+     "created_at": 1795206118,
+     "updated_at": 1795206118,
+     "alert_type": "Planned - Stops Skipped",
+     "station_alternative": [
+      {
+       "affected_entity": {
+        "agency_id": "LI",
+        "stop_id": "89"
+       },
+       "notes": {
+        "translation": [
+         {
+          "text": "Q6 to Parsons Blvd for Q110, or to Jamaica Bus Terminal for Q2 or Q3",
+          "language": "en"
+         },
+         {
+          "text": "<p>‌<strong>Q6</strong> to Parsons Blvd for <strong>Q110</strong>, or to Jamaica Bus Terminal for <strong>Q2</strong> or <strong>Q3</strong></p>",
+          "language": "en-html"
+         }
+        ]
+       }
+      },
+      {
+       "affected_entity": {
+        "agency_id": "LI",
+        "stop_id": "175"
+       },
+       "notes": {
+        "translation": [
+         {
+          "text": "Q6 to Jamaica Bus Terminal for Q2, Q36, or Q82, or to Parsons Blvd for Q110",
+          "language": "en"
+         },
+         {
+          "text": "<p>‌<strong>Q6</strong> to Jamaica Bus Terminal for <strong>Q2</strong>, <strong>Q36</strong>, or <strong>Q82</strong>, or to Parsons Blvd for <strong>Q110</strong></p>",
+          "language": "en-html"
+         }
+        ]
+       }
+      }
+     ],
+     "display_before_active": 3600,
+     "human_readable_active_period": {
+      "translation": [
+       {
+        "text": "Nov 30 - Dec 4 and Dec 7 - 11, Mon to Fri, 9:30 AM to 3:00 PM",
+        "language": "en"
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": "lmm:planned_work:36607",
+   "alert": {
+    "active_period": [
+     {
+      "start": 1795877100,
+      "end": 1795881600
+     },
+     {
+      "start": 1795901400,
+      "end": 1795907700
+     },
+     {
+      "start": 1795963500,
+      "end": 1795968000
+     },
+     {
+      "start": 1795987800,
+      "end": 1795994100
+     },
+     {
+      "start": 1796481900,
+      "end": 1796486400
+     },
+     {
+      "start": 1796506200,
+      "end": 1796512500
+     },
+     {
+      "start": 1796568300,
+      "end": 1796572800
+     },
+     {
+      "start": 1796592600,
+      "end": 1796598900
+     },
+     {
+      "start": 1797086700,
+      "end": 1797091200
+     },
+     {
+      "start": 1797111000,
+      "end": 1797117300
+     },
+     {
+      "start": 1797173100,
+      "end": 1797177600
+     },
+     {
+      "start": 1797197400,
+      "end": 1797203700
+     },
+     {
+      "start": 1797691500,
+      "end": 1797696000
+     },
+     {
+      "start": 1797715800,
+      "end": 1797722100
+     },
+     {
+      "start": 1797777900,
+      "end": 1797782400
+     },
+     {
+      "start": 1797802200,
+      "end": 1797808500
+     },
+     {
+      "start": 1798296300,
+      "end": 1798300800
+     },
+     {
+      "start": 1798320600,
+      "end": 1798326900
+     },
+     {
+      "start": 1798382700,
+      "end": 1798387200
+     },
+     {
+      "start": 1798407000,
+      "end": 1798413300
+     }
+    ],
+    "informed_entity": [
+     {
+      "agency_id": "LI",
+      "route_id": "4",
+      "stop_id": "44",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "LI:4:9"
+      }
+     },
+     {
+      "agency_id": "LI",
+      "route_id": "4",
+      "stop_id": "179",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "LI:4:9"
+      }
+     },
+     {
+      "agency_id": "LI",
+      "route_id": "4",
+      "stop_id": "59",
+      "direction_id": 0,
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "LI:4:9"
+      }
+     },
+     {
+      "agency_id": "LI",
+      "route_id": "4",
+      "stop_id": "92",
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "LI:4:9"
+      }
+     }
+    ],
+    "header_text": {
+     "translation": [
+      {
+       "text": "Shopper Express trains are running, making select stops between Ronkonkoma and Grand Central",
+       "language": "en"
+      },
+      {
+       "text": "<p>Shopper Express trains are running, making select stops between <strong>Ronkonkoma</strong> and <strong>Grand Central</strong></p>",
+       "language": "en-html"
+      }
+     ]
+    },
+    "description_text": {
+     "translation": [
+      {
+       "text": "These four extra trains take as little as 68 minutes westbound and 72 minutes eastbound, saving you up to 26 minutes roundtrip.\n\nView all your options on our TrainTime app or at mta.info.",
+       "language": "en"
+      },
+      {
+       "text": "<p>These four extra trains take as little as 68 minutes westbound and 72 minutes eastbound, saving you up to 26 minutes roundtrip.</p><p></p><p>View all your options on our TrainTime app or at <a title=\"\" href=\"https://mta.info/schedules\" rel=\"noopener noreferrer nofollow\" target=\"_blank\">mta.info.</a></p>",
+       "language": "en-html"
+      }
+     ]
+    },
+    "transit_realtime.mercury_alert": {
+     "created_at": 1794869442,
+     "updated_at": 1794869698,
+     "alert_type": "Extra Service",
+     "display_before_active": 3600,
+     "human_readable_active_period": {
+      "translation": [
+       {
+        "text": "Sat and Sun, Nov 28 - Dec 27",
+        "language": "en"
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": "lmm:planned_work:34131",
+   "alert": {
+    "active_period": [
+     {
+      "start": 1787558400,
+      "end": 1811875288
+     }
+    ],
+    "informed_entity": [
+     {
+      "agency_id": "LI",
+      "route_id": "12",
+      "stop_id": "55",
+      "direction_id": 0,
+      "transit_realtime.mercury_entity_selector": {
+       "sort_order": "LI:12:10"
+      }
+     }
+    ],
+    "header_text": {
+     "translation": [
+      {
+       "text": "You must be in the first four cars for eastbound trains and the first six cars for westbound trains to exit at Forest Hills",
+       "language": "en"
+      },
+      {
+       "text": "<p>You must be in the first four cars for eastbound trains and the first six cars for westbound trains to exit at <strong>Forest Hills</strong></p>",
+       "language": "en-html"
+      }
+     ]
+    },
+    "description_text": {
+     "translation": [
+      {
+       "text": "What’s Happening?\nAccessibility improvements",
+       "language": "en"
+      },
+      {
+       "text": "<p><strong>What’s Happening?</strong></p><p><a title=\"\" href=\"https://www.mta.info/article/service-changes-kew-gardens-forest-hills-and-woodside-through-2027\" rel=\"noopener noreferrer nofollow\" data-link-auto=\"\" target=\"_blank\">Accessibility improvements</a></p>",
+       "language": "en-html"
+      }
+     ]
+    },
+    "transit_realtime.mercury_alert": {
+     "created_at": 1787234053,
+     "updated_at": 1787330854,
+     "alert_type": "Boarding Change",
+     "human_readable_active_period": {
+      "translation": [
+       {
+        "text": "Until Summer 2027",
+        "language": "en"
+       }
+      ]
+     }
     }
    }
   }

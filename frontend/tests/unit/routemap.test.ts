@@ -56,6 +56,13 @@ describe("trip map geometry", () => {
     expect(roles).toContain("end");
   });
 
+  it("names a station you change trains at once", () => {
+    const same = structuredClone(option);
+    for (const st of same.steps) for (const s of st.stops) if (s.id === "L03" || s.id === "635") s.name = "14 St-Union Sq";
+    const names = routeGeometry(same, "L08", "631").stops.features.map((f) => f.properties.name);
+    expect(names.filter((n) => n === "14 St-Union Sq")).toHaveLength(1);
+  });
+
   it("fits every point in the bounds", () => {
     expect(geo.bounds).toEqual([
       [-73.991, 40.715],
