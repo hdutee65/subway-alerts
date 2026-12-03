@@ -240,7 +240,7 @@ def create_app(
     async def line_statuses(
         client: MtaDep,
         buses: Annotated[str | None, Query(max_length=400, description="MTA bus routes, comma-separated")] = None,
-        lirr: Annotated[str | None, Query(max_length=200, description="LIRR branches, comma-separated: LI1,LI4")] = None,
+        lirr: Annotated[str | None, Query(max_length=200, description="LIRR branches: LI1,LI4")] = None,
     ) -> schemas.StatusOut:
         """Every subway line's status; with `buses` and `lirr`, also those bus routes and LIRR
         branches (the app asks for the ones near you)."""
@@ -363,7 +363,10 @@ def create_app(
         lifts = None if isinstance(lifts_res, BaseException) else lifts_res
         blocked, delayed = alert_constraints(alerts, now)
         try:
-            options = planner.options(origin, destination, now_dt, blocked=blocked, delayed=delayed)
+            # In a thread: a long trip's alternatives take a few hundred ms of pure CPU.
+            options = await asyncio.to_thread(
+                planner.options, origin, destination, now_dt, blocked=blocked, delayed=delayed, budget_s=0.6
+            )
         except PlanError as exc:
             raise HTTPException(404 if "Unknown" in str(exc) else 422, str(exc)) from exc
 

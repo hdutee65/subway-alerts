@@ -227,7 +227,8 @@ export function nearbyLines(dep: DeparturesResponse, now = Date.now()): Nearby {
  * The lines near a point, from the app's own station list (no network needed). Stations a
  * short walk away if there are any. Otherwise, out where stations are far apart (Hicksville),
  * the closest LIRR station and the closest subway only if it's within reach, so the page
- * doesn't fill with subway lines you'd never take. Null when nothing is anywhere near.
+ * doesn't fill with subway lines you'd never take. Farther out still, just the closest
+ * station of all. Null only with no stations at all.
  */
 export function linesNear(data: NetData, lat: number, lon: number, now = Date.now()): Nearby | null {
   const rail = (r: string) => data.routes[r]?.mode === "lirr";
@@ -242,6 +243,8 @@ export function linesNear(data: NetData, lat: number, lon: number, now = Date.no
       ...(subway && subway.d <= SUBWAY_FAR_M ? [subway] : []),
       ...(lirr && lirr.d <= LIRR_FAR_M ? [lirr] : []),
     ].sort((a, b) => a.d - b.d);
+    // Farther out than that, wherever you are: still your closest station.
+    if (!picked.length && byDistance[0]) picked = [byDistance[0]];
   }
   const first = picked[0];
   if (!first) return null;
@@ -380,7 +383,7 @@ export async function renderStatus(root: HTMLElement, signal: AbortSignal): Prom
     setRoutes(planner.data.routes); // LIRR branch names and colours
     const found = linesNear(planner.data, spot.lat, spot.lon);
     if (!found) {
-      note = "You're more than 12 km from the subway and the LIRR. Showing every subway line.";
+      note = "Couldn't load the station list. Showing every subway line.";
       saveNear(null);
       return;
     }

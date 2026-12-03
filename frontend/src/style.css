@@ -3771,3 +3771,37 @@ body:has(.go-pill:not([hidden])) #view {
   flex: 1 1 auto;
   min-width: 0;
 }
+
+/* --- Plan: more ways to go, sortable --------------------------------------------------- */
+.route-extra {
+  align-self: center;
+  margin-left: 6px;
+  padding: 2px 7px;
+  border-radius: 99px;
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: #fff;
+  background: rgb(255 255 255 / 0.16);
+  font-variant-numeric: tabular-nums;
+}
+.route-sort {
+  display: flex;
+  gap: 6px;
+  margin: -4px 0 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.route-sort .chip {
+  flex: none;
+  font-size: 0.85rem;
+}
+/* Moving a card to sort the list would replay its entrance; the slide (FLIP) is enough. */
+.routes.is-sorted .route {
+  animation: none;
+}
+.route-head {
+  transition: transform 0.15s ease;
+}
+.route-head:active {
+  transform: scale(0.985);
+}

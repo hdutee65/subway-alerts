@@ -803,6 +803,7 @@ function planView(plan: PlanResponse, origin: TripEnd, destination: TripEnd): HT
   const list = h("div", { class: "routes", role: "group", "aria-label": "Route options" });
   const tags = optionTags(plan.options);
   const now = Date.now() / 1000;
+  const fastest = Math.min(...plan.options.map((o) => o.total_minutes));
 
   // Each option is a card: the summary always shows, the steps open under it.
   const cards = plan.options.map((option, i) => {
@@ -825,7 +826,15 @@ function planView(plan: PlanResponse, origin: TripEnd, destination: TripEnd): HT
           tags[i] ? h("span", { class: `option-tag${i ? "" : " tag-best"}` }, tags[i]) : null,
           boardingLine(plan, option, now),
         ),
-        h("span", { class: "route-time" }, h("strong", {}, String(option.total_minutes)), h("small", {}, "min")),
+        h(
+          "span",
+          { class: "route-time" },
+          h("strong", {}, String(option.total_minutes)),
+          h("small", {}, "min"),
+          option.total_minutes > fastest
+            ? h("span", { class: "route-extra" }, `+${option.total_minutes - fastest}`)
+            : null,
+        ),
       ),
       tripBar(option),
       h(
@@ -902,6 +911,7 @@ function planView(plan: PlanResponse, origin: TripEnd, destination: TripEnd): HT
         h("span", { class: "muted" }, " · tap one for the steps"),
       ),
     );
+  if (cards.length > 2) box.append(sortBar(cards, list));
   box.append(list);
   if (cards.length === 1) show(0);
   // Count down to each first train while the options are on screen, like the step list.
@@ -914,6 +924,57 @@ function planView(plan: PlanResponse, origin: TripEnd, destination: TripEnd): HT
       el.textContent = boardingText(Number(el.dataset.at), at);
   }, 15_000);
   return box;
+}
+
+type SortKey = "fastest" | "changes" | "walking";
+const SORTS: [SortKey, string, (o: PlanOption) => number][] = [
+  ["fastest", "Fastest", (o) => o.total_minutes],
+  ["changes", "Fewest changes", (o) => o.transfers],
+  ["walking", "Least walking", (o) => walkMinutes(o)],
+];
+
+/** Re-order the options by what matters to you right now; ties go to the faster trip. */
+export function sortOptions<T extends { option: PlanOption }>(cards: T[], key: SortKey): T[] {
+  const score = SORTS.find(([k]) => k === key)?.[2] ?? ((o: PlanOption) => o.total_minutes);
+  return [...cards].sort(
+    (a, b) => score(a.option) - score(b.option) || a.option.total_minutes - b.option.total_minutes,
+  );
+}
+
+function sortBar(cards: { card: HTMLElement; option: PlanOption }[], list: HTMLElement): HTMLElement {
+  const bar = h("div", { class: "route-sort", role: "group", "aria-label": "Sort the ways to go" });
+  const pick = (key: SortKey) => {
+    haptic();
+    for (const b of bar.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.key === key));
+    // Slide the cards to their new places (FLIP): measure, move, then animate from the old spot.
+    const before = new Map(cards.map((c) => [c.card, c.card.getBoundingClientRect().top]));
+    list.classList.add("is-sorted");
+    list.append(...sortOptions(cards, key).map((c) => c.card));
+    for (const { card } of cards) {
+      const dy = (before.get(card) ?? 0) - card.getBoundingClientRect().top;
+      if (!dy || matchMedia("(prefers-reduced-motion: reduce)").matches) continue;
+      card.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], {
+        duration: 380,
+        easing: "cubic-bezier(0.2, 0.8, 0.2, 1)",
+      });
+    }
+  };
+  bar.append(
+    ...SORTS.map(([key, label]) =>
+      h(
+        "button",
+        {
+          type: "button",
+          class: "chip",
+          "data-key": key,
+          "aria-pressed": String(key === "fastest"),
+          onclick: () => pick(key),
+        },
+        label,
+      ),
+    ),
+  );
+  return bar;
 }
 
 function boardingText(at: number, now: number): string {

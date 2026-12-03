@@ -107,7 +107,9 @@ describe("lines near a point (from the station list)", () => {
     expect(near?.lirr.sort()).toEqual(["LI10", "LI4", "LI5"].sort());
   });
 
-  it("nothing at all when far from everything", () => {
-    expect(linesNear(net, 41.1, -73.0)).toBeNull(); // out in Long Island Sound
+  it("far from everything: still the closest station", () => {
+    const near = linesNear(net, 41.1, -73.0); // out in Long Island Sound
+    expect(near?.place).toBeTruthy();
+    expect(near!.subway.size + near!.lirr.length).toBeGreaterThan(0);
   });
 });
