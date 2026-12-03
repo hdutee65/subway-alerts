@@ -3884,3 +3884,28 @@ body:has(.go-pill:not([hidden])) #view {
     animation: none;
   }
 }
+
+/* --- notification help ------------------------------------------------------------------ */
+.push-help {
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-2, rgba(127, 127, 127, 0.08));
+  font-size: 0.92rem;
+}
+.push-help p {
+  margin: 0 0 6px;
+}
+.push-help summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.push-help[open] summary {
+  margin-bottom: 6px;
+}
+.push-steps {
+  margin: 0;
+  padding-left: 1.3em;
+  display: grid;
+  gap: 4px;
+}

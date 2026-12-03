@@ -1,13 +1,13 @@
 import { clearPlaces } from "../saved-places";
 import { api, hasDevice } from "../api";
 import { clear, h, toast } from "../dom";
-import { type PushStatus, disablePush, enablePush, isIosBrowserTab, isNativeApp, pushState } from "../push";
+import { type PushStatus, disablePush, enablePush, isIosBrowserTab, isNativeApp, pushHelp, pushState } from "../push";
 
 const PUSH_TEXT: Record<PushStatus, string> = {
   subscribed: "Notifications are on for this device.",
   off: "Notifications are off.",
-  denied: "Notifications are blocked. Allow them for this site in your browser settings, then reload.",
-  unsupported: "This browser doesn't support web notifications.",
+  denied: "Notifications are blocked.",
+  unsupported: "Notifications can't work in this browser window.",
   "server-off": "The server hasn't been set up to send notifications yet.",
 };
 
@@ -17,10 +17,30 @@ export async function renderSettings(root: HTMLElement, signal: AbortSignal): Pr
   const statsLine = h("p", { class: "muted small" });
 
   const drawPush = async (status?: PushStatus) => {
-    const state = status ?? (await pushState());
+    let state = status ?? (await pushState());
+    // Say up front when the server can't send, rather than after the button is pressed.
+    if (state === "off") {
+      const meta = await api.meta().catch(() => undefined);
+      if (meta && !meta.push_enabled) state = "server-off";
+    }
     if (signal.aborted) return;
     clear(pushBox);
     pushBox.append(h("h2", {}, "Notifications"), h("p", { "data-testid": "push-status" }, PUSH_TEXT[state]));
+    const help = pushHelp(state);
+    const steps = help.steps.length
+      ? h(
+          "ol",
+          { class: "push-steps" },
+          help.steps.map((t) => h("li", {}, t)),
+        )
+      : null;
+    if (state === "subscribed") {
+      pushBox.append(
+        h("details", { class: "push-help" }, h("summary", {}, "Test didn't show up?"), h("p", {}, help.why), steps),
+      );
+    } else if (state !== "off" && !isNativeApp() && !(state === "unsupported" && isIosBrowserTab())) {
+      pushBox.append(h("div", { class: "push-help", "data-testid": "push-help" }, h("p", {}, help.why), steps));
+    }
     if (isNativeApp()) {
       // Push inside an App Store app goes through Apple's service and needs a paid developer
       // account, so for now the Home Screen web app is the way to get alerts.
