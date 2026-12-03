@@ -22,7 +22,7 @@ import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app import schemas
@@ -30,6 +30,7 @@ from app.config import Settings
 from app.db import Database
 from app.entrances import load_entrances, side_of
 from app.live import next_trains, prev_index, train_positions
+from app.logs import configure_logging
 from app.matching import NYC, STATUS_LABELS, alert_hits_segment, line_status, watch_window
 from app.models import Commute, DailyVisits, Device, Notification, PushSubscription
 from app.mta.alerts import Alert, Severity
@@ -50,7 +51,7 @@ from app.planner import (
     distance_m,
     walk_seconds,
 )
-from app.poller import Poller, PollResult, to_spec
+from app.poller import Poller, PollResult, last_poll_at, to_spec
 from app.push import Pusher, PushMessage, WebPusher
 from app.ratelimit import RateLimitMiddleware, TokenBucketLimiter
 
@@ -220,8 +221,23 @@ def create_app(
 
     @app.get("/health")
     def health() -> dict[str, object]:
+        """Always 200 while the app is up. `last_poll` is this process's last poll (None on
+        serverless, where every request may land on a fresh instance); `last_poll_at` comes
+        from the database, so it covers polls run by any instance, e.g. via /internal/poll."""
         last = poller.last
-        return {"ok": True, "last_poll": last.at if last else None}
+        try:
+            with db.sessions() as session:
+                polled = last_poll_at(session)
+        except SQLAlchemyError:
+            log.warning("health: could not read the last poll time", exc_info=True)
+            polled = None
+        age = max(0, round((datetime.now(UTC) - polled).total_seconds())) if polled else None
+        return {
+            "ok": True,
+            "last_poll": last.at if last else None,
+            "last_poll_at": polled.isoformat() if polled else None,
+            "last_poll_age_seconds": age,
+        }
 
     @app.get("/api/meta")
     def meta() -> dict[str, object]:
@@ -896,5 +912,6 @@ def create_app(
 
 
 def app_factory() -> FastAPI:
-    logging.basicConfig(level=logging.INFO)
-    return create_app()
+    settings = Settings()
+    configure_logging(settings.log_format)
+    return create_app(settings)

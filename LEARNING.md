@@ -230,11 +230,28 @@ After using Citymapper, Transit and Google Maps side by side with this app, four
 
 **Station entrances** (`backend/scripts/build_entrances.py`, `backend/app/entrances.py`). A station's coordinates are the middle of its platforms, but you walk to a staircase, and on a long platform the right one can save several minutes. The MTA publishes every entrance (2,100 of them) with its station's GTFS id, type, and whether it's entry-only or exit-only; a build script turns that into a 78 KB file. The route search still measures walks to the station center, on purpose: the browser's offline planner must give the same answers and doesn't ship the entrances. Entrances are applied when the trip is *shown*: the first walk goes to the entrance nearest you (one you can enter by), the last leaves by the exit nearest your destination, searched across the whole station complex since all its entrances connect underground (at Atlantic Av that's the stairs on the Barclays Center plaza, not one on 4th Av). "Which side" is the compass bearing from the station's center to the entrance.
 
-## 19. What I'd do next
+## 19. Structured logs and an uptime check (`backend/app/logs.py`, `.github/workflows/uptime.yml`)
+
+**Logs as JSON lines.** Vercel keeps whatever the function writes to stdout/stderr, one entry per line, and lets you search it. `JsonFormatter` (stdlib `logging`, no new dependency) writes each record as one JSON object: `time`, `level`, `logger`, `message`, then every field passed with `extra=`, then `exception` with the traceback (JSON escapes its newlines, so it stays one line). Anything `json` can't encode is written with `str()` instead of crashing the log call. `LOG_FORMAT=json` is the default so production gets it without setting anything; `.env.example` sets `LOG_FORMAT=text` for local runs, where a plain line is easier to read. Uvicorn's own access lines keep their format (uvicorn sets up its own handlers); Vercel doesn't use uvicorn.
+
+**One line per poll.** The poller used to log only when it sent something or hit an error. Now every poll logs `"poll finished"` with `duration_ms`, `active_commutes`, `alerts_matched`, `pushes_sent`, `failed_routes` (routes whose trip feed failed) and `errors`, at `WARNING` when anything failed. That answers "is it running, how long does it take, which feeds are flaky" with a log search instead of a guess.
+
+**What never goes in a log.** Push endpoints and keys (an endpoint is a capability: whoever has it, with our VAPID key, can push to that browser), device tokens, the poll token, and riders' locations or stations. The poll line only has counts and route letters. As a safety net, `extra` fields with names like `endpoint`, `auth`, `token`, `lat`, `lon` are written as `"[redacted]"`, and a test runs a real poll with a subscription and checks no line contains the endpoint or the device token.
+
+**Poll freshness on `/health`.** `/health` used to say when *this process* last polled. On Vercel that's almost always `null`: the poll (`POST /internal/poll`) and the health check usually land on different instances, and instances don't share memory. So the poll's finish time goes in the database: a one-row `poller_state` table, upserted at the end of every poll (a primary-key lookup to read it, so `/health` stays cheap). The time only moves forward, so a slow poll finishing late doesn't rewind it; two first-ever polls racing to insert the row is handled by retrying as an update after the `IntegrityError`. `/health` keeps `ok` and `last_poll` and the 200, and adds `last_poll_at` and `last_poll_age_seconds`. If the database can't be read, those are `null` and it still answers 200: "the API is up" and "the poll is fresh" are separate questions. A poll counts once it finishes, even if an MTA feed failed: that's the MTA's uptime, and it shows up in `failed_routes`.
+
+**The uptime check.** `.github/workflows/uptime.yml` runs every 15 minutes, calls `/health` and fails (GitHub emails the repo owner about failed scheduled runs) if it doesn't answer 200, or, during commute hours, if the last poll is more than 30 minutes old. Commute hours are keepalive's own UTC window minus its first hour, so the two stay in step through daylight saving time and the first morning polls have time to land. Like keepalive, it skips when `API_URL` isn't set.
+
+**Likely questions**
+- *Why not a logging library (structlog, python-json-logger)?* Thirty lines of stdlib do it; one less dependency to update on a serverless bundle.
+- *Why not an uptime service (UptimeRobot, Better Stack)?* They can check for a 200 but not "the poll is fresh during commute hours" without paying. GitHub Actions is already where the poll lives, and free for a public repo.
+- *Isn't 30 minutes slow to notice?* Polls run every minute, but GitHub can start scheduled runs late, and a check that cries wolf gets ignored. 30 minutes catches a dead poll the same morning without false alarms.
+- *Why does the check run on GitHub, the same thing that drives the poll?* If GitHub's scheduler stops, both stop and nobody is told. A second scheduler (a free cron-job.org monitor on `/health`) would cover that.
+
+## 20. What I'd do next
 
 - Alembic migrations instead of `create_all`.
 - Email as a fallback channel for browsers without push (free tier of Resend or similar).
 - Per-station headways for a sharper long-wait rule.
-- Structured logs and an uptime check on `/health`.
 - Buses: MTA bus GTFS for the city and NICE for Nassau, plus LIRR real-time arrivals.
 - Real street-level walking routes and station entrances (MTA publishes entrance locations; OpenStreetMap has streets).

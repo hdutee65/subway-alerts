@@ -94,3 +94,13 @@ class DailyVisits(Base):
 
     day: Mapped[date] = mapped_column(Date, primary_key=True)
     visits: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class PollerState(Base):
+    """One row (id 1): when the last poll finished. Kept in the database, not in memory,
+    because on serverless hosts the poll and the /health check run in different instances."""
+
+    __tablename__ = "poller_state"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    last_poll_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
