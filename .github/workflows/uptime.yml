@@ -1,0 +1,53 @@
+name: Uptime check
+
+# Every 15 minutes: is the API up, and is the poll still running?
+# Fails (so GitHub emails you) when /health doesn't answer 200, or when, during commute
+# hours, the last poll is older than MAX_POLL_AGE_SECONDS. Commute hours are the UTC hours
+# keepalive.yml polls in (10:00-04:59 UTC, about 5 AM to midnight New York time), minus its
+# first hour, so the first polls of the morning have time to land. Using keepalive's own UTC
+# window keeps the two in step through daylight saving time.
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check /health
+        env:
+          API_URL: ${{ vars.API_URL }}
+          # Polls run about every minute; GitHub can start the poll runs late at busy times.
+          MAX_POLL_AGE_SECONDS: "1800"
+        run: |
+          if [ -z "$API_URL" ]; then
+            echo "API_URL not set yet; skipping."
+            exit 0
+          fi
+          code=$(curl --silent --show-error --max-time 30 --retry 2 --retry-all-errors \
+            -o health.json -w '%{http_code}' "$API_URL/health") || code="000"
+          echo "HTTP $code"
+          cat health.json 2>/dev/null; echo
+          if [ "$code" != "200" ]; then
+            echo "::error::/health answered $code"
+            exit 1
+          fi
+          hour=$(date -u +%-H)
+          if [ "$hour" -ge 11 ] || [ "$hour" -le 4 ]; then
+            age=$(jq -r '.last_poll_age_seconds // empty' health.json)
+            if [ -z "$age" ]; then
+              echo "::error::No poll recorded yet during commute hours"
+              exit 1
+            fi
+            if [ "$age" -gt "$MAX_POLL_AGE_SECONDS" ]; then
+              echo "::error::Last poll was ${age}s ago (limit ${MAX_POLL_AGE_SECONDS}s)"
+              exit 1
+            fi
+            echo "Last poll ${age}s ago."
+          else
+            echo "Outside commute hours; not checking poll freshness."
+          fi
