@@ -2940,16 +2940,28 @@ body:has(.go-pill:not([hidden])) #view {
 
 /* Where to stand on the train (boarding.ts). */
 .car-tip {
-  display: inline-flex;
+  display: inline-grid;
+  grid-template-columns: auto 1fr;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
+  column-gap: 8px;
+  row-gap: 1px;
   margin-top: 6px;
   padding: 5px 10px;
   border-radius: 12px;
   font-size: 0.85rem;
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   border: 1px dashed color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.car-tip-icon {
+  grid-row: span 2;
+  font-size: 1.15rem;
+}
+.car-tip-why {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.8rem;
+  opacity: 0.8;
 }
 .go-tip {
   margin: 12px 0 0;

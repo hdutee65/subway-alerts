@@ -82,10 +82,10 @@ export function carTip(option: PlanOption, index: number): HTMLElement | null {
   return h(
     "span",
     { class: "car-tip", title: "Worked out from where the platforms and exits are; a tip, not a promise" },
-    h("span", { "aria-hidden": "true" }, "🚃"),
+    h("span", { class: "car-tip-icon", "aria-hidden": "true" }, "🚃"),
     h("strong", {}, `Ride near the ${tip.spot}`),
     tip.route
-      ? h("span", {}, " · closest to the ", bullet(tip.route, "sm"), " transfer")
-      : h("span", {}, " · closest to your exit"),
+      ? h("span", { class: "car-tip-why" }, "Closest to the ", bullet(tip.route, "sm"), " transfer")
+      : h("span", { class: "car-tip-why" }, "Closest to your exit"),
   );
 }
