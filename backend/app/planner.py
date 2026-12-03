@@ -394,7 +394,9 @@ class Planner:
         """
         delayed = list(delayed)
         deadline = None if budget_s is None else time.perf_counter() + budget_s
-        out_of_time = lambda: deadline is not None and time.perf_counter() > deadline  # noqa: E731
+
+        def out_of_time() -> bool:
+            return deadline is not None and time.perf_counter() > deadline
 
         def attempt(**extra: object) -> Itinerary | None:
             try:
