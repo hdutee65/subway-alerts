@@ -248,6 +248,8 @@ A round of fixes from using the app day to day, on a school Mac and from Hicksvi
 
 **Why notifications don't work** (`frontend/src/push.ts`). "This browser doesn't support web notifications" was shown for at least four different causes. `pushHelp` uses what the page can check (https, a service worker, the push API, the browser and its version from the user agent) to name the actual cause and give that browser's steps, plus the Mac's own setting under System Settings › Notifications. Ethernet vs Wi-Fi never matters: a push goes from our server to the browser maker's push service (Apple, Google or Mozilla), which delivers it over whatever connection the computer has. What does matter is whether the browser is running, macOS notification settings and Focus, a private window, and, on school computers, policies that block notifications or service workers, or a network that blocks the push service.
 
+**Small things from a second look.** The status card's "Live" badge was squeezed to 16 px because it reused the class name of the plan page's 8 px live dot; CSS class names are global, so the badge got its own. A long planned-work list now shows three lines and folds the rest into one row of bullets. Plan a trip remembers your last three whole trips (both ends, the lines the fastest way took and how long it was) on the phone, next to the saved places, so a daily trip is one tap; a trip from "my location" is kept as just that, never the position.
+
 ## 20. What I'd do next
 
 - Alembic migrations instead of `create_all`.

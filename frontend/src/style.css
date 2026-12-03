@@ -3960,3 +3960,95 @@ body:has(.go-pill:not([hidden])) #view {
   box-shadow: 0 0 0 2px var(--surface);
   border-radius: 50%;
 }
+
+/* --- Plan: recent trips ------------------------------------------------------------------ */
+.recent-trips {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0 4px;
+}
+.recent-trips[hidden] {
+  display: none;
+}
+.recent-trips-h {
+  margin: 0 2px 2px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.recent-trip {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  animation: fade-up 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation-delay: calc(var(--i, 0) * 50ms);
+  transition:
+    transform 0.15s ease,
+    box-shadow 0.15s ease,
+    border-color 0.15s ease;
+}
+.recent-trip:hover {
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+  box-shadow: 0 8px 20px -14px rgb(0 0 0 / 0.45);
+}
+.recent-trip:active {
+  transform: scale(0.985);
+}
+.recent-trip-ends {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+.recent-trip-from,
+.recent-trip-to {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recent-trip-from {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.recent-trip-to {
+  font-weight: 700;
+}
+.recent-trip-to::before {
+  content: "→ ";
+  color: var(--muted);
+  font-weight: 400;
+}
+.recent-trip-lines {
+  display: flex;
+  gap: 3px;
+}
+.recent-trip-min {
+  font-size: 1.25rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  text-align: right;
+}
+.recent-trip-min small {
+  display: block;
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+@media (prefers-reduced-motion: reduce) {
+  .recent-trip {
+    animation: none;
+  }
+}

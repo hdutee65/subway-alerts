@@ -468,3 +468,16 @@ test("keeps your trip when you switch tabs and come back", async ({ page }) => {
   await expect(page.getByRole("article").first()).toBeVisible();
   expect(plans).toBe(0); // shown as you left it, not planned again
 });
+
+test("a recent trip plans again in one tap", async ({ page }) => {
+  await mockApi(page);
+  await page.goto("./#plan?from=L08&to=631");
+  await expect(page.locator(".route").first()).toBeVisible();
+  await page.getByRole("button", { name: "Edit trip" }).click();
+  const recent = page.getByRole("button", { name: /^Bedford Av to Grand Central-42 St, about \d+ minutes$/ });
+  await expect(recent).toBeVisible();
+  await recent.click();
+  await expect(recent).toBeHidden(); // the form folds away again
+  await expect(page.locator(".route").first()).toBeVisible();
+  await expect(page.locator(".summary-text")).toContainText("Grand Central-42 St");
+});
