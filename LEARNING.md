@@ -256,5 +256,6 @@ A round of fixes from using the app day to day, on a school Mac and from Hicksvi
 - Email as a fallback channel for browsers without push (free tier of Resend or similar).
 - Per-station headways for a sharper long-wait rule.
 - Structured logs and an uptime check on `/health`.
-- Buses: MTA bus GTFS for the city and NICE for Nassau, plus LIRR real-time arrivals.
-- Real street-level walking routes and station entrances (MTA publishes entrance locations; OpenStreetMap has streets).
+- Holiday timetables for the LIRR (today a holiday runs the normal weekday or weekend schedule).
+- Alerts in the iPhone app itself (needs Apple's push service and a paid developer account).
+- Street-level walking routes (OpenStreetMap has the streets; walks are straight lines to the right entrance today).
