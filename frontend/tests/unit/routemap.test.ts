@@ -56,6 +56,13 @@ describe("trip map geometry", () => {
     expect(roles).toContain("end");
   });
 
+  it("names a station you change trains at once", () => {
+    const same = structuredClone(option);
+    for (const st of same.steps) for (const s of st.stops) if (s.id === "L03" || s.id === "635") s.name = "14 St-Union Sq";
+    const names = routeGeometry(same, "L08", "631").stops.features.map((f) => f.properties.name);
+    expect(names.filter((n) => n === "14 St-Union Sq")).toHaveLength(1);
+  });
+
   it("fits every point in the bounds", () => {
     expect(geo.bounds).toEqual([
       [-73.991, 40.715],
@@ -169,5 +176,34 @@ describe("flying along the trip", () => {
     expect(Math.round(later.heading)).toBe(90); // east
     expect(sample(1).at).toEqual([1, 1]);
     expect(turnToward(350, 10, 0.5)).toBeCloseTo(0); // the short way round
+  });
+});
+
+describe("smooth lines for the map and the fly-through", () => {
+  it("curves through every stop of a ride and leaves walks straight", async () => {
+    const { smoothLines } = await import("../../src/views/routemap");
+    const geo = routeGeometry(option, { lat: 40.72, lon: -73.96 }, "631");
+    const smooth = smoothLines(geo.lines, 4);
+    for (const [i, x] of geo.lines.features.entries()) {
+      const before = x.geometry.coordinates as [number, number][];
+      const after = smooth.features[i]!.geometry.coordinates as [number, number][];
+      if (x.properties.kind === "ride" && before.length > 2) {
+        expect(after.length).toBe((before.length - 1) * 4 + 1);
+        // Every 4th point is a stop, exactly where it was.
+        before.forEach((p, k) => {
+          expect(after[k * 4]![0]).toBeCloseTo(p[0], 9);
+          expect(after[k * 4]![1]).toBeCloseTo(p[1], 9);
+        });
+      } else {
+        expect(after).toEqual(before);
+      }
+    }
+  });
+
+  it("gives compass headings between two points", async () => {
+    const { headingBetween } = await import("../../src/views/routemap");
+    expect(headingBetween([-73.99, 40.7], [-73.99, 40.8])).toBeCloseTo(0); // north
+    expect(headingBetween([-73.99, 40.7], [-73.89, 40.7])).toBeCloseTo(90); // east
+    expect(headingBetween([-73.99, 40.7], [-73.99, 40.6])).toBeCloseTo(180); // south
   });
 });

@@ -247,7 +247,7 @@ export class ApiError extends Error {
 const BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, "") ?? "";
 const TOKEN_KEY = "subway-alerts:token";
 
-function storageGet(key: string): string | null {
+export function storageGet(key: string): string | null {
   try {
     return localStorage.getItem(key);
   } catch {
@@ -255,7 +255,7 @@ function storageGet(key: string): string | null {
   }
 }
 
-function storageSet(key: string, value: string | null): void {
+export function storageSet(key: string, value: string | null): void {
   try {
     if (value === null) localStorage.removeItem(key);
     else localStorage.setItem(key, value);
@@ -323,11 +323,14 @@ const json = (body: unknown): RequestInit => ({ body: JSON.stringify(body) });
 
 export const api = {
   meta: () => request<Meta>("/api/meta"),
-  /** Every subway line, plus these MTA bus routes when given (the ones near you). */
-  status: (buses: string[] = []) =>
-    request<StatusResponse>(
-      buses.length ? `/api/status?${new URLSearchParams({ buses: buses.join(",") }).toString()}` : "/api/status",
-    ),
+  /** Every subway line, plus these MTA bus routes and LIRR branches when given (the ones near you). */
+  status: (buses: string[] = [], lirr: string[] = [], signal?: AbortSignal) => {
+    const params = new URLSearchParams();
+    if (buses.length) params.set("buses", buses.join(","));
+    if (lirr.length) params.set("lirr", lirr.join(","));
+    const query = params.toString();
+    return request<StatusResponse>(query ? `/api/status?${query}` : "/api/status", { signal });
+  },
   stations: () => request<StationsResponse>("/api/stations"),
   /** Addresses and landmarks matching free text (see backend/app/places.py). */
   places: (q: string, signal?: AbortSignal) =>

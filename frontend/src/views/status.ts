@@ -1,10 +1,22 @@
-import { type AlertOut, type DeparturesResponse, type LineStatus, api } from "../api";
-import { bullet, isBus, richText, routeName } from "../bullets";
+import {
+  type AlertOut,
+  type DeparturesResponse,
+  type LineStatus,
+  type StatusResponse,
+  api,
+  storageGet,
+  storageSet,
+} from "../api";
+import { bullet, isBus, isLirr, richText, routeName, setRoutes } from "../bullets";
 import { clear, h } from "../dom";
 import { agoLabel, severityClass } from "../format";
-import { locate, locationBlocked } from "../locate";
+import { type Point, locate, locationBlocked } from "../locate";
 import { haptic } from "../native";
+import { localPlanner } from "../offline/data";
+import { distanceM } from "../offline/planner";
+import { savedPlaces } from "../saved-places";
 import { loading, problem } from "./common";
+import { suggestions } from "./suggest";
 
 // Lines that share a trunk are shown together, like on station signs.
 const GROUPS = [
@@ -84,7 +96,11 @@ function lineRow(lines: LineStatus[], onOpen: Open): HTMLElement {
     h(
       "span",
       { class: "line-row-text" },
-      h("span", { class: "line-status" }, lead.status),
+      h(
+        "span",
+        { class: "line-status" },
+        isLirr(lead.route) ? `${lines.map((l) => routeName(l.route)).join(", ")} · ${lead.status}` : lead.status,
+      ),
       first ? h("span", { class: "line-row-head" }, ...richText(first.header)) : null,
       more > 0 ? h("span", { class: "line-row-more" }, `+${more} more alert${more > 1 ? "s" : ""}`) : null,
     ),
@@ -111,8 +127,31 @@ function lineChip(line: LineStatus, onOpen: Open): HTMLElement {
   return btn;
 }
 
+/** A LIRR branch running fine: its name, since every LIRR bullet just says "LIRR". */
+function lirrRow(line: LineStatus, onOpen: Open): HTMLElement {
+  const btn: HTMLElement = h(
+    "button",
+    {
+      class: `line line-row line-rail sev-${severityClass(line.severity)}`,
+      "data-route": line.route,
+      type: "button",
+      "aria-expanded": "false",
+      onclick: () => onOpen([line], btn),
+    },
+    h("span", { class: "line-row-bullets" }, bullet(line.route, "md")),
+    h(
+      "span",
+      { class: "line-row-text" },
+      h("span", { class: "line-row-name" }, routeName(line.route)),
+      h("span", { class: "line-status" }, line.status),
+    ),
+    h("span", { class: "line-chip-ok", "aria-hidden": "true" }, "✓"),
+  );
+  return btn;
+}
+
 /** The whole system at a glance: one bar split by how many lines are in each state. */
-function overview(lines: LineStatus[]): HTMLElement {
+function overview(lines: LineStatus[], scope = "every line"): HTMLElement {
   const counts = [0, 1, 2, 3].map((sev) => lines.filter((l) => Math.max(0, Math.min(3, l.severity)) === sev).length);
   const [, plannedN = 0, delaysN = 0, suspendedN = 0] = counts;
   const bad = delaysN + suspendedN;
@@ -120,12 +159,17 @@ function overview(lines: LineStatus[]): HTMLElement {
   const title = !bad
     ? plannedN
       ? "Trains are running · some planned work"
-      : "Good service on every line"
+      : `Good service on ${scope}`
     : `${bad} line${bad > 1 ? "s" : ""} need${bad > 1 ? "" : "s"} attention`;
   return h(
     "section",
     { class: `status-hero sev-${mood}` },
-    h("p", { class: "status-hero-title" }, title),
+    h(
+      "div",
+      { class: "status-hero-top" },
+      h("p", { class: "status-hero-title" }, title),
+      h("span", { class: "live-badge", title: "Live from the MTA" }, "Live"),
+    ),
     h(
       "div",
       { class: "status-bar", role: "img", "aria-label": SEV_LABEL.map((l, i) => `${counts[i]} ${l}`).join(", ") },
@@ -141,20 +185,31 @@ function overview(lines: LineStatus[]): HTMLElement {
   );
 }
 
-/** The lines that stop near you: subway at the stations around, MTA buses at the stops. */
+/** The lines that stop near you: subway and LIRR at the stations around, MTA buses at the stops. */
 export interface Nearby {
   at: number;
   place: string | null;
   subway: Set<string>;
+  lirr: string[];
   buses: string[];
+  picked?: boolean; // a place the rider chose, not their location
 }
 
+interface NetData {
+  routes: Record<string, { mode?: string }>;
+  stations: Record<string, { name: string; lat: number; lon: number; routes: string[] }>;
+}
+
+const WALK_M = 1000; // stations this close count as "near you"
+const SUBWAY_FAR_M = 2500; // with none that close: the closest subway, if it's still this close
+const LIRR_FAR_M = 12000; // ...and the closest LIRR station, which people drive or get dropped at
 const NEARBY_MS = 5 * 60_000; // you don't walk far while the tab is open
-let nearbyCache: Nearby | null = null;
-let showAll = false; // "All lines" stays picked while the app is open
+const NEAR_KEY = "subway-alerts:near"; // the lines near you last time (not where you were)
+const STATUS_KEY = "subway-alerts:status"; // the last answer, shown at once on the next visit
 
 export function nearbyLines(dep: DeparturesResponse, now = Date.now()): Nearby {
   const subway = new Set(dep.stations.flatMap((s) => s.boards.filter((b) => b.mode === "subway").map((b) => b.route)));
+  const lirr = [...new Set(dep.stations.flatMap((s) => s.boards.filter((b) => b.mode === "lirr").map((b) => b.route)))];
   // NICE buses aren't in the MTA alert feed, so we can't vouch for them here.
   const buses = [
     ...new Set((dep.bus_stops ?? []).flatMap((s) => s.boards.filter((b) => b.agency !== "NICE").map((b) => b.route))),
@@ -163,42 +218,95 @@ export function nearbyLines(dep: DeparturesResponse, now = Date.now()): Nearby {
     at: now,
     place: (dep.stations.find((s) => s.boards.some((b) => b.mode === "subway")) ?? dep.stations[0])?.name ?? null,
     subway,
+    lirr,
     buses,
   };
 }
 
-/** Where you are, as lines. Null when location is off, unavailable or there's nothing near. */
-let nearProblem: string | null = null; // why "Near me" couldn't work, shown under the switch
-
 /**
- * Where you are, as lines. A failed look keeps the last answer (so the page doesn't flip to
- * every line on a weak GPS fix); with no answer at all, null and `nearProblem` says why.
+ * The lines near a point, from the app's own station list (no network needed). Stations a
+ * short walk away if there are any. Otherwise, out where stations are far apart (Hicksville),
+ * the closest LIRR station and the closest subway only if it's within reach, so the page
+ * doesn't fill with subway lines you'd never take. Farther out still, just the closest
+ * station of all. Null only with no stations at all.
  */
-async function findNearby(signal: AbortSignal): Promise<Nearby | null> {
-  if (nearbyCache && Date.now() - nearbyCache.at < NEARBY_MS) return nearbyCache;
-  if (await locationBlocked()) {
-    nearProblem = "Location is off for this app. Turn it on in Settings to see the lines near you.";
-    return nearbyCache;
+export function linesNear(data: NetData, lat: number, lon: number, now = Date.now()): Nearby | null {
+  const rail = (r: string) => data.routes[r]?.mode === "lirr";
+  const byDistance = Object.values(data.stations)
+    .map((s) => ({ d: distanceM(lat, lon, s.lat, s.lon), s }))
+    .sort((a, b) => a.d - b.d);
+  let picked = byDistance.filter((x) => x.d <= WALK_M).slice(0, 6);
+  if (!picked.length) {
+    const lirr = byDistance.find((x) => x.s.routes.some(rail));
+    const subway = byDistance.find((x) => x.s.routes.some((r) => !rail(r)));
+    picked = [
+      ...(subway && subway.d <= SUBWAY_FAR_M ? [subway] : []),
+      ...(lirr && lirr.d <= LIRR_FAR_M ? [lirr] : []),
+    ].sort((a, b) => a.d - b.d);
+    // Farther out than that, wherever you are: still your closest station.
+    if (!picked.length && byDistance[0]) picked = [byDistance[0]];
   }
+  const first = picked[0];
+  if (!first) return null;
+  const routes = picked.flatMap((x) => x.s.routes);
+  return {
+    at: now,
+    place: first.s.name,
+    subway: new Set(routes.filter((r) => !rail(r))),
+    lirr: [...new Set(routes.filter(rail))],
+    buses: [],
+  };
+}
+
+let nearbyCache: Nearby | null = readNear();
+let showAll = false; // "All lines" stays picked while the app is open
+let plannedOpen = false; // the folded planned-work list, once opened
+const PLANNED_SHOWN = 3;
+
+function readNear(): Nearby | null {
   try {
-    const found = nearbyLines(await api.departures(await locate(20000, false), signal));
-    if (!found.subway.size && !found.buses.length) {
-      nearProblem = "No subway or bus stops within a short walk of you.";
-      return nearbyCache;
-    }
-    nearProblem = null;
-    nearbyCache = found;
-    return found;
-  } catch (err) {
-    if (!signal.aborted) nearProblem = err instanceof Error ? err.message : "Couldn't find your location.";
-    return nearbyCache;
+    const raw = JSON.parse(storageGet(NEAR_KEY) ?? "null") as (Omit<Nearby, "subway"> & { subway: string[] }) | null;
+    return raw ? { ...raw, subway: new Set(raw.subway), at: 0 } : null; // at 0: look again soon
+  } catch {
+    return null;
   }
 }
 
+function saveNear(near: Nearby | null): void {
+  nearbyCache = near;
+  storageSet(NEAR_KEY, near ? JSON.stringify({ ...near, subway: [...near.subway] }) : null);
+}
+
+function readStatus(): StatusResponse | null {
+  try {
+    return JSON.parse(storageGet(STATUS_KEY) ?? "null") as StatusResponse | null;
+  } catch {
+    return null;
+  }
+}
+
+/** "Couldn't find you" in words that say what to do about it. */
+function locationTrouble(err: unknown): string {
+  const message = err instanceof Error ? err.message : "Couldn't find your location.";
+  const mac = /Macintosh|Mac OS X/.test(navigator.userAgent) && !("ontouchend" in document);
+  return mac && !message.includes("Settings")
+    ? `${message} On a Mac, check System Settings → Privacy & Security → Location Services for your browser. Or type where you are below.`
+    : `${message} Or type where you are below.`;
+}
+
 export async function renderStatus(root: HTMLElement, signal: AbortSignal): Promise<void> {
-  root.append(loading(showAll ? "Checking the MTA feed…" : "Finding lines near you…"));
+  let data = readStatus(); // last time's answer: something to read while the fresh one loads
+  let fresh = false;
+  let failed: unknown = null;
+  let finding = false;
+  let note: string | null = null;
   let refreshTimer: number | undefined;
-  signal.addEventListener("abort", () => clearTimeout(refreshTimer));
+  let ctrl: AbortController | null = null;
+  signal.addEventListener("abort", () => {
+    clearTimeout(refreshTimer);
+    ctrl?.abort();
+    root.classList.remove("status-settled");
+  });
 
   const detail = h("section", { class: "line-detail", "aria-live": "polite" });
   let selected: string | null = null;
@@ -249,133 +357,297 @@ export async function renderStatus(root: HTMLElement, signal: AbortSignal): Prom
   const toggle: Open = (lines, from) =>
     selected === lines[0]?.route ? showDetail(undefined) : showDetail(lines, from);
 
-  const load = async () => {
+  const mine = () => !showAll && nearbyCache !== null;
+
+  /** Fetch the status for what's on screen (the LIRR and buses near you need asking for). */
+  const fetchStatus = async () => {
+    clearTimeout(refreshTimer);
+    ctrl?.abort();
+    ctrl = new AbortController();
+    const near = mine() ? nearbyCache : null;
     try {
-      // Location first (cached for a few minutes), then status for those lines' buses too.
-      const near = showAll ? nearbyCache : await findNearby(signal);
-      const data = await api.status(near?.buses ?? []);
-      if (signal.aborted) return;
-      clear(root);
-      const mine = near && !showAll;
-      const shown = mine
-        ? data.lines.filter((l) => near.subway.has(l.route) || near.buses.includes(l.route))
-        : data.lines.filter((l) => !isBus(l.route));
-      const order = GROUPS.flat();
-      const rank = (r: string) => (order.includes(r) ? order.indexOf(r) : order.length);
-      const lines = [...shown].sort((a, b) => b.severity - a.severity || rank(a.route) - rank(b.route));
-      const trouble = lines.filter((l) => l.severity >= 2);
-      const planned = lines.filter((l) => l.severity === 1);
-      const good = new Map(lines.filter((l) => l.severity < 1).map((l) => [l.route, l]));
-      const goodBuses = [...good.values()].filter((l) => isBus(l.route));
-      const section = (title: string, ...body: (HTMLElement | null)[]) =>
-        h("section", { class: "status-section" }, h("h2", { class: "status-h" }, title), ...body);
-      const chips = (ls: LineStatus[]) =>
-        h(
-          "div",
-          { class: "line-group" },
-          ls.map((l) => lineChip(l, toggle)),
-        );
-      const scope = h(
-        "div",
-        { class: "status-scope", role: "group", "aria-label": "Which lines" },
-        h(
-          "button",
-          {
-            type: "button",
-            class: `chip${mine ? " is-on" : ""}`,
-            "aria-pressed": String(!!mine),
-            onclick: () => {
-              showAll = false;
-              haptic();
-              clear(root);
-              root.append(loading("Finding lines near you…"));
-              void reload();
-            },
-          },
-          "📍 Near me",
-        ),
-        h(
-          "button",
-          {
-            type: "button",
-            class: `chip${mine ? "" : " is-on"}`,
-            "aria-pressed": String(!mine),
-            onclick: () => {
-              showAll = true;
-              void reload();
-            },
-          },
-          "All subway lines",
-        ),
-      );
-      const where = mine
-        ? `Trains and buses that stop near ${near.place ?? "you"}`
-        : near
-          ? "Every subway line"
-          : "Every subway line";
-      const parts: (HTMLElement | null)[] = [
-        h(
-          "header",
-          { class: "view-head" },
-          h("h1", {}, "Line status"),
-          h("p", { class: "muted small" }, `${where} · updated ${agoLabel(data.feed_timestamp)}`),
-        ),
-        scope,
-        !mine && !showAll && nearProblem ? h("p", { class: "status-note", role: "status" }, "📍 ", nearProblem) : null,
-        overview(lines),
-        trouble.length
-          ? section(
-              "Needs attention",
-              h(
-                "div",
-                { class: "line-rows" },
-                groupTrouble(trouble).map((g) => lineRow(g, toggle)),
-              ),
-            )
-          : null,
-        planned.length
-          ? section(
-              "Planned work",
-              h(
-                "div",
-                { class: "line-rows" },
-                groupTrouble(planned).map((g) => lineRow(g, toggle)),
-              ),
-            )
-          : null,
-        good.size
-          ? section(
-              "Good service",
-              h(
-                "div",
-                { class: "line-grid" },
-                GROUPS.map((group) => {
-                  const ok = group.map((r) => good.get(r)).filter((l): l is LineStatus => !!l);
-                  return ok.length ? chips(ok) : null;
-                }),
-                goodBuses.length ? chips(goodBuses) : null,
-              ),
-            )
-          : null,
-      ];
-      root.append(...parts.filter((p): p is HTMLElement => p !== null));
-      if (selected) {
-        // Reopen what was open, as the line's row now groups it (or undefined: it closes).
-        const btn = root.querySelector<HTMLElement>(`.line[data-route="${CSS.escape(selected)}"]`) ?? undefined;
-        const routes = (btn?.dataset.routes ?? selected).split(" ");
-        const again = data.lines.filter((l) => routes.includes(l.route));
-        showDetail(btn ? again : undefined, btn);
-      }
+      data = await api.status(near?.buses ?? [], near?.lirr ?? [], ctrl.signal);
+      fresh = true;
+      failed = null;
+      storageSet(STATUS_KEY, JSON.stringify(data));
+    } catch (err) {
+      if (ctrl.signal.aborted) return;
+      failed = err;
+    }
+    if (signal.aborted) return;
+    draw();
+    refreshTimer = window.setTimeout(() => void fetchStatus(), 60_000);
+  };
+
+  /** Lines near a point: from the station list at once, the buses from the server after. */
+  const useSpot = async (spot: Point, picked: boolean) => {
+    const planner = await localPlanner();
+    setRoutes(planner.data.routes); // LIRR branch names and colours
+    const found = linesNear(planner.data, spot.lat, spot.lon);
+    if (!found) {
+      note = "Couldn't load the station list. Showing every subway line.";
+      saveNear(null);
+      return;
+    }
+    found.picked = picked;
+    note = null;
+    saveNear(found);
+    void api
+      .departures(spot, signal)
+      .then((dep) => {
+        const buses = nearbyLines(dep).buses;
+        if (nearbyCache !== found || buses.join() === found.buses.join()) return;
+        saveNear({ ...found, buses });
+        void fetchStatus();
+      })
+      .catch(() => undefined); // buses are a bonus
+  };
+
+  const findMe = async () => {
+    if (await locationBlocked()) {
+      note = "Location is off for this app. Turn it on in Settings, or type where you are below.";
+      draw();
+      return;
+    }
+    finding = true;
+    draw();
+    try {
+      await useSpot(await locate(10000, false), false);
     } catch (err) {
       if (signal.aborted) return;
-      clear(root);
-      root.append(problem(err, load));
+      note = locationTrouble(err);
+    } finally {
+      finding = false;
     }
-    refreshTimer = window.setTimeout(load, 60_000);
+    if (signal.aborted) return;
+    draw();
+    await fetchStatus();
   };
-  const reload = () => {
-    clearTimeout(refreshTimer);
-    return load();
+
+  /** "Type where you are": a station, a town or an address, for when location can't help. */
+  const picker = (): HTMLElement => {
+    const input = h("input", {
+      type: "text",
+      class: "status-place-input",
+      placeholder: "Station, town or address",
+      "aria-label": "Where are you?",
+      autocomplete: "off",
+    });
+    const box = h("div", { class: "status-picker" }, input);
+    const home = savedPlaces().home;
+    void localPlanner().then((planner) => {
+      const byName = new Map<string, Point>();
+      for (const s of Object.values(planner.data.stations)) if (!byName.has(s.name)) byName.set(s.name, s);
+      const suggest = suggestions(input, [...byName.keys()], () => {
+        const spot = suggest.place() ?? byName.get(input.value);
+        if (!spot) return;
+        haptic();
+        showAll = false;
+        void useSpot(spot, true).then(() => {
+          draw();
+          return fetchStatus();
+        });
+      });
+      box.append(suggest.box);
+    });
+    if (home?.lat !== undefined && home.lon !== undefined) {
+      const spot = { lat: home.lat, lon: home.lon };
+      box.append(
+        h(
+          "button",
+          {
+            type: "button",
+            class: "chip",
+            onclick: () => void useSpot(spot, true).then(() => (draw(), fetchStatus())),
+          },
+          "🏠 Home",
+        ),
+      );
+    }
+    return box;
   };
-  await load();
+
+  let drawn = 0;
+  const draw = () => {
+    if (signal.aborted) return;
+    clear(root);
+    // Animate the first real draw only: refreshes and location updates shouldn't flash.
+    root.classList.toggle("status-settled", drawn > 0);
+    drawn += data ? 1 : 0;
+    if (!data) {
+      root.append(failed ? problem(failed, () => void fetchStatus()) : loading("Checking the MTA feed…"));
+      return;
+    }
+    const near = mine() ? nearbyCache : null;
+    const wanted = near ? new Set([...near.subway, ...near.lirr, ...near.buses]) : null;
+    const shown = wanted
+      ? data.lines.filter((l) => wanted.has(l.route))
+      : data.lines.filter((l) => !isBus(l.route) && !isLirr(l.route));
+    const order = GROUPS.flat();
+    const rank = (r: string) => (order.includes(r) ? order.indexOf(r) : order.length);
+    const lines = [...shown].sort((a, b) => b.severity - a.severity || rank(a.route) - rank(b.route));
+    const trouble = lines.filter((l) => l.severity >= 2);
+    const planned = lines.filter((l) => l.severity === 1);
+    const good = new Map(lines.filter((l) => l.severity < 1).map((l) => [l.route, l]));
+    const goodBuses = [...good.values()].filter((l) => isBus(l.route));
+    const goodRail = [...good.values()].filter((l) => isLirr(l.route));
+    const section = (title: string, ...body: (HTMLElement | null)[]) =>
+      h("section", { class: "status-section" }, h("h2", { class: "status-h" }, title), ...body);
+    // Planned work rarely changes today's trip, so a long list folds after a few lines.
+    const plannedSection = (groups: LineStatus[][]) => {
+      const folded = !plannedOpen && groups.length > PLANNED_SHOWN + 1;
+      const rows = h(
+        "div",
+        { class: "line-rows" },
+        (folded ? groups.slice(0, PLANNED_SHOWN) : groups).map((g) => lineRow(g, toggle)),
+      );
+      const rest = groups.slice(PLANNED_SHOWN);
+      return section(
+        "Planned work",
+        rows,
+        folded
+          ? h(
+              "button",
+              {
+                type: "button",
+                class: "status-more",
+                onclick: () => {
+                  haptic();
+                  plannedOpen = true;
+                  draw();
+                },
+              },
+              h(
+                "span",
+                { class: "status-more-bullets", "aria-hidden": "true" },
+                rest.flat().slice(0, 8).map((l) => bullet(l.route, "sm")),
+              ),
+              `${rest.flat().length} more with planned work`,
+            )
+          : null,
+      );
+    };
+    const chips = (ls: LineStatus[]) =>
+      h(
+        "div",
+        { class: "line-group" },
+        ls.map((l) => lineChip(l, toggle)),
+      );
+    const scope = h(
+      "div",
+      { class: "status-scope", role: "group", "aria-label": "Which lines" },
+      h(
+        "button",
+        {
+          type: "button",
+          class: `chip${showAll ? "" : " is-on"}${finding ? " is-busy" : ""}`,
+          "aria-pressed": String(!showAll),
+          onclick: () => {
+            haptic();
+            showAll = false;
+            void findMe(); // look again, even with an answer: you may have moved
+          },
+        },
+        finding ? h("span", { class: "spinner spinner-sm", "aria-hidden": "true" }) : "📍",
+        " Near me",
+      ),
+      h(
+        "button",
+        {
+          type: "button",
+          class: `chip${showAll ? " is-on" : ""}`,
+          "aria-pressed": String(showAll),
+          onclick: () => {
+            haptic();
+            showAll = true;
+            draw();
+          },
+        },
+        "All subway lines",
+      ),
+    );
+    const where = near
+      ? `Near ${near.place ?? "you"}${near.picked ? " (picked)" : ""}`
+      : finding
+        ? "Finding the lines near you…"
+        : "Every subway line";
+    const updated = fresh ? `updated ${agoLabel(data.feed_timestamp)}` : "refreshing…";
+    const parts: (HTMLElement | null)[] = [
+      h(
+        "header",
+        { class: "view-head" },
+        h("h1", {}, "Line status"),
+        h("p", { class: "muted small" }, `${where} · ${updated}`),
+      ),
+      scope,
+      !showAll && note ? h("div", { class: "status-note", role: "status" }, h("p", {}, "📍 ", note), picker()) : null,
+      failed && data
+        ? h("p", { class: "status-note" }, "Showing the last update: can't reach the server right now.")
+        : null,
+      overview(lines, near ? "every line near you" : "every line"),
+      trouble.length
+        ? section(
+            "Needs attention",
+            h(
+              "div",
+              { class: "line-rows" },
+              groupTrouble(trouble).map((g) => lineRow(g, toggle)),
+            ),
+          )
+        : null,
+      planned.length ? plannedSection(groupTrouble(planned)) : null,
+      goodRail.length
+        ? section(
+            "LIRR",
+            h(
+              "div",
+              { class: "line-rows" },
+              goodRail.map((l) => lirrRow(l, toggle)),
+            ),
+          )
+        : null,
+      good.size > goodRail.length
+        ? section(
+            "Good service",
+            h(
+              "div",
+              { class: "line-grid" },
+              GROUPS.map((group) => {
+                const ok = group.map((r) => good.get(r)).filter((l): l is LineStatus => !!l);
+                return ok.length ? chips(ok) : null;
+              }),
+              goodBuses.length ? chips(goodBuses) : null,
+            ),
+          )
+        : null,
+      near && !showAll && !note
+        ? h(
+            "button",
+            {
+              type: "button",
+              class: "status-change",
+              onclick: () => ((note = "Type a station, town or address:"), draw()),
+            },
+            "Not where you are? Pick a place",
+          )
+        : null,
+    ];
+    root.append(...parts.filter((p): p is HTMLElement => p !== null));
+    root
+      .querySelectorAll<HTMLElement>(".line")
+      .forEach((el, i) => el.style.setProperty("--i", String(Math.min(i, 20))));
+    if (selected) {
+      // Reopen what was open, as the line's row now groups it (or undefined: it closes).
+      const btn = root.querySelector<HTMLElement>(`.line[data-route="${CSS.escape(selected)}"]`) ?? undefined;
+      const routes = (btn?.dataset.routes ?? selected).split(" ");
+      const again = data.lines.filter((l) => routes.includes(l.route));
+      showDetail(btn ? again : undefined, btn);
+    }
+  };
+
+  draw(); // at once: last time's status and lines, or a spinner on the very first visit
+  const stale = !nearbyCache || (!nearbyCache.picked && Date.now() - nearbyCache.at > NEARBY_MS);
+  if (!showAll && stale) void findMe(); // in the background: the status doesn't wait for GPS
+  if (nearbyCache?.lirr.length) setRoutes((await localPlanner().catch(() => null))?.data.routes ?? {});
+  await fetchStatus();
 }

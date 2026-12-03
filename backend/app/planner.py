@@ -41,6 +41,7 @@ from __future__ import annotations
 import heapq
 import itertools
 import math
+import time
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -50,6 +51,10 @@ from app.mta.alerts import Alert, InformedEntity, Severity
 from app.mta.static import Direction, StaticData
 
 TRANSFER_PENALTY_S = 120  # changing trains: stairs, crowds, and riders prefer fewer changes
+FEW_TRANSFERS_PENALTY_S = 900  # for the "fewest changes" search: a change must save 15 min
+MAX_OPTIONS = 6
+MAX_SEARCHES = 16  # Dijkstra runs per request for alternatives (a few ms each in the city)
+MAX_EXCLUDED = 2  # alternatives leave out up to this many of the lines found so far
 DELAY_PENALTY_S = 300  # a line with reported delays probably runs slower than scheduled
 MAX_WAIT_S = 15 * 60
 RAIL_MAX_WAIT_S = 30 * 60  # LIRR trains can be an hour apart; riders check the timetable
@@ -272,6 +277,7 @@ class Planner:
         delayed: Iterable[tuple[str, Direction]] = (),
         exclude: Iterable[str] = (),
         bus: bool = True,
+        transfer_penalty: int = TRANSFER_PENALTY_S,
     ) -> Itinerary:
         # To a place: each nearby station ends the trip with a walk of `finish[station]`.
         finish: dict[str, int] = {}
@@ -340,7 +346,7 @@ class Planner:
                     if wait is None:
                         continue
                     extra = (
-                        (TRANSFER_PENALTY_S if ridden else 0)
+                        (transfer_penalty if ridden else 0)
                         + (DELAY_PENALTY_S if (route, direction) in slow else 0)
                         + (BUS_BOARD_PENALTY_S if route in self.bus_routes else 0)
                     )
@@ -363,33 +369,91 @@ class Planner:
         *,
         blocked: BlockedFn | None = None,
         delayed: Iterable[tuple[str, Direction]] = (),
-        limit: int = 3,
+        limit: int = MAX_OPTIONS,
+        budget_s: float | None = None,
     ) -> list[Itinerary]:
-        """The fastest trip plus alternatives that avoid one of its lines, fastest first.
-        When the fastest takes a bus, a trains-only trip is tried too (some riders would
-        rather not, and trains don't sit in traffic)."""
+        """Every reasonable way to go, fastest first: not just the fastest trip and one
+        variation of it.
+
+        Alternatives come from a breadth-first search over *which lines to leave out*:
+        plan once, then again without each line that trip used, then without each pair
+        (the first trip's line plus a line the second one used), and so on, up to
+        MAX_SEARCHES plans. Each plan is still an exact fastest-path search, so every
+        option is the best trip under its constraint. Removing lines (rather than single
+        stations or edges, as Yen's k-shortest-paths would) gives alternatives a rider
+        sees as different, not the same trip with one more stop.
+
+        Two more searches look for what the fastest trip trades away: one where a change
+        of train costs 15 minutes (the fewest changes), and, if the fastest takes a bus,
+        trains only (trains don't sit in traffic).
+
+        Trips that get on and off at the same stations (the 4, 5 or 6 from Union Sq to
+        Grand Central) are one *shape*: the best of each shape is shown first, and a second
+        train for the same shape only fills a slot nothing else needs. `budget_s` stops
+        looking for alternatives after that long (long trips with buses take ~80 ms a plan).
+        """
         delayed = list(delayed)
+        deadline = None if budget_s is None else time.perf_counter() + budget_s
+
+        def out_of_time() -> bool:
+            return deadline is not None and time.perf_counter() > deadline
+
+        def attempt(**extra: object) -> Itinerary | None:
+            try:
+                it = self.plan(origin, destination, when, blocked=blocked, delayed=delayed, **extra)  # type: ignore[arg-type]
+            except PlanError:
+                return None
+            # A trip that rides one line twice in a row went out and back: not a real option.
+            return it if it.rides and not any(a == b for a, b in itertools.pairwise(it.signature)) else None
+
         best = self.plan(origin, destination, when, blocked=blocked, delayed=delayed)
         if not best.rides:  # both ends near the same station: the fastest "trip" is a walk
             minutes = max(1, round(best.total_s / 60))
             raise PlanError(f"It's about a {minutes} min walk, faster than taking a train or bus")
         found = {best.signature: best}
-        tries: list[dict[str, object]] = [{"exclude": {route}} for route in dict.fromkeys(best.signature)]
-        if any(r.route in self.bus_routes for r in best.rides):
-            tries.append({"bus": False})
-        for extra in tries:
-            try:
-                alt = self.plan(origin, destination, when, blocked=blocked, delayed=delayed, **extra)  # type: ignore[arg-type]
-            except PlanError:
+        searches = 1
+        frontier: list[tuple[frozenset[str], Itinerary]] = [(frozenset(), best)]
+        seen: set[frozenset[str]] = {frozenset()}
+        while frontier and searches < MAX_SEARCHES and not out_of_time():
+            left_out, trip = frontier.pop(0)
+            for route in dict.fromkeys(trip.signature):
+                child = left_out | {route}
+                if len(child) > MAX_EXCLUDED or child in seen or searches >= MAX_SEARCHES or out_of_time():
+                    continue
+                seen.add(child)
+                searches += 1
+                alt = attempt(exclude=child)
+                if alt:
+                    found.setdefault(alt.signature, alt)
+                    frontier.append((child, alt))
+        for extra in ({"transfer_penalty": FEW_TRANSFERS_PENALTY_S}, {"bus": False}):
+            if "bus" in extra and not any(r.route in self.bus_routes for r in best.rides):
                 continue
-            if alt.rides and not any(a == b for a, b in itertools.pairwise(alt.signature)):  # no U-turns on one line
+            alt = attempt(**extra)
+            if alt:
                 found.setdefault(alt.signature, alt)
-        # Alternatives much slower than the best trip aren't worth showing.
-        cutoff = best.total_s * 1.5 + 300
-        ranked = sorted(
-            (it for it in found.values() if it.total_s <= cutoff), key=lambda it: (it.total_s, it.transfers)
-        )
-        return ranked[:limit]
+        # Close to the best trip: shown. Up to about twice as long: only as a different way
+        # to go (another shape) or one with fewer changes, after the close ones.
+        near = best.total_s * 1.5 + 300
+        far = best.total_s * 2 + 600
+        ranked = sorted((it for it in found.values() if it.total_s <= far), key=lambda it: (it.total_s, it.transfers))
+        close = [it for it in ranked if it.total_s <= near]
+        firsts: dict[tuple[tuple[str, str], ...], Itinerary] = {}
+        for it in close:
+            firsts.setdefault(self.shape(it), it)
+        picked = list(firsts.values())[:limit]
+        picked += [it for it in close if it not in picked][: limit - len(picked)]
+        for it in ranked:
+            if len(picked) >= limit:
+                break
+            if it not in picked and (self.shape(it) not in firsts or it.transfers < best.transfers):
+                firsts.setdefault(self.shape(it), it)
+                picked.append(it)
+        return sorted(picked, key=lambda it: (it.total_s, it.transfers))
+
+    def shape(self, it: Itinerary) -> tuple[tuple[str, str], ...]:
+        """Where each ride gets on and off, by station name (a complex counts once)."""
+        return tuple((self.static.station_name(r.stops[0]), self.static.station_name(r.stops[-1])) for r in it.rides)
 
     def terminal(self, route: str, direction: Direction, station: str) -> str | None:
         """The last stop of the longest pattern through `station` in that direction."""

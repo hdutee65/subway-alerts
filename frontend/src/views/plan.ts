@@ -20,7 +20,7 @@ import { localPlanner, localStations } from "../offline/data";
 import { PlanError, bearing, distanceM } from "../offline/planner";
 import { loading, problem } from "./common";
 import { compassPoint, distanceLabel, walkGuide } from "./compass";
-import { type SavedPlace, addRecent, savedPlaces, setFavorite } from "../saved-places";
+import { type RecentTrip, type SavedPlace, addRecent, addTrip, savedPlaces, setFavorite } from "../saved-places";
 import { matchStations, suggestions } from "./suggest";
 import { busBoards, liveBoards, liveIcon, stationBoard, stationBoards } from "./departures";
 import { departureChoices, startGo } from "./go";
@@ -252,8 +252,8 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
   let target: HTMLInputElement | null = null; // the box a chip fills; the last one focused
   for (const input of [from, to]) input.addEventListener("focus", () => (target = input));
   const quick = h("div", { class: "quick-places", role: "group", "aria-label": "Saved and recent places" });
-  const fill = (place: SavedPlace) => {
-    const input = target ?? to; // most taps pick where you're going; From can stay "my location"
+  /** Put a saved place in a box, as if it had been picked from the suggestions. */
+  const setEnd = (input: HTMLInputElement, place: SavedPlace) => {
     const box = input === from ? fromSuggest : toSuggest;
     const label = place.station ? labelOf.get(place.station) : undefined;
     input.value = label ?? place.name;
@@ -263,10 +263,59 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
         : null,
     );
     if (input === from) here = null;
+  };
+  const fill = (place: SavedPlace) => {
+    const input = target ?? to; // most taps pick where you're going; From can stay "my location"
+    setEnd(input, place);
     haptic();
     if (to.value.trim())
       form.requestSubmit(); // an empty From means "from here"
     else to.focus();
+  };
+  // Recent trips: the whole trip again in one tap, with the lines it took last time.
+  const tripsBox = h("section", { class: "recent-trips", hidden: true, "aria-label": "Recent trips" });
+  const replay = (trip: RecentTrip) => {
+    haptic();
+    if (trip.from) setEnd(from, trip.from);
+    else {
+      from.value = ""; // an empty From means "from here", found again now
+      fromSuggest.setPlace(null);
+      here = null;
+    }
+    setEnd(to, trip.to);
+    form.requestSubmit();
+  };
+  const drawTrips = () => {
+    const short = (name: string) => name.replace(/ \(.*\)$/, "");
+    const trips = savedPlaces().trips;
+    tripsBox.replaceChildren(
+      h("h2", { class: "recent-trips-h" }, "Recent trips"),
+      ...trips.map((t, i) =>
+        h(
+          "button",
+          {
+            type: "button",
+            class: "recent-trip",
+            style: `--i:${i}`,
+            "aria-label": `${t.from ? short(t.from.name) : "My location"} to ${short(t.to.name)}, about ${t.minutes} minutes`,
+            onclick: () => replay(t),
+          },
+          h(
+            "span",
+            { class: "recent-trip-ends" },
+            h("span", { class: "recent-trip-from" }, t.from ? short(t.from.name) : "📍 My location"),
+            h("span", { class: "recent-trip-to" }, short(t.to.name)),
+          ),
+          h(
+            "span",
+            { class: "recent-trip-lines", "aria-hidden": "true" },
+            t.lines.slice(0, 4).map((r) => bullet(r, "sm")),
+          ),
+          h("span", { class: "recent-trip-min", "aria-hidden": "true" }, `${t.minutes}`, h("small", {}, "min")),
+        ),
+      ),
+    );
+    tripsBox.hidden = trips.length === 0;
   };
   const drawQuick = () => {
     const { home, work, recent } = savedPlaces();
@@ -502,9 +551,11 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
     form.hidden = on;
     summary.hidden = !on;
     nearBox.hidden = on;
+    tripsBox.hidden = on || savedPlaces().trips.length === 0;
   };
   clear(formBox);
-  formBox.append(summary, form, near);
+  formBox.append(summary, form, near, tripsBox);
+  drawTrips();
 
   let latest = 0; // only the newest search may draw results (a remembered trip can still be loading)
   /**
@@ -543,7 +594,13 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
       const fromPlace = keep(origin, plan.from_name);
       const toPlace = keep(toId, plan.to_name);
       for (const place of [fromPlace, toPlace]) if (place) addRecent(place);
+      const best = plan.options[0];
+      if (toPlace && best) {
+        const lines = best.steps.flatMap((step) => (step.kind === "ride" && step.route ? [step.route] : []));
+        addTrip({ from: fromPlace, to: toPlace, lines: [...new Set(lines)], minutes: best.total_minutes });
+      }
       drawQuick();
+      drawTrips();
       lastTrip = [origin, toId];
       const short = (name: string) => name.replace(/ \(.*\)$/, "");
       summaryText.replaceChildren(
@@ -803,6 +860,7 @@ function planView(plan: PlanResponse, origin: TripEnd, destination: TripEnd): HT
   const list = h("div", { class: "routes", role: "group", "aria-label": "Route options" });
   const tags = optionTags(plan.options);
   const now = Date.now() / 1000;
+  const fastest = Math.min(...plan.options.map((o) => o.total_minutes));
 
   // Each option is a card: the summary always shows, the steps open under it.
   const cards = plan.options.map((option, i) => {
@@ -825,7 +883,15 @@ function planView(plan: PlanResponse, origin: TripEnd, destination: TripEnd): HT
           tags[i] ? h("span", { class: `option-tag${i ? "" : " tag-best"}` }, tags[i]) : null,
           boardingLine(plan, option, now),
         ),
-        h("span", { class: "route-time" }, h("strong", {}, String(option.total_minutes)), h("small", {}, "min")),
+        h(
+          "span",
+          { class: "route-time" },
+          h("strong", {}, String(option.total_minutes)),
+          h("small", {}, "min"),
+          option.total_minutes > fastest
+            ? h("span", { class: "route-extra" }, `+${option.total_minutes - fastest}`)
+            : null,
+        ),
       ),
       tripBar(option),
       h(
@@ -902,6 +968,7 @@ function planView(plan: PlanResponse, origin: TripEnd, destination: TripEnd): HT
         h("span", { class: "muted" }, " · tap one for the steps"),
       ),
     );
+  if (cards.length > 2) box.append(sortBar(cards, list));
   box.append(list);
   if (cards.length === 1) show(0);
   // Count down to each first train while the options are on screen, like the step list.
@@ -914,6 +981,57 @@ function planView(plan: PlanResponse, origin: TripEnd, destination: TripEnd): HT
       el.textContent = boardingText(Number(el.dataset.at), at);
   }, 15_000);
   return box;
+}
+
+type SortKey = "fastest" | "changes" | "walking";
+const SORTS: [SortKey, string, (o: PlanOption) => number][] = [
+  ["fastest", "Fastest", (o) => o.total_minutes],
+  ["changes", "Fewest changes", (o) => o.transfers],
+  ["walking", "Least walking", (o) => walkMinutes(o)],
+];
+
+/** Re-order the options by what matters to you right now; ties go to the faster trip. */
+export function sortOptions<T extends { option: PlanOption }>(cards: T[], key: SortKey): T[] {
+  const score = SORTS.find(([k]) => k === key)?.[2] ?? ((o: PlanOption) => o.total_minutes);
+  return [...cards].sort(
+    (a, b) => score(a.option) - score(b.option) || a.option.total_minutes - b.option.total_minutes,
+  );
+}
+
+function sortBar(cards: { card: HTMLElement; option: PlanOption }[], list: HTMLElement): HTMLElement {
+  const bar = h("div", { class: "route-sort", role: "group", "aria-label": "Sort the ways to go" });
+  const pick = (key: SortKey) => {
+    haptic();
+    for (const b of bar.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.key === key));
+    // Slide the cards to their new places (FLIP): measure, move, then animate from the old spot.
+    const before = new Map(cards.map((c) => [c.card, c.card.getBoundingClientRect().top]));
+    list.classList.add("is-sorted");
+    list.append(...sortOptions(cards, key).map((c) => c.card));
+    for (const { card } of cards) {
+      const dy = (before.get(card) ?? 0) - card.getBoundingClientRect().top;
+      if (!dy || matchMedia("(prefers-reduced-motion: reduce)").matches) continue;
+      card.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], {
+        duration: 380,
+        easing: "cubic-bezier(0.2, 0.8, 0.2, 1)",
+      });
+    }
+  };
+  bar.append(
+    ...SORTS.map(([key, label]) =>
+      h(
+        "button",
+        {
+          type: "button",
+          class: "chip",
+          "data-key": key,
+          "aria-pressed": String(key === "fastest"),
+          onclick: () => pick(key),
+        },
+        label,
+      ),
+    ),
+  );
+  return bar;
 }
 
 function boardingText(at: number, now: number): string {

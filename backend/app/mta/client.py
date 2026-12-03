@@ -22,6 +22,7 @@ log = logging.getLogger(__name__)
 BASE = "https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/"
 ALERTS_URL = BASE + "camsys%2Fsubway-alerts.json"
 BUS_ALERTS_URL = BASE + "camsys%2Fbus-alerts.json"  # same format, routes like "B44" or "B44+"
+LIRR_ALERTS_URL = BASE + "camsys%2Flirr-alerts.json"  # same format, the LIRR's own route ids ("1".."12")
 OUTAGES_URL = BASE + "nyct%2Fnyct_ene.json"
 EQUIPMENT_URL = BASE + "nyct%2Fnyct_ene_equipments.json"
 OUTAGES_TTL_S = 300  # the MTA updates outages every few minutes
@@ -88,6 +89,11 @@ class MtaClient:
     async def bus_alerts(self) -> tuple[int, list[Alert]]:
         """MTA bus service alerts (detours, delays, skipped stops), in the subway feed's format."""
         result: tuple[int, list[Alert]] = await self._cached("bus-alerts", BUS_ALERTS_URL, parse_alerts)
+        return result
+
+    async def lirr_alerts(self) -> tuple[int, list[Alert]]:
+        """LIRR service alerts, in the subway feed's format. Route ids are the LIRR's own, without our "LI" prefix."""
+        result: tuple[int, list[Alert]] = await self._cached("lirr-alerts", LIRR_ALERTS_URL, parse_alerts)
         return result
 
     async def elevators(self) -> Elevators:

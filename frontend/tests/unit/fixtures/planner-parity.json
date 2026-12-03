@@ -6,7 +6,8 @@
   "label": "weekday-rush",
   "totals": [
    795,
-   870
+   870,
+   990
   ],
   "best_transfers": 0
  },
@@ -17,7 +18,8 @@
   "label": "weekday-rush",
   "totals": [
    1305,
-   1462
+   1462,
+   1500
   ],
   "best_transfers": 1
  },
@@ -28,7 +30,8 @@
   "label": "weekday-rush",
   "totals": [
    480,
-   510
+   510,
+   1125
   ],
   "best_transfers": 0
  },
@@ -39,7 +42,8 @@
   "label": "weekday-rush",
   "totals": [
    4200,
-   4350
+   4350,
+   4485
   ],
   "best_transfers": 1
  },
@@ -50,7 +54,8 @@
   "label": "weekday-rush",
   "totals": [
    6652,
-   6742
+   6742,
+   6937
   ],
   "best_transfers": 1
  },
@@ -82,7 +87,8 @@
   "label": "weekday-rush",
   "totals": [
    3992,
-   4055
+   4055,
+   4157
   ],
   "best_transfers": 1
  },
@@ -93,7 +99,8 @@
   "label": "weekday-rush",
   "totals": [
    1200,
-   1320
+   1320,
+   1530
   ],
   "best_transfers": 0
  },
@@ -105,7 +112,11 @@
   "label": "weekday-rush",
   "totals": [
    1432,
-   1589
+   1589,
+   1627,
+   2564,
+   2714,
+   2892
   ],
   "best_transfers": 1
  },
@@ -117,7 +128,10 @@
   "label": "weekday-rush",
   "totals": [
    1611,
-   1611
+   1611,
+   1618,
+   1626,
+   1907
   ],
   "best_transfers": 1
  },
@@ -130,7 +144,8 @@
   "label": "weekday-rush",
   "totals": [
    1780,
-   1904
+   1904,
+   1909
   ],
   "best_transfers": 0
  },
@@ -144,7 +159,10 @@
   "totals": [
    4851,
    5046,
-   5391
+   5167,
+   5391,
+   5582,
+   5657
   ],
   "best_transfers": 2
  },
@@ -155,7 +173,8 @@
   "label": "saturday-noon",
   "totals": [
    960,
-   1050
+   1050,
+   1080
   ],
   "best_transfers": 0
  },
@@ -166,7 +185,8 @@
   "label": "saturday-noon",
   "totals": [
    1500,
-   1560
+   1560,
+   1620
   ],
   "best_transfers": 1
  },
@@ -177,7 +197,8 @@
   "label": "saturday-noon",
   "totals": [
    720,
-   720
+   720,
+   1320
   ],
   "best_transfers": 0
  },
@@ -188,7 +209,8 @@
   "label": "saturday-noon",
   "totals": [
    4440,
-   4590
+   4590,
+   4800
   ],
   "best_transfers": 1
  },
@@ -199,7 +221,8 @@
   "label": "saturday-noon",
   "totals": [
    6810,
-   6840
+   6840,
+   7170
   ],
   "best_transfers": 1
  },
@@ -232,7 +255,10 @@
   "totals": [
    3613,
    3647,
-   4033
+   3737,
+   4033,
+   4067,
+   5563
   ],
   "best_transfers": 1
  },
@@ -243,7 +269,8 @@
   "label": "saturday-noon",
   "totals": [
    1170,
-   1500
+   1500,
+   1740
   ],
   "best_transfers": 0
  },
@@ -255,7 +282,11 @@
   "label": "saturday-noon",
   "totals": [
    1627,
-   1687
+   1687,
+   1747,
+   2947,
+   3035,
+   3245
   ],
   "best_transfers": 1
  },
@@ -268,7 +299,10 @@
   "totals": [
    1761,
    1776,
-   1791
+   1791,
+   1806,
+   1911,
+   2117
   ],
   "best_transfers": 1
  },
@@ -281,7 +315,8 @@
   "label": "saturday-noon",
   "totals": [
    1795,
-   2017
+   2017,
+   2045
   ],
   "best_transfers": 0
  },
@@ -295,7 +330,10 @@
   "totals": [
    5316,
    5436,
-   5807
+   5542,
+   5807,
+   6317,
+   6516
   ],
   "best_transfers": 2
  },
@@ -306,7 +344,8 @@
   "label": "weekday-2am",
   "totals": [
    960,
-   1290
+   1290,
+   2280
   ],
   "best_transfers": 0
  },
@@ -317,7 +356,8 @@
   "label": "weekday-2am",
   "totals": [
    1980,
-   2460
+   2460,
+   3060
   ],
   "best_transfers": 1
  },
@@ -328,7 +368,8 @@
   "label": "weekday-2am",
   "totals": [
    960,
-   960
+   960,
+   2160
   ],
   "best_transfers": 0
  },
@@ -339,7 +380,8 @@
   "label": "weekday-2am",
   "totals": [
    5100,
-   5250
+   5250,
+   5640
   ],
   "best_transfers": 1
  },
@@ -350,7 +392,8 @@
   "label": "weekday-2am",
   "totals": [
    7440,
-   7530
+   7530,
+   7770
   ],
   "best_transfers": 1
  },
@@ -360,7 +403,9 @@
   "when": "2026-12-01T02:00:00-05:00",
   "label": "weekday-2am",
   "totals": [
-   780
+   780,
+   1920,
+   1920
   ],
   "best_transfers": 0
  },
@@ -381,7 +426,8 @@
   "label": "weekday-2am",
   "totals": [
    4217,
-   4603
+   4603,
+   5267
   ],
   "best_transfers": 1
  },
@@ -392,7 +438,8 @@
   "label": "weekday-2am",
   "totals": [
    3120,
-   3330
+   3330,
+   3400
   ],
   "best_transfers": 0
  },
@@ -404,7 +451,11 @@
   "label": "weekday-2am",
   "totals": [
    2107,
-   2587
+   2587,
+   3187,
+   3605,
+   3635,
+   3834
   ],
   "best_transfers": 1
  },
@@ -417,7 +468,8 @@
   "totals": [
    2121,
    2121,
-   2357
+   2357,
+   2661
   ],
   "best_transfers": 1
  },
@@ -430,7 +482,8 @@
   "label": "weekday-2am",
   "totals": [
    2155,
-   2257
+   2257,
+   2285
   ],
   "best_transfers": 0
  },
@@ -443,7 +496,8 @@
   "label": "weekday-2am",
   "totals": [
    10428,
-   10937
+   10937,
+   11517
   ],
   "best_transfers": 0
  }
