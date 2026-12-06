@@ -12,8 +12,8 @@ const PUSH_TEXT: Record<PushStatus, string> = {
 };
 
 export async function renderSettings(root: HTMLElement, signal: AbortSignal): Promise<void> {
-  const pushBox = h("section", { class: "card" });
-  const historyBox = h("section", { class: "card" });
+  const pushBox = h("section", { class: "card settings-card", style: `--icon: "🔔"` });
+  const historyBox = h("section", { class: "card settings-card", style: `--icon: "🕘"` });
   const statsLine = h("p", { class: "muted small" });
 
   const drawPush = async (status?: PushStatus) => {
@@ -156,7 +156,7 @@ export async function renderSettings(root: HTMLElement, signal: AbortSignal): Pr
     historyBox,
     h(
       "section",
-      { class: "card" },
+      { class: "card settings-card", style: `--icon: "🔒"` },
       h("h2", {}, "Privacy"),
       h(
         "p",
@@ -206,7 +206,7 @@ export async function renderSettings(root: HTMLElement, signal: AbortSignal): Pr
     ),
     h(
       "section",
-      { class: "card" },
+      { class: "card settings-card", style: `--icon: "🚇"` },
       h("h2", {}, "About"),
       h(
         "p",

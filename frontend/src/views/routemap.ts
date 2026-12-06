@@ -8,6 +8,7 @@
 // offline. Motion is skipped for people who ask their phone for less of it.
 
 import type { FilterSpecification } from "maplibre-gl";
+import { locationAllowed } from "../locate";
 import { type LiveTrain, type PlanOption, type TripEnd, api } from "../api";
 import { bullet, routeColor } from "../bullets";
 import { h } from "../dom";
@@ -1309,10 +1310,7 @@ export async function openExploreMap(onGo: GoHere): Promise<void> {
       });
       m.flyTo({ center: MIDTOWN, zoom: 15.3, pitch: 58, bearing: -28, duration: still ? 0 : 2600, essential: true });
       // Already allowed to know where you are: start there instead of Midtown.
-      void navigator.permissions
-        ?.query({ name: "geolocation" })
-        .then((p) => p.state === "granted" && m.once("moveend", () => locate.trigger()))
-        .catch(() => undefined);
+      void locationAllowed().then((ok) => ok && m.once("moveend", () => locate.trigger()));
     });
   } catch {
     status.textContent = "The map needs a connection.";

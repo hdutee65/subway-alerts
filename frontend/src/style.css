@@ -4064,3 +4064,34 @@ body:has(.go-pill:not([hidden])) #view {
     animation: none;
   }
 }
+
+/* ===== Settings ========================================================================== */
+.settings-card {
+  border-radius: 20px;
+  padding: 16px;
+}
+.settings-card > h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 10px;
+  font-size: 1.05rem;
+}
+.settings-card > h2::before {
+  content: var(--icon, "•");
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 10px;
+  font-size: 1rem;
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg));
+}
+.settings-card > p:not(.muted) {
+  font-size: 0.95rem;
+  line-height: 1.45;
+}
+.settings-card .btn {
+  border-radius: 999px;
+}

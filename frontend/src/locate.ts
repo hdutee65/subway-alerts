@@ -104,3 +104,72 @@ export async function locationBlocked(): Promise<boolean> {
 export async function locationAllowed(): Promise<boolean> {
   return (await permission()) === "granted";
 }
+
+/**
+ * Inside the app, send the web location API to the native plugin too, so code we don't
+ * own (the map's "find me" button) also skips the web view's "localhost" question.
+ * Call once at startup. Does nothing on the website.
+ */
+export function useNativeLocation(): void {
+  if (!native || !navigator.geolocation) return;
+  type Fail = (e: GeolocationPositionError) => void;
+  const failure = (message: string): GeolocationPositionError => {
+    const denied = message === DENIED;
+    return {
+      code: denied ? 1 : 2,
+      message,
+      PERMISSION_DENIED: 1,
+      POSITION_UNAVAILABLE: 2,
+      TIMEOUT: 3,
+    } as GeolocationPositionError;
+  };
+  const position = (p: Point): GeolocationPosition =>
+    ({
+      coords: {
+        latitude: p.lat,
+        longitude: p.lon,
+        accuracy: 20,
+        altitude: null,
+        altitudeAccuracy: null,
+        heading: null,
+        speed: null,
+      },
+      timestamp: Date.now(),
+    }) as GeolocationPosition;
+  const stops = new Map<number, () => void>();
+  let next = 1;
+  const geo = navigator.geolocation;
+  Object.defineProperty(geo, "getCurrentPosition", {
+    configurable: true,
+    value: (ok: PositionCallback, fail?: Fail, options?: PositionOptions) => {
+      locate(options?.timeout ?? 15000, options?.enableHighAccuracy ?? true)
+        .then((p) => ok(position(p)))
+        .catch((err: Error) => fail?.(failure(err.message)));
+    },
+  });
+  Object.defineProperty(geo, "watchPosition", {
+    configurable: true,
+    value: (ok: PositionCallback, fail?: Fail, options?: PositionOptions) => {
+      const id = next++;
+      // Ask (or learn it's denied) first, the way the web API reports a refusal.
+      locate(options?.timeout ?? 15000, false)
+        .then((p) => {
+          ok(position(p));
+          if (!stops.has(id))
+            stops.set(
+              id,
+              watchLocation((q) => ok(position(q)), options?.maximumAge ?? 5000),
+            );
+        })
+        .catch((err: Error) => fail?.(failure(err.message)));
+      return id;
+    },
+  });
+  Object.defineProperty(geo, "clearWatch", {
+    configurable: true,
+    value: (id: number) => {
+      stops.get(id)?.();
+      stops.set(id, () => undefined); // a watch cleared before it started stays cleared
+    },
+  });
+}
