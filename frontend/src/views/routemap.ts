@@ -9,7 +9,8 @@
 
 import { isDark } from "../theme";
 import type { FilterSpecification } from "maplibre-gl";
-import { locationAllowed } from "../locate";
+import { locate, locationAllowed } from "../locate";
+import { openStreetView, streetViewReady } from "../streetview";
 import { type LineStatus, type LiveTrain, type PlanOption, type TripEnd, api } from "../api";
 import { bullet, routeColor, routeName } from "../bullets";
 import { h } from "../dom";
@@ -799,6 +800,107 @@ export const PLACE_KINDS: Record<string, readonly string[]> = {
   "🚉 Stations": ["railway", "ferry_terminal"],
 };
 
+// Real photos of the ground, under the streets and labels: Esri World Imagery, free to use
+// with attribution for non-commercial apps like this one. On by default, remembered on this phone.
+const AERIAL_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+const PHOTO_KEY = "map-photo";
+export const photoMapOn = (): boolean => localStorage.getItem(PHOTO_KEY) !== "0";
+
+function addAerial(m: MapInstance, dark: boolean, before: string | undefined): void {
+  m.addSource("aerial", {
+    type: "raster",
+    tiles: [AERIAL_URL],
+    tileSize: 256,
+    maxzoom: 19,
+    attribution: "Imagery: Esri, Maxar, Earthstar Geographics",
+  });
+  m.addLayer(
+    {
+      id: "aerial",
+      type: "raster",
+      source: "aerial",
+      layout: { visibility: "visible" },
+      paint: {
+        // At night the photo dims and cools a little, so it sits with the dark map.
+        "raster-brightness-max": dark ? 0.72 : 1,
+        "raster-saturation": dark ? -0.15 : 0.05,
+        "raster-contrast": 0.08,
+        "raster-fade-duration": 200,
+      },
+    },
+    before,
+  );
+  setPhotoMap(m, photoMapOn());
+  m.addControl(photoToggle(m), "top-right");
+}
+
+/** Photos on or off: the drawn map's streets thin out over a photo, buildings turn glassy. */
+function setPhotoMap(m: MapInstance, on: boolean): void {
+  if (!m.getLayer("aerial")) return;
+  m.setLayoutProperty("aerial", "visibility", on ? "visible" : "none");
+  for (const l of m.getStyle().layers) {
+    if (l.type === "line" && /^(highway|road|bridge|tunnel)/.test(l.id))
+      m.setPaintProperty(l.id, "line-opacity", on ? 0.45 : 1);
+  }
+  if (m.getLayer("building-3d")) m.setPaintProperty("building-3d", "fill-extrusion-opacity", on ? 0.8 : 0.96);
+}
+
+/**
+ * Street View of where you are (or, without location, the middle of the map), facing the
+ * way the map is turned. Only shown when the app was built with a Google key.
+ */
+function streetViewControl(m: MapInstance): { onAdd(): HTMLElement; onRemove(): void } {
+  const btn = h("button", {
+    type: "button",
+    class: "map-sv-btn",
+    "aria-label": "Street View of where you are",
+    title: "Street View of where you are",
+  }) as HTMLButtonElement;
+  btn.innerHTML =
+    '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.2"/><path d="M9 21v-6H7.5v-4a2 2 0 0 1 2-2h5a2 2 0 0 1 2 2v4H15v6"/></svg>';
+  btn.addEventListener("click", () => {
+    void (async () => {
+      const center = m.getCenter();
+      let spot = { lat: center.lat, lon: center.lng };
+      let title = "Street View here";
+      if (await locationAllowed()) {
+        try {
+          spot = await locate(8000, true);
+          title = "Street View where you are";
+        } catch {
+          /* no fix: the middle of the map */
+        }
+      }
+      openStreetView(spot.lat, spot.lon, m.getBearing(), title);
+    })();
+  });
+  const box = h("div", { class: "maplibregl-ctrl maplibregl-ctrl-group" }, btn);
+  return { onAdd: () => box, onRemove: () => box.remove() };
+}
+
+function photoToggle(m: MapInstance): { onAdd(): HTMLElement; onRemove(): void } {
+  const btn = h("button", {
+    type: "button",
+    class: "map-photo-toggle",
+    "aria-pressed": String(photoMapOn()),
+  }) as HTMLButtonElement;
+  const label = () => {
+    const on = photoMapOn();
+    btn.setAttribute("aria-pressed", String(on));
+    btn.setAttribute("aria-label", on ? "Show the drawn map" : "Show photos of the ground");
+    btn.title = btn.getAttribute("aria-label") ?? "";
+    btn.textContent = on ? "Map" : "Photo";
+  };
+  label();
+  btn.addEventListener("click", () => {
+    localStorage.setItem(PHOTO_KEY, photoMapOn() ? "0" : "1");
+    setPhotoMap(m, photoMapOn());
+    label();
+  });
+  const box = h("div", { class: "maplibregl-ctrl maplibregl-ctrl-group" }, btn);
+  return { onAdd: () => box, onRemove: () => box.remove() };
+}
+
 function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere): PlaceControls {
   // Labels stay on top of everything we add, and buildings cover the streets behind them:
   // so add above the last road or rail line (some styles put a few labels, like water
@@ -858,6 +960,9 @@ function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere
     );
   }
 
+  addAerial(m, dark, firstStreet);
+  if (streetViewReady()) m.addControl(streetViewControl(m), "top-right");
+
   // Tilted, the map meets a sky with haze at the horizon instead of ending in a blank band,
   // and buildings are lit from one side so their walls read as walls.
   m.setSky({
@@ -914,7 +1019,7 @@ function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere
             ["coalesce", ["get", "render_height"], 10],
           ],
           "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
-          "fill-extrusion-opacity": 0.96, // solid enough that streets behind don't bleed through
+          "fill-extrusion-opacity": photoMapOn() ? 0.8 : 0.96, // solid enough that streets behind don't bleed through
           "fill-extrusion-vertical-gradient": true,
         },
       },
@@ -1227,7 +1332,7 @@ export async function openRouteMap(
       // hidden behind a tower; they firm up again when it lands.
       if (m.getLayer("building-3d")) {
         m.setPaintProperty("building-3d", "fill-extrusion-opacity-transition", { duration: 600, delay: 0 });
-        m.setPaintProperty("building-3d", "fill-extrusion-opacity", on ? 0.45 : 0.96);
+        m.setPaintProperty("building-3d", "fill-extrusion-opacity", on ? 0.45 : photoMapOn() ? 0.8 : 0.96);
       }
       if (!on) tailSource()?.setData({ type: "FeatureCollection", features: [] });
     };
