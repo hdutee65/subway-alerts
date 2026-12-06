@@ -58,7 +58,8 @@ describe("trip map geometry", () => {
 
   it("names a station you change trains at once", () => {
     const same = structuredClone(option);
-    for (const st of same.steps) for (const s of st.stops) if (s.id === "L03" || s.id === "635") s.name = "14 St-Union Sq";
+    for (const st of same.steps)
+      for (const s of st.stops) if (s.id === "L03" || s.id === "635") s.name = "14 St-Union Sq";
     const names = routeGeometry(same, "L08", "631").stops.features.map((f) => f.properties.name);
     expect(names.filter((n) => n === "14 St-Union Sq")).toHaveLength(1);
   });
@@ -205,5 +206,30 @@ describe("smooth lines for the map and the fly-through", () => {
     expect(headingBetween([-73.99, 40.7], [-73.99, 40.8])).toBeCloseTo(0); // north
     expect(headingBetween([-73.99, 40.7], [-73.89, 40.7])).toBeCloseTo(90); // east
     expect(headingBetween([-73.99, 40.7], [-73.99, 40.6])).toBeCloseTo(180); // south
+  });
+});
+
+describe("subway network lines", () => {
+  it("draws each route stop to stop once, in its color, and leaves the LIRR out", async () => {
+    const { subwayLines } = await import("../../src/views/routemap");
+    const at = (lon: number) => ({ lat: 40.7, lon });
+    const net = subwayLines({
+      routes: { L: { color: "A7A9AC" }, LI1: { color: "#00985F", mode: "lirr" } },
+      stations: { a: at(1), b: at(2), c: at(3) },
+      patterns: {
+        L: [
+          ["a", "b", "c"],
+          ["c", "b", "a"],
+        ],
+        LI1: [["a", "c"]],
+      },
+    });
+    expect(net.features).toHaveLength(1); // the return trip is the same track
+    expect(net.features[0]?.properties).toEqual({ route: "L", color: "#A7A9AC" });
+    expect(net.features[0]?.geometry.coordinates).toEqual([
+      [1, 40.7],
+      [2, 40.7],
+      [3, 40.7],
+    ]);
   });
 });

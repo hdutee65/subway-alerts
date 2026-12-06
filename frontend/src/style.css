@@ -4095,3 +4095,14 @@ body:has(.go-pill:not([hidden])) #view {
 .settings-card .btn {
   border-radius: 999px;
 }
+
+/* Explore: search spans the top; the map's own buttons sit below the filters. */
+.explore-map .explore-top {
+  right: 12px;
+}
+.explore-map .maplibregl-ctrl-top-right {
+  top: calc(env(safe-area-inset-top) + 112px);
+}
+.explore-map .maplibregl-ctrl-top-left {
+  top: calc(env(safe-area-inset-top) + 112px);
+}

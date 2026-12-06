@@ -13,6 +13,7 @@ import { type LiveTrain, type PlanOption, type TripEnd, api } from "../api";
 import { bullet, routeColor } from "../bullets";
 import { h } from "../dom";
 import { clockTime } from "../format";
+import { localPlanner } from "../offline/data";
 
 type Position = [number, number]; // [lon, lat], GeoJSON order
 
@@ -26,6 +27,87 @@ export interface RouteGeometry {
   lines: { type: "FeatureCollection"; features: Feature[] };
   stops: { type: "FeatureCollection"; features: Feature[] };
   bounds: [Position, Position]; // south-west, north-east
+}
+
+/** The parts of the phone's schedule file the network map needs. */
+export interface NetworkData {
+  routes: Record<string, { color: string; mode?: string }>;
+  stations: Record<string, { lat: number; lon: number }>;
+  patterns: Record<string, string[][]>;
+}
+
+/**
+ * The subway as lines in their colors: each route drawn stop to stop along every
+ * pattern it runs, each stretch once (a pattern and its return trip share the track).
+ * Not the real track curves, but the real stations in the real order. LIRR is left out.
+ */
+export function subwayLines(data: NetworkData): { type: "FeatureCollection"; features: Feature[] } {
+  const features: Feature[] = [];
+  for (const [route, info] of Object.entries(data.routes)) {
+    if (info.mode && info.mode !== "subway") continue;
+    const seen = new Set<string>();
+    for (const pattern of data.patterns[route] ?? []) {
+      let run: Position[] = [];
+      const flush = () => {
+        if (run.length > 1)
+          features.push({
+            type: "Feature",
+            properties: { route, color: info.color.startsWith("#") ? info.color : `#${info.color}` },
+            geometry: { type: "LineString", coordinates: run },
+          });
+        run = [];
+      };
+      for (let i = 0; i < pattern.length; i++) {
+        const a = data.stations[pattern[i - 1] ?? ""];
+        const b = data.stations[pattern[i] ?? ""];
+        const key = [pattern[i - 1], pattern[i]].sort().join("|");
+        if (!a || !b || seen.has(key)) {
+          flush();
+          if (b) run = [[b.lon, b.lat]];
+          continue;
+        }
+        seen.add(key);
+        if (!run.length) run.push([a.lon, a.lat]);
+        run.push([b.lon, b.lat]);
+      }
+      flush();
+    }
+  }
+  return { type: "FeatureCollection", features };
+}
+
+/** Draw the network under the labels, bold from afar and softer close up over the city. */
+function addNetwork(m: MapInstance, data: NetworkData, dark: boolean, before?: string): void {
+  if (m.getSource("network")) return;
+  m.addSource("network", { type: "geojson", data: subwayLines(data) });
+  m.addLayer(
+    {
+      id: "network-casing",
+      type: "line",
+      source: "network",
+      layout: { "line-join": "round", "line-cap": "round" },
+      paint: {
+        "line-color": dark ? "#0b0f14" : "#ffffff",
+        "line-width": ["interpolate", ["linear"], ["zoom"], 10, 3, 13, 5, 16, 8],
+        "line-opacity": ["interpolate", ["linear"], ["zoom"], 10, 0.9, 16, 0.5],
+      },
+    },
+    before,
+  );
+  m.addLayer(
+    {
+      id: "network",
+      type: "line",
+      source: "network",
+      layout: { "line-join": "round", "line-cap": "round" },
+      paint: {
+        "line-color": ["get", "color"],
+        "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1.6, 13, 3, 16, 4.5],
+        "line-opacity": ["interpolate", ["linear"], ["zoom"], 10, 0.95, 15, 0.8, 17, 0.55],
+      },
+    },
+    before,
+  );
 }
 
 const STYLE_LIGHT = "https://tiles.openfreemap.org/styles/positron";
@@ -642,8 +724,8 @@ function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere
   m.setLight({
     anchor: "map",
     position: [1.4, 215, 40],
-    color: dark ? "#c9d6ff" : "#fff3e0",
-    intensity: dark ? 0.3 : 0.5,
+    color: dark ? "#ffe2bf" : "#fff3e0",
+    intensity: dark ? 0.45 : 0.5,
   });
 
   // 3D buildings, rising as you zoom in. Taller ones catch more light.
@@ -663,15 +745,15 @@ function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere
             ["coalesce", ["get", "render_height"], 0],
             // Brownstone and brick low, stone in the middle, glass and steel up high.
             0,
-            dark ? "#2a2c36" : "#f3eee7",
+            dark ? "#26282e" : "#f4efe8",
             25,
-            dark ? "#2f3444" : "#eae4db",
+            dark ? "#2b2e36" : "#ece6dd",
             80,
-            dark ? "#334058" : "#dedfe3",
+            dark ? "#313641" : "#e1e1e4",
             180,
-            dark ? "#3b5072" : "#cad4e2",
+            dark ? "#38404f" : "#d0d8e3",
             350,
-            dark ? "#4d6a9c" : "#b1c3db",
+            dark ? "#46536a" : "#bccadc",
           ],
           "fill-extrusion-height": [
             "interpolate",
@@ -1254,7 +1336,7 @@ export async function openExploreMap(onGo: GoHere): Promise<void> {
   const overlay = h(
     "div",
     {
-      class: `route-map${dark ? " route-map-dark" : ""}`,
+      class: `route-map explore-map${dark ? " route-map-dark" : ""}`,
       role: "dialog",
       "aria-modal": "true",
       "aria-label": "Explore map",
@@ -1308,7 +1390,22 @@ export async function openExploreMap(onGo: GoHere): Promise<void> {
         close();
         onGo(place);
       });
-      m.flyTo({ center: MIDTOWN, zoom: 15.3, pitch: 58, bearing: -28, duration: still ? 0 : 2600, essential: true });
+      // Open on the whole network, then glide down into Midtown at a gentle tilt.
+      const dive = () =>
+        m.flyTo({
+          center: MIDTOWN,
+          zoom: 15.2,
+          pitch: 48,
+          bearing: -28,
+          duration: still ? 0 : 3400,
+          curve: 1.2,
+          essential: true,
+        });
+      void localPlanner()
+        // Under the buildings: close up, the lines run down the avenues between the towers.
+        .then((p) => addNetwork(m, p.data, dark, m.getLayer("building-3d") ? "building-3d" : undefined))
+        .catch(() => undefined)
+        .finally(() => (still ? dive() : window.setTimeout(dive, 600)));
       // Already allowed to know where you are: start there instead of Midtown.
       void locationAllowed().then((ok) => ok && m.once("moveend", () => locate.trigger()));
     });
