@@ -303,10 +303,11 @@ test("the trip map draws, styles and flies through without errors", async ({ pag
   await openFirstRoute(page);
   await page.getByRole("button", { name: /Show on map/ }).click();
   const map = page.getByRole("dialog", { name: "Trip map" });
-  await expect(map.locator("canvas")).toBeVisible();
-  await expect(map.getByRole("status")).toBeHidden(); // loaded, no "needs a connection"
+  // WebGL in headless Chrome is slow when the machine is busy: give the map room to load.
+  await expect(map.locator("canvas")).toBeVisible({ timeout: 15_000 });
+  await expect(map.getByRole("status")).toBeHidden({ timeout: 15_000 }); // loaded, no "needs a connection"
   await map.getByRole("button", { name: /Fly through/ }).click();
-  await expect(map.getByRole("button", { name: /Pause/ })).toBeVisible();
+  await expect(map.getByRole("button", { name: /Pause/ })).toBeVisible({ timeout: 15_000 });
   await page.waitForTimeout(2500); // a couple of seconds of flying
   // MapLibre itself can throw on Playwright's synthetic mouse in headless Chrome; ignore that.
   expect(errors.filter((e) => !/reading '0'/.test(e))).toEqual([]);

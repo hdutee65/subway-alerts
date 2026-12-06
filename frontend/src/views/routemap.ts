@@ -807,6 +807,13 @@ const PHOTO_KEY = "map-photo";
 export const photoMapOn = (): boolean => localStorage.getItem(PHOTO_KEY) !== "0";
 
 function addAerial(m: MapInstance, dark: boolean, before: string | undefined): void {
+  addAerialLayer(m, dark, before);
+  setPhotoMap(m, photoMapOn());
+  m.addControl(photoToggle(m), "top-right");
+}
+
+/** Just the photo layer, under `before` (the first street or label layer). */
+function addAerialLayer(m: MapInstance, dark: boolean, before: string | undefined): void {
   m.addSource("aerial", {
     type: "raster",
     tiles: [AERIAL_URL],
@@ -830,8 +837,21 @@ function addAerial(m: MapInstance, dark: boolean, before: string | undefined): v
     },
     before,
   );
-  setPhotoMap(m, photoMapOn());
-  m.addControl(photoToggle(m), "top-right");
+}
+
+/**
+ * Dress the small map under Street View: aerial photos (if you have them on) under the
+ * streets and names, so it looks like the place you're looking at.
+ */
+function dressLookAroundMap(m: MapInstance, dark: boolean): void {
+  if (!photoMapOn()) return;
+  const layers = m.getStyle().layers;
+  const firstStreet = layers.find((l) => l.type === "line" && /^(highway|road|bridge|tunnel)/.test(l.id))?.id;
+  addAerialLayer(m, dark, firstStreet ?? layers.find((l) => l.type === "symbol")?.id);
+  setPhotoMap(m, true);
+  // Over a photo, flat building outlines just add noise.
+  for (const l of layers)
+    if (l.type === "fill" && /building/.test(l.id)) m.setLayoutProperty(l.id, "visibility", "none");
 }
 
 /** Photos on or off: the drawn map's streets thin out over a photo, buildings turn glassy. */
@@ -849,7 +869,11 @@ function setPhotoMap(m: MapInstance, on: boolean): void {
  * Street View of where you are (or, without location, the middle of the map), facing the
  * way the map is turned. Only shown when the app was built with a Google key.
  */
-function streetViewControl(m: MapInstance, maplibre: MapLib, dark: boolean): { onAdd(): HTMLElement; onRemove(): void } {
+function streetViewControl(
+  m: MapInstance,
+  maplibre: MapLib,
+  dark: boolean,
+): { onAdd(): HTMLElement; onRemove(): void } {
   const btn = h("button", {
     type: "button",
     class: "map-sv-btn",
@@ -871,7 +895,14 @@ function streetViewControl(m: MapInstance, maplibre: MapLib, dark: boolean): { o
           /* no fix: the middle of the map */
         }
       }
-      openStreetView({ at: spot, heading: m.getBearing(), title, maplibre, style: dark ? STYLE_DARK : STYLE_LIGHT });
+      openStreetView({
+        at: spot,
+        heading: m.getBearing(),
+        title,
+        maplibre,
+        style: dark ? STYLE_DARK : STYLE_LIGHT,
+        dress: (lm) => dressLookAroundMap(lm, dark),
+      });
     })();
   });
   const box = h("div", { class: "maplibregl-ctrl maplibregl-ctrl-group" }, btn);

@@ -15,6 +15,7 @@
 import { h } from "./dom";
 
 type MapLib = typeof import("maplibre-gl");
+type MapInstance = import("maplibre-gl").Map;
 type LatLon = { lat: number; lon: number };
 
 const KEY = (import.meta.env.VITE_GOOGLE_MAPS_KEY as string | undefined) ?? "";
@@ -36,7 +37,10 @@ export function streetViewUrl(lat: number, lon: number, heading = 0, key = KEY):
 // --- Google's live Street View (Maps JavaScript API), loaded once on first use ----------
 /* eslint-disable @typescript-eslint/no-explicit-any -- Google's script has no types here */
 let google: Promise<any> | null = null;
-let authFailed = false;
+// If Google stamped the live player (no billing yet), skip it for a day and go straight
+// to the clean embed, so the photos show at once. Tried again after that.
+const STAMP_KEY = "sv-live-off-until";
+let authFailed = Number(localStorage.getItem(STAMP_KEY) ?? 0) > Date.now();
 const authListeners = new Set<() => void>();
 
 function loadGoogle(): Promise<any> {
@@ -70,10 +74,19 @@ export interface LookAroundOptions {
   title?: string;
   maplibre: MapLib;
   style: string;
+  /** Extra dressing for the map once its style has loaded (aerial photos, say). */
+  dress?: (m: MapInstance) => void;
 }
 
 /** Open the look-around sheet. Closes with Done, Escape or Back. */
-export function openStreetView({ at, heading, title = "Street View", maplibre, style }: LookAroundOptions): void {
+export function openStreetView({
+  at,
+  heading,
+  title = "Street View",
+  maplibre,
+  style,
+  dress,
+}: LookAroundOptions): void {
   let here = at;
   let facing = heading;
 
@@ -86,7 +99,12 @@ export function openStreetView({ at, heading, title = "Street View", maplibre, s
   const done = h("button", { type: "button", class: "la-btn la-done" }, "Done");
   const compass = h(
     "button",
-    { type: "button", class: "la-btn la-compass", "aria-label": "Point where my phone points", "aria-pressed": "false" },
+    {
+      type: "button",
+      class: "la-btn la-compass",
+      "aria-label": "Point where my phone points",
+      "aria-pressed": "false",
+    },
     h("span", { class: "la-compass-icon", "aria-hidden": "true" }),
   ) as HTMLButtonElement;
   (compass.firstElementChild as HTMLElement).innerHTML = COMPASS;
@@ -117,6 +135,7 @@ export function openStreetView({ at, heading, title = "Street View", maplibre, s
     zoom: 17.2,
     attributionControl: { compact: true },
   });
+  if (dress) m.once("load", () => dress(m));
   const markerEl = h("div", { class: "la-marker" }, h("span", { class: "la-cone" }), h("span", { class: "la-dot" }));
   (markerEl.querySelector(".la-dot") as HTMLElement).innerHTML = BINOCULARS;
   const marker = new maplibre.Marker({ element: markerEl, rotationAlignment: "map" })
@@ -195,6 +214,7 @@ export function openStreetView({ at, heading, title = "Street View", maplibre, s
         if (box.textContent?.includes("development purposes")) {
           clearInterval(stamp);
           authFailed = true;
+          localStorage.setItem(STAMP_KEY, String(Date.now() + 24 * 3600 * 1000));
           useEmbed();
         }
       }, 800);
@@ -234,8 +254,7 @@ export function openStreetView({ at, heading, title = "Street View", maplibre, s
   compass.addEventListener("click", async () => {
     if (compass.getAttribute("aria-pressed") === "true") return compassOff();
     // iPhone asks once; this has to happen in the tap itself.
-    const ask = (DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> })
-      .requestPermission;
+    const ask = (DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> }).requestPermission;
     if (ask && (await ask().catch(() => "denied")) !== "granted") {
       note.textContent = "Allow Motion & Orientation access to use the compass.";
       return;
