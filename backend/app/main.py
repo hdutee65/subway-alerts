@@ -26,6 +26,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import schemas
+from app.buses import nearby_bus_routes
 from app.config import Settings
 from app.db import Database
 from app.entrances import load_entrances, side_of
@@ -302,6 +303,12 @@ def create_app(
         found = await places.search(q)
         response.headers["Cache-Control"] = "public, max-age=3600"
         return [schemas.PlaceOut(name=p.name, detail=p.detail, lat=p.lat, lon=p.lon) for p in found]
+
+    @app.post("/api/buses/nearby", response_model=list[schemas.NearbyBusOut])
+    def buses_nearby(body: schemas.NearbyIn) -> list[schemas.NearbyBusOut]:
+        """Bus routes with a stop within walking distance, with their lines to draw. A POST
+        so your location stays out of URLs and logs. See buses.py. Nothing is stored."""
+        return [schemas.NearbyBusOut(**vars(b)) for b in nearby_bus_routes(net, body.lat, body.lon)]
 
     @app.post("/api/walk", response_model=schemas.WalkOut)
     async def walk_path(body: schemas.WalkIn) -> schemas.WalkOut:

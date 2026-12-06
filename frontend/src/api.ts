@@ -40,6 +40,17 @@ export interface AlertOut {
   periods: [number, number | null][];
 }
 
+export interface NearbyBus {
+  route: string;
+  name: string;
+  color: string;
+  text_color: string;
+  agency: string;
+  distance_m: number;
+  lines: [number, number][][];
+  label?: string; // printed on the bullet when it isn't the route id (Suffolk's "SCT-1" is "1")
+}
+
 export interface LineStatus {
   route: string;
   status: string;
@@ -337,6 +348,9 @@ export const api = {
    *  the points out of URLs. Through our server, like place search (backend/app/walks.py). */
   walk: (start: { lat: number; lon: number }, end: { lat: number; lon: number }, signal?: AbortSignal) =>
     request<{ coordinates: [number, number][] }>("/api/walk", { method: "POST", signal, ...json({ start, end }) }),
+  /** Bus routes with a stop within walking distance of a point, with lines to draw (POST: no location in URLs). */
+  busesNearby: (lat: number, lon: number) =>
+    request<NearbyBus[]>("/api/buses/nearby", { method: "POST", ...json({ lat, lon }) }),
   places: (q: string, signal?: AbortSignal) =>
     request<Place[]>(`/api/places?${new URLSearchParams({ q }).toString()}`, { signal }),
   /** Each end is a station id, or a point: your location (no name) or a place (named). */

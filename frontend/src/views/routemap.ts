@@ -11,7 +11,7 @@ import { isDark } from "../theme";
 import type { FilterSpecification } from "maplibre-gl";
 import { locate, locationAllowed } from "../locate";
 import { openStreetView, streetViewReady } from "../streetview";
-import { type LineStatus, type LiveTrain, type PlanOption, type TripEnd, api } from "../api";
+import { type LineStatus, type LiveTrain, type NearbyBus, type PlanOption, type TripEnd, api } from "../api";
 import { bullet, routeColor, routeName } from "../bullets";
 import { h } from "../dom";
 import { clockTime, directionLabel, severityClass } from "../format";
@@ -1135,6 +1135,7 @@ function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere
   m.on("click", (e) => {
     // A live train has its own card (see openExploreMap); don't drop a pin under it.
     if (m.getLayer("trains") && m.queryRenderedFeatures(e.point, { layers: ["trains"] }).length) return;
+    if (m.getLayer("buses-near-hit") && m.queryRenderedFeatures(e.point, { layers: ["buses-near-hit"] }).length) return;
     const hit = m.queryRenderedFeatures(e.point, { layers: layers.filter((id) => m.getLayer(id)) })[0];
     pin?.remove();
     if (hit && hit.geometry.type === "Point") {
@@ -1655,6 +1656,135 @@ const MIDTOWN: Position = [-73.9855, 40.758];
  * Look around: a full-screen 3D map of where you are (or Midtown), with the places around
  * you. Tap one and "Go here" plans the trip there.
  */
+/** GeoJSON for nearby bus routes: one line per direction, colored like the route's bullet. */
+export function busFeatures(buses: NearbyBus[]): { type: "FeatureCollection"; features: Feature[] } {
+  return {
+    type: "FeatureCollection",
+    features: buses.flatMap((b) =>
+      b.lines.map((run): Feature => ({
+        type: "Feature",
+        properties: {
+          route: b.route,
+          label: b.label || b.route,
+          text: b.text_color.startsWith("#") ? b.text_color : `#${b.text_color}`,
+          name: b.name,
+          agency: b.agency,
+          color: b.color.startsWith("#") ? b.color : `#${b.color}`,
+        },
+        geometry: { type: "LineString", coordinates: run },
+      })),
+    ),
+  };
+}
+
+/** Draw (or redraw) the bus routes near you, under the trains, with their names along the line. */
+function showBuses(m: MapInstance, maplibre: MapLib, buses: NearbyBus[]): void {
+  const data = busFeatures(buses);
+  const existing = m.getSource("buses-near") as { setData(d: object): void } | undefined;
+  if (existing) {
+    existing.setData(data);
+    return;
+  }
+  const before = m.getLayer("trains") ? "trains" : undefined;
+  m.addSource("buses-near", { type: "geojson", data });
+  m.addLayer(
+    {
+      id: "buses-near-casing",
+      type: "line",
+      source: "buses-near",
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: {
+        "line-color": "#ffffff",
+        "line-opacity": 0.55,
+        "line-width": ["interpolate", ["linear"], ["zoom"], 12, 3, 16, 7],
+      },
+    },
+    before,
+  );
+  m.addLayer(
+    {
+      id: "buses-near",
+      type: "line",
+      source: "buses-near",
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: {
+        "line-color": ["get", "color"],
+        "line-opacity": 0.9,
+        "line-width": ["interpolate", ["linear"], ["zoom"], 12, 1.6, 16, 4],
+        "line-dasharray": [2, 1.2],
+      },
+    },
+    before,
+  );
+  m.addLayer(
+    {
+      id: "buses-near-names",
+      type: "symbol",
+      source: "buses-near",
+      minzoom: 13.5,
+      layout: {
+        "symbol-placement": "line",
+        "symbol-spacing": 260,
+        "text-field": ["get", "label"],
+        "text-font": ["Noto Sans Bold"],
+        "text-size": 12,
+        "text-keep-upright": true,
+      },
+      paint: { "text-color": "#ffffff", "text-halo-color": ["get", "color"], "text-halo-width": 3 },
+    },
+    before,
+  );
+  // A wide, invisible strip along each line, so a fingertip finds it.
+  m.addLayer(
+    {
+      id: "buses-near-hit",
+      type: "line",
+      source: "buses-near",
+      paint: { "line-color": "#000000", "line-opacity": 0.01, "line-width": 24 },
+    },
+    before,
+  );
+  // Tap a bus line: which route it is.
+  m.on(
+    "click",
+    "buses-near-hit",
+    (e: { lngLat: { lng: number; lat: number }; features?: { properties: Record<string, string> }[] }) => {
+      const p = e.features?.[0]?.properties;
+      if (!p) return;
+      new maplibre.Popup({ closeButton: false, offset: 8, className: "place-pop train-pop", maxWidth: "260px" })
+        .setLngLat([e.lngLat.lng, e.lngLat.lat])
+        .setDOMContent(
+          h(
+            "div",
+            { class: "train-card" },
+            h(
+              "div",
+              { class: "train-card-head" },
+              h(
+                "span",
+                { class: "map-bus-pill", style: `background:${p.color};color:${p.text}` },
+                p.label ?? p.route ?? "",
+              ),
+              h(
+                "div",
+                {},
+                h("strong", {}, p.name ?? p.route ?? "Bus"),
+                h(
+                  "small",
+                  { class: "place-kind" },
+                  p.agency === "Suffolk"
+                    ? "Suffolk County Transit · route map only, no live times"
+                    : `${p.agency === "NICE" ? "NICE bus" : "MTA bus"} · stops near you`,
+                ),
+              ),
+            ),
+          ),
+        )
+        .addTo(m);
+    },
+  );
+}
+
 export async function openExploreMap(onGo: GoHere): Promise<void> {
   const dark = prefersDark();
   const still = lessMotion();
@@ -1881,9 +2011,25 @@ export async function openExploreMap(onGo: GoHere): Promise<void> {
           });
         })
         .catch(() => undefined)
-        .finally(() => (still ? dive() : window.setTimeout(dive, 600)));
-      // Already allowed to know where you are: start there instead of Midtown.
-      void locationAllowed().then((ok) => ok && m.once("moveend", () => locate.trigger()));
+        // Already allowed to know where you are: fly to you instead of Midtown.
+        .finally(
+          () =>
+            void locationAllowed().then((ok) =>
+              ok ? locate.trigger() : still ? dive() : window.setTimeout(dive, 600),
+            ),
+        );
+      // Wherever you are, the bus routes around you, in their colors. Asked again only
+      // once you've moved a few blocks.
+      let busesAt: Position | null = null;
+      locate.on("geolocate", (e: { coords: { latitude: number; longitude: number } }) => {
+        const here: Position = [e.coords.longitude, e.coords.latitude];
+        if (busesAt && distanceM(busesAt[1], busesAt[0], here[1], here[0]) < 300) return;
+        busesAt = here;
+        void api
+          .busesNearby(here[1], here[0])
+          .then((buses) => showBuses(m, maplibre, buses))
+          .catch(() => undefined);
+      });
     });
   } catch {
     status.textContent = "The map needs a connection.";

@@ -174,6 +174,22 @@ class WalkOut(BaseModel):
     coordinates: list[tuple[float, float]]  # (lon, lat), GeoJSON order; empty: draw it straight
 
 
+class NearbyIn(BaseModel):
+    lat: float = Field(ge=40.4, le=41.2)
+    lon: float = Field(ge=-74.3, le=-71.8)
+
+
+class NearbyBusOut(BaseModel):
+    route: str
+    name: str
+    color: str
+    text_color: str
+    agency: str
+    distance_m: int
+    lines: list[list[tuple[float, float]]]
+    label: str = ""
+
+
 class PlaceOut(BaseModel):
     name: str
     detail: str  # neighborhood or town, to tell apart places with the same name

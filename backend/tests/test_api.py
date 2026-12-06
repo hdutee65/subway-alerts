@@ -437,6 +437,21 @@ def test_walk_path_follows_streets(tmp_path: Path) -> None:
     assert client.post("/api/walk", json=london).status_code == 422
 
 
+def test_bus_routes_near_a_spot(tmp_path: Path) -> None:
+    client, _ = make_client(tmp_path)
+    # Bedford Park Blvd and the Grand Concourse: the Bx25 and Bx26 stop there.
+    near = client.post("/api/buses/nearby", json={"lat": 40.8726, "lon": -73.8882}).json()
+    routes = [b["route"] for b in near]
+    assert {"Bx25", "Bx26"} <= set(routes)
+    first = near[0]
+    assert first["distance_m"] <= 500 and first["lines"] and len(first["lines"][0][0]) == 2
+    assert client.post("/api/buses/nearby", json={"lat": 51.5, "lon": -0.1}).status_code == 422
+    # Suffolk County Transit, map only: Babylon LIRR station, where the 10 starts.
+    suffolk = client.post("/api/buses/nearby", json={"lat": 40.7003, "lon": -73.3238}).json()
+    sct = [b for b in suffolk if b["agency"] == "Suffolk"]
+    assert sct and all(b["route"].startswith("SCT-") and b["label"] for b in sct)
+
+
 def test_walk_path_survives_router_outage(tmp_path: Path) -> None:
     client, _ = make_client(tmp_path, fail=True)
     body = {"start": {"lat": 40.7536, "lon": -73.9832}, "end": {"lat": 40.7527, "lon": -73.9772}}
