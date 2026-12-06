@@ -306,7 +306,7 @@ test("the trip map draws, styles and flies through without errors", async ({ pag
   await expect(map.locator("canvas")).toBeVisible();
   await expect(map.getByRole("status")).toBeHidden(); // loaded, no "needs a connection"
   await map.getByRole("button", { name: /Fly through/ }).click();
-  await expect(map.getByRole("button", { name: /Stop/ })).toBeVisible();
+  await expect(map.getByRole("button", { name: /Pause/ })).toBeVisible();
   await page.waitForTimeout(2500); // a couple of seconds of flying
   // MapLibre itself can throw on Playwright's synthetic mouse in headless Chrome; ignore that.
   expect(errors.filter((e) => !/reading '0'/.test(e))).toEqual([]);
