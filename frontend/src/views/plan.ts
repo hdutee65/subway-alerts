@@ -9,6 +9,7 @@ import {
   type TripEnd,
   api,
   type RouteInfo,
+  type LineStatus,
 } from "../api";
 import { carTip } from "../boarding";
 import { type Point, locate, locationAllowed } from "../locate";
@@ -196,7 +197,7 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
   const formBox = h("div", {}, loading("Loading stations…"));
   const results = h("section", { class: "plan-results", "aria-live": "polite" });
   const nearBox = nearMe(() => void openExploreMap((p) => goHere?.(p)));
-  root.append(formBox, results, nearBox);
+  root.append(formBox, results, nearBox, serviceNow(signal));
 
   let data: StationsResponse;
   try {
@@ -1670,4 +1671,57 @@ function busWait(step: PlanStep, plan: PlanResponse, departs: number): HTMLEleme
     { class: "muted small" },
     step.wait_minutes ? `About ${step.wait_minutes} min wait (schedule)` : "Buses come often",
   );
+}
+
+/**
+ * A glance at the whole subway before you plan: which lines have delays or are suspended
+ * right now, each tappable to its alerts on the Status page. Quiet when all is well.
+ */
+export function serviceSummary(lines: LineStatus[]): { bad: LineStatus[]; planned: number } {
+  const bad = lines.filter((l) => l.severity >= 2).sort((a, b) => b.severity - a.severity);
+  return { bad, planned: lines.filter((l) => l.severity === 1).length };
+}
+
+function serviceNow(signal: AbortSignal): HTMLElement {
+  const box = h("section", { class: "card service-now", "aria-label": "Service right now" });
+  box.append(h("h2", {}, "Service right now"), h("p", { class: "muted" }, "Checking the lines…"));
+  api
+    .status([], [], signal)
+    .then(({ lines }) => {
+      const { bad, planned } = serviceSummary(lines);
+      const more = h("a", { class: "service-more", href: "#status" }, "All lines ›");
+      const plannedNote = planned
+        ? h("p", { class: "muted service-planned" }, `${planned} line${planned === 1 ? "" : "s"} with planned work.`)
+        : null;
+      if (!bad.length) {
+        box.replaceChildren(
+          h("div", { class: "service-row" }, h("h2", {}, "Service right now"), more),
+          h("p", { class: "service-ok" }, h("span", { "aria-hidden": "true" }, "✓"), " No delays on any subway line"),
+          ...(plannedNote ? [plannedNote] : []),
+        );
+        return;
+      }
+      box.replaceChildren(
+        h("div", { class: "service-row" }, h("h2", {}, "Service right now"), more),
+        h(
+          "div",
+          { class: "service-lines" },
+          ...bad.map((l) =>
+            h(
+              "a",
+              {
+                class: `service-line sev-${l.severity === 3 ? "suspended" : "delays"}`,
+                href: "#status",
+                "aria-label": `${l.route}: ${l.status}`,
+              },
+              bullet(l.route, "md"),
+              h("span", {}, l.severity === 3 ? "Suspended" : "Delays"),
+            ),
+          ),
+        ),
+        ...(plannedNote ? [plannedNote] : []),
+      );
+    })
+    .catch(() => box.remove()); // nice to have: the trip planner works without it
+  return box;
 }

@@ -213,11 +213,7 @@ export async function renderCommutes(root: HTMLElement, signal: AbortSignal): Pr
     "header",
     { class: "view-head" },
     h("h1", {}, "My commutes"),
-    h(
-      "p",
-      { class: "muted" },
-      "The trips you take often. During the times you pick, we watch your lines and send a notification if there are delays, a suspension or an unusually long wait, so you hear before you leave. Each card shows your next trains.",
-    ),
+    h("p", { class: "muted" }, "Your regular trips, watched for you. Each card shows your next trains."),
   );
   const add = h(
     "button",
@@ -264,14 +260,30 @@ export async function renderCommutes(root: HTMLElement, signal: AbortSignal): Pr
 }
 
 function emptyState(): HTMLElement {
+  const step = (n: string, title: string, text: string) =>
+    h(
+      "li",
+      {},
+      h("span", { class: "empty-step-n", "aria-hidden": "true" }, n),
+      h("div", {}, h("strong", {}, title), h("span", { class: "muted" }, text)),
+    );
   return h(
     "div",
-    { class: "empty card" },
-    h("p", {}, "No commutes yet."),
+    { class: "empty card commute-empty" },
     h(
-      "p",
-      { class: "muted" },
-      "Add the train you take, where you get on and off, and when. For example: the F from Jay St to W 4 St, weekdays 8:00–9:00 AM.",
+      "div",
+      { class: "commute-empty-art", "aria-hidden": "true" },
+      bullet("F", "lg"),
+      h("span", { class: "commute-empty-track" }),
+      "🔔",
+    ),
+    h("p", { class: "commute-empty-title" }, "No commutes yet."),
+    h(
+      "ol",
+      { class: "empty-steps" },
+      step("1", "Add your train", "Like the F from Jay St to W 4 St."),
+      step("2", "Pick when you ride", "Weekdays 8:00–9:00 AM, for example."),
+      step("3", "Hear before you leave", "Delays, suspensions or a long wait get a notification."),
     ),
   );
 }

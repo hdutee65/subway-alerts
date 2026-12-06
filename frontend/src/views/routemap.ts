@@ -7,6 +7,7 @@
 // only when someone opens the map, and the strip map in the trip card still works
 // offline. Motion is skipped for people who ask their phone for less of it.
 
+import { isDark } from "../theme";
 import type { FilterSpecification } from "maplibre-gl";
 import { locationAllowed } from "../locate";
 import { type LineStatus, type LiveTrain, type PlanOption, type TripEnd, api } from "../api";
@@ -381,7 +382,7 @@ function showTrains(
   load();
 }
 
-const prefersDark = () => window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+const prefersDark = isDark;
 const lessMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
 // A line "flowing" toward where you're going: the dash pattern shifts a little every frame

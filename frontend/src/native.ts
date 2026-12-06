@@ -2,6 +2,7 @@
 // every function here is a no-op, and the plugins are loaded only when native, so the
 // website doesn't download them.
 import { isNativeApp } from "./push";
+import { isDark, onThemeChange } from "./theme";
 
 const native = isNativeApp();
 
@@ -12,11 +13,9 @@ export async function nativeReady(onResume: () => void): Promise<void> {
     import("@capacitor/status-bar"),
     import("@capacitor/app"),
   ]);
-  const dark = window.matchMedia("(prefers-color-scheme: dark)");
-  const setBar = () =>
-    void StatusBar.setStyle({ style: dark.matches ? Style.Dark : Style.Light }).catch(() => undefined);
+  const setBar = () => void StatusBar.setStyle({ style: isDark() ? Style.Dark : Style.Light }).catch(() => undefined);
   setBar();
-  dark.addEventListener("change", setBar);
+  onThemeChange(setBar);
   // Coming back to the app after a while: redraw so line status and train times are fresh.
   void App.addListener("resume", onResume);
 }

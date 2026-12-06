@@ -1,6 +1,7 @@
 import { clearPlaces } from "../saved-places";
 import { api, hasDevice } from "../api";
 import { clear, h, toast } from "../dom";
+import { type Theme, getTheme, setTheme } from "../theme";
 import { type PushStatus, disablePush, enablePush, isIosBrowserTab, isNativeApp, pushHelp, pushState } from "../push";
 
 const PUSH_TEXT: Record<PushStatus, string> = {
@@ -152,6 +153,7 @@ export async function renderSettings(root: HTMLElement, signal: AbortSignal): Pr
 
   root.append(
     h("header", { class: "view-head" }, h("h1", {}, "Settings")),
+    appearance(),
     pushBox,
     historyBox,
     h(
@@ -229,4 +231,42 @@ export async function renderSettings(root: HTMLElement, signal: AbortSignal): Pr
       statsLine.textContent = `${plural(s.visits_today)} today · ${plural(s.visits_total)} since launch`;
     })
     .catch(() => undefined);
+}
+
+const THEMES: [Theme, string, string][] = [
+  ["system", "◐", "Automatic"],
+  ["light", "☀", "Light"],
+  ["dark", "☾", "Dark"],
+];
+
+/** Light, dark, or follow the phone: three buttons, the chosen one lit. */
+function appearance(): HTMLElement {
+  const row = h("div", { class: "theme-pick", role: "group", "aria-label": "Appearance" });
+  const draw = () =>
+    row.replaceChildren(
+      ...THEMES.map(([theme, icon, label]) =>
+        h(
+          "button",
+          {
+            type: "button",
+            class: `theme-opt theme-${theme}${getTheme() === theme ? " is-on" : ""}`,
+            "aria-pressed": String(getTheme() === theme),
+            onclick: () => {
+              setTheme(theme);
+              draw();
+            },
+          },
+          h("span", { class: "theme-swatch", "aria-hidden": "true" }, icon),
+          label,
+        ),
+      ),
+    );
+  draw();
+  return h(
+    "section",
+    { class: "card settings-card", style: `--icon: "🎨"` },
+    h("h2", {}, "Appearance"),
+    h("p", { class: "muted" }, "Automatic follows your phone's light or dark setting."),
+    row,
+  );
 }

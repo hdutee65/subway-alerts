@@ -3,6 +3,7 @@ import { countVisit } from "./api";
 import { setRoutes } from "./bullets";
 import { clear } from "./dom";
 import { useNativeLocation } from "./locate";
+import { applyTheme } from "./theme";
 import { haptic, nativeReady } from "./native";
 import { localPlanner } from "./offline/data";
 import { renderCommutes } from "./views/commutes";
@@ -10,6 +11,7 @@ import { renderPlan } from "./views/plan";
 import { stations } from "./views/editor";
 import { renderSettings } from "./views/settings";
 
+applyTheme(); // light, dark or follow the phone, before anything draws
 useNativeLocation(); // in the iPhone app, location goes through iOS, never the web view
 import { renderStatus } from "./views/status";
 

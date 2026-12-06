@@ -26,7 +26,7 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #101418;
     --surface: #1a2027;
     --text: #eef1f4;
@@ -39,6 +39,19 @@
     --delays: #ff8a4c;
     --suspended: #ff5a6e;
   }
+}
+:root[data-theme="dark"] {
+  --bg: #101418;
+  --surface: #1a2027;
+  --text: #eef1f4;
+  --muted: #9aa5b1;
+  --border: #2b333c;
+  --accent: #4d9bff;
+  --accent-text: #08111c;
+  --good: #45c47c;
+  --planned: #f0b43c;
+  --delays: #ff8a4c;
+  --suspended: #ff5a6e;
 }
 
 * {
@@ -4179,4 +4192,165 @@ nav a:active .nav-icon {
 }
 nav a[aria-current="page"] .nav-icon svg {
   stroke-width: 2.4;
+}
+
+/* ===== Appearance picker ================================================================ */
+.theme-pick {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-top: 10px;
+}
+.theme-opt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 6px 9px;
+  border-radius: 12px;
+  border: 1.5px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    border-color 0.2s,
+    box-shadow 0.2s;
+}
+.theme-opt.is-on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.theme-swatch {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 46px;
+  border-radius: 8px;
+  font-size: 1.3rem;
+  border: 1px solid rgb(127 127 127 / 0.25);
+}
+.theme-light .theme-swatch {
+  background: #f4f5f7;
+  color: #f0a020;
+}
+.theme-dark .theme-swatch {
+  background: #101418;
+  color: #c9d4ff;
+}
+.theme-system .theme-swatch {
+  background: linear-gradient(135deg, #f4f5f7 50%, #101418 50%);
+  color: #7b8794;
+}
+
+/* ===== Plan: service right now ========================================================== */
+.service-now {
+  margin-top: 14px;
+}
+.service-now h2 {
+  font-size: 1.05rem;
+  margin: 0;
+}
+.service-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.service-more {
+  font-weight: 600;
+  font-size: 0.9rem;
+  text-decoration: none;
+}
+.service-ok {
+  margin: 10px 0 0;
+  color: var(--good);
+  font-weight: 600;
+}
+.service-planned {
+  margin: 8px 0 0;
+  font-size: 0.85rem;
+}
+.service-lines {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.service-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 4px;
+  border-radius: 999px;
+  text-decoration: none;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--delays);
+  background: color-mix(in srgb, var(--delays) 13%, transparent);
+}
+.service-line.sev-suspended {
+  color: var(--suspended);
+  background: color-mix(in srgb, var(--suspended) 13%, transparent);
+}
+
+/* ===== Commutes: empty state ============================================================ */
+.commute-empty {
+  text-align: left;
+  padding: 20px 18px;
+}
+.commute-empty-art {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-size: 1.6rem;
+  margin-bottom: 8px;
+}
+.commute-empty-track {
+  width: 90px;
+  height: 4px;
+  border-radius: 2px;
+  background: repeating-linear-gradient(90deg, var(--muted) 0 8px, transparent 8px 14px);
+  opacity: 0.5;
+}
+.commute-empty-title {
+  text-align: center;
+  font-weight: 700;
+  font-size: 1.1rem;
+  margin: 4px 0 14px;
+}
+.empty-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.empty-steps li {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.empty-steps li div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.empty-steps li .muted {
+  font-size: 0.88rem;
+}
+.empty-step-n {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  font-weight: 700;
+  font-size: 0.85rem;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
 }
