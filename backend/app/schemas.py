@@ -160,6 +160,20 @@ class StatsOut(BaseModel):
     days_counted: int
 
 
+class WalkPoint(BaseModel):
+    lat: float = Field(ge=40.4, le=41.2)
+    lon: float = Field(ge=-74.3, le=-71.8)
+
+
+class WalkIn(BaseModel):
+    start: WalkPoint
+    end: WalkPoint
+
+
+class WalkOut(BaseModel):
+    coordinates: list[tuple[float, float]]  # (lon, lat), GeoJSON order; empty: draw it straight
+
+
 class PlaceOut(BaseModel):
     name: str
     detail: str  # neighborhood or town, to tell apart places with the same name

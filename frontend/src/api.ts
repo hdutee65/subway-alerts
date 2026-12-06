@@ -333,6 +333,10 @@ export const api = {
   },
   stations: () => request<StationsResponse>("/api/stations"),
   /** Addresses and landmarks matching free text (see backend/app/places.py). */
+  /** The street path for one walk, as [lon, lat] points; empty when it can't be had. POST keeps
+   *  the points out of URLs. Through our server, like place search (backend/app/walks.py). */
+  walk: (start: { lat: number; lon: number }, end: { lat: number; lon: number }, signal?: AbortSignal) =>
+    request<{ coordinates: [number, number][] }>("/api/walk", { method: "POST", signal, ...json({ start, end }) }),
   places: (q: string, signal?: AbortSignal) =>
     request<Place[]>(`/api/places?${new URLSearchParams({ q }).toString()}`, { signal }),
   /** Each end is a station id, or a point: your location (no name) or a place (named). */

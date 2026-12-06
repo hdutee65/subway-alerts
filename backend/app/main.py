@@ -53,6 +53,7 @@ from app.planner import (
 from app.poller import Poller, PollResult, to_spec
 from app.push import Pusher, PushMessage, WebPusher
 from app.ratelimit import RateLimitMiddleware, TokenBucketLimiter
+from app.walks import WalkRouter
 
 log = logging.getLogger(__name__)
 
@@ -289,6 +290,7 @@ def create_app(
     net = planner.static
     bus_time = BusTime(client_http, settings.bus_time_key) if settings.bus_time_key else None
     places = PlaceSearch(client_http)
+    walks = WalkRouter(client_http)
     entrances = load_entrances()
 
     @app.get("/api/places", response_model=list[schemas.PlaceOut])
@@ -300,6 +302,13 @@ def create_app(
         found = await places.search(q)
         response.headers["Cache-Control"] = "public, max-age=3600"
         return [schemas.PlaceOut(name=p.name, detail=p.detail, lat=p.lat, lon=p.lon) for p in found]
+
+    @app.post("/api/walk", response_model=schemas.WalkOut)
+    async def walk_path(body: schemas.WalkIn) -> schemas.WalkOut:
+        """The street path for one walk of a trip, to draw on the map. A POST so the points
+        stay out of URLs and logs. See walks.py. Nothing is stored."""
+        found = await walks.path((body.start.lat, body.start.lon), (body.end.lat, body.end.lon))
+        return schemas.WalkOut(coordinates=found or [])
 
     # NYC and Long Island (the LIRR runs out to Montauk).
     Lat = Annotated[float | None, Query(ge=40.4, le=41.2)]

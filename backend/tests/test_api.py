@@ -57,6 +57,21 @@ PHOTON = {
 }
 
 
+def encode(points: list[tuple[float, float]], precision: int = 6) -> str:
+    """Encode (lat, lon) points as a polyline, the format Valhalla answers in."""
+    out, prev = [], (0, 0)
+    for lat, lon in points:
+        here = (round(lat * 10**precision), round(lon * 10**precision))
+        for delta in (here[0] - prev[0], here[1] - prev[1]):
+            v = ~(delta << 1) if delta < 0 else delta << 1
+            while v >= 0x20:
+                out.append(chr((0x20 | (v & 0x1F)) + 63))
+                v >>= 5
+            out.append(chr(v + 63))
+        prev = here
+    return "".join(out)
+
+
 def mta_transport(fail: bool = False) -> httpx.MockTransport:
     def handler(request: httpx.Request) -> httpx.Response:
         if fail:
@@ -74,6 +89,16 @@ def mta_transport(fail: bool = False) -> httpx.MockTransport:
             return httpx.Response(200, json=GEOSEARCH)
         if "photon" in url:
             return httpx.Response(200, json=PHOTON)
+        if "valhalla" in url:
+            # Times Square to Bryant Park the long way: up 7 Av, across 42 St (polyline6).
+            return httpx.Response(
+                200,
+                json={
+                    "trip": {
+                        "legs": [{"shape": encode([(40.7536, -73.9832), (40.7553, -73.9868), (40.7527, -73.9772)])}]
+                    }
+                },
+            )
         if "nyct_ene_equipments" in url:
             return httpx.Response(200, content=(FIXTURES / "nyct_ene_equipments.json").read_bytes())
         if "nyct_ene" in url:
@@ -399,6 +424,23 @@ def test_place_search_merges_and_filters(tmp_path: Path) -> None:
 def test_place_search_survives_geocoder_outage(tmp_path: Path) -> None:
     client, _ = make_client(tmp_path, fail=True)
     assert client.get("/api/places", params={"q": "barclays"}).json() == []
+
+
+def test_walk_path_follows_streets(tmp_path: Path) -> None:
+    client, _ = make_client(tmp_path)
+    body = {"start": {"lat": 40.7536, "lon": -73.9832}, "end": {"lat": 40.7527, "lon": -73.9772}}
+    coords = client.post("/api/walk", json=body).json()["coordinates"]
+    assert coords == [[-73.9832, 40.7536], [-73.9868, 40.7553], [-73.9772, 40.7527]]
+    far = {"start": {"lat": 40.7536, "lon": -73.9832}, "end": {"lat": 40.65, "lon": -73.78}}
+    assert client.post("/api/walk", json=far).json() == {"coordinates": []}  # too far to be a walk
+    london = {"start": {"lat": 51.5, "lon": -0.1}, "end": {"lat": 40.75, "lon": -73.98}}
+    assert client.post("/api/walk", json=london).status_code == 422
+
+
+def test_walk_path_survives_router_outage(tmp_path: Path) -> None:
+    client, _ = make_client(tmp_path, fail=True)
+    body = {"start": {"lat": 40.7536, "lon": -73.9832}, "end": {"lat": 40.7527, "lon": -73.9772}}
+    assert client.post("/api/walk", json=body).json() == {"coordinates": []}
 
 
 def test_plan_between_places(tmp_path: Path) -> None:

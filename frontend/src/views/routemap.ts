@@ -15,6 +15,7 @@ import { bullet, routeColor, routeName } from "../bullets";
 import { h } from "../dom";
 import { clockTime, directionLabel, severityClass } from "../format";
 import { localPlanner } from "../offline/data";
+import { distanceM } from "../offline/planner";
 
 type Position = [number, number]; // [lon, lat], GeoJSON order
 
@@ -125,11 +126,11 @@ export function routeGeometry(option: PlanOption, origin: TripEnd, destination: 
   const lines: Feature[] = [];
   const stops: Feature[] = [];
   let here = pointOf(origin); // where the rider is before each step
-  const walkTo = (to: Position) => {
+  const walkTo = (to: Position, toName = "") => {
     if (here && (here[0] !== to[0] || here[1] !== to[1])) {
       lines.push({
         type: "Feature",
-        properties: { kind: "walk" },
+        properties: { kind: "walk", to: toName },
         geometry: { type: "LineString", coordinates: [here, to] },
       });
     }
@@ -141,7 +142,7 @@ export function routeGeometry(option: PlanOption, origin: TripEnd, destination: 
       // Walk to the entrance (the rest is inside the station), or start from the exit.
       const at: Position = [door.lon, door.lat];
       if (step.to_id) {
-        walkTo(at);
+        walkTo(at, step.to_name ?? "");
         here = null;
       } else here = at;
       stops.push({
@@ -154,11 +155,17 @@ export function routeGeometry(option: PlanOption, origin: TripEnd, destination: 
     const coords = step.stops.map((s): Position => [s.lon, s.lat]);
     const first = coords[0] as Position;
     const last = coords[coords.length - 1] as Position;
-    walkTo(first);
+    walkTo(first, step.stops[0]?.name ?? "");
     const color = step.color ?? routeColor(step.route ?? "");
     lines.push({
       type: "Feature",
-      properties: { kind: "ride", color, route: step.route ?? "" },
+      properties: {
+        kind: "ride",
+        color,
+        route: step.route ?? "",
+        to: step.stops[step.stops.length - 1]?.name ?? "",
+        toward: step.toward ?? "",
+      },
       geometry: { type: "LineString", coordinates: coords },
     });
     for (const [i, s] of [step.stops[0], step.stops[step.stops.length - 1]].entries()) {
@@ -175,7 +182,7 @@ export function routeGeometry(option: PlanOption, origin: TripEnd, destination: 
   }
   const end = pointOf(destination);
   if (end) {
-    walkTo(end);
+    walkTo(end, typeof destination === "string" ? "" : (destination.name ?? "your destination"));
     stops.push({
       type: "Feature",
       properties: { name: typeof destination === "string" ? "" : (destination.name ?? "Destination"), role: "end" },
@@ -439,6 +446,67 @@ export function traced(lines: RouteGeometry["lines"], f: number): RouteGeometry[
 }
 
 /**
+ * The stretch of the trip between shares `f0` and `f1`, as one line: the comet's tail in a
+ * fly-through. One feature so the white-hot gradient runs along the whole tail.
+ */
+export function tail(lines: RouteGeometry["lines"], f0: number, f1: number): Feature {
+  const head = traced(lines, f1).features.flatMap((x) =>
+    x.geometry.type === "LineString" ? x.geometry.coordinates : [],
+  );
+  const skip = traced(lines, Math.max(0, f0)).features.flatMap((x) =>
+    x.geometry.type === "LineString" ? x.geometry.coordinates : [],
+  );
+  // Both traces match point for point until the shorter one's last point, which it cut
+  // partway along a segment: start the tail there, then carry on along the longer trace.
+  const coords = skip.length ? [skip[skip.length - 1] as Position, ...head.slice(skip.length)] : head;
+  return {
+    type: "Feature",
+    properties: {},
+    geometry: { type: "LineString", coordinates: coords.length >= 2 ? coords : [...coords, ...coords].slice(0, 2) },
+  };
+}
+
+const SHORT_WALK_M = 40; // closer than this, a straight line is the street path
+
+/**
+ * Swap each straight walk line for the real path along the streets, in place. Walks are
+ * asked for together; any that fail (offline, router down) stay straight. True if any changed.
+ */
+export async function streetWalks(
+  lines: RouteGeometry["lines"],
+  ask: (a: { lat: number; lon: number }, b: { lat: number; lon: number }) => Promise<{ coordinates: Position[] }>,
+): Promise<boolean> {
+  const walks = lines.features.filter(
+    (x) =>
+      x.properties.kind === "walk" &&
+      x.geometry.type === "LineString" &&
+      x.geometry.coordinates.length === 2 &&
+      apart(x.geometry.coordinates[0], x.geometry.coordinates[1]) > SHORT_WALK_M,
+  );
+  const found = await Promise.all(
+    walks.map((x) => {
+      const [a, b] = (x.geometry as { coordinates: Position[] }).coordinates as [Position, Position];
+      return ask({ lat: a[1], lon: a[0] }, { lat: b[1], lon: b[0] })
+        .then((r) => r.coordinates)
+        .catch(() => [] as Position[]);
+    }),
+  );
+  let changed = false;
+  walks.forEach((x, i) => {
+    const street = found[i] ?? [];
+    if (street.length < 2) return;
+    const geom = x.geometry as { coordinates: Position[] };
+    const [a, b] = geom.coordinates as [Position, Position];
+    // Keep the exact ends, so the walk still meets the station dot and the place pin.
+    geom.coordinates = [a, ...street, b];
+    changed = true;
+  });
+  return changed;
+}
+
+const apart = (a?: Position, b?: Position) => (a && b ? distanceM(a[1], a[0], b[1], b[0]) : 0);
+
+/**
  * Each train's line as a smooth curve through its stops (Catmull-Rom: it still passes
  * through every stop, so the stop dots stay on the line), instead of a straight zig-zag
  * from stop to stop. Walks stay straight. The fly-through follows this curve too, so the
@@ -503,9 +571,11 @@ const DRAW_MS = 1400;
  * (degrees clockwise from north). */
 export function pathSampler(
   lines: RouteGeometry["lines"],
-): (f: number) => { at: Position; color: string; heading: number } {
-  const segs: { a: Position; b: Position; d: number; color: string }[] = [];
+): (f: number) => { at: Position; color: string; heading: number; leg: number } {
+  const segs: { a: Position; b: Position; d: number; color: string; leg: number }[] = [];
+  let leg = -1;
   for (const x of lines.features) {
+    leg += 1;
     if (x.geometry.type !== "LineString") continue;
     const c = x.geometry.coordinates;
     const color = String(x.properties.color ?? "#2f80ff");
@@ -513,7 +583,7 @@ export function pathSampler(
       const a = c[i - 1] as Position;
       const b = c[i] as Position;
       const d = Math.hypot(b[0] - a[0], (b[1] - a[1]) * 1.32);
-      if (d > 0) segs.push({ a, b, d, color });
+      if (d > 0) segs.push({ a, b, d, color, leg });
     }
   }
   const total = segs.reduce((n, s) => n + s.d, 0);
@@ -525,14 +595,32 @@ export function pathSampler(
         const at: Position = [s.a[0] + (s.b[0] - s.a[0]) * k, s.a[1] + (s.b[1] - s.a[1]) * k];
         const east = (s.b[0] - s.a[0]) * Math.cos((s.a[1] * Math.PI) / 180);
         const heading = ((Math.atan2(east, s.b[1] - s.a[1]) * 180) / Math.PI + 360) % 360;
-        return { at, color: s.color, heading };
+        return { at, color: s.color, heading, leg: s.leg };
       }
       left -= s.d;
     }
-    return { at: [0, 0], color: "#2f80ff", heading: 0 };
+    return { at: [0, 0], color: "#2f80ff", heading: 0, leg: 0 };
   };
 }
 
+// High enough that the camera clears Midtown's towers (it sits several hundred meters back
+// from the puck), close enough on foot to read the street names.
+const WALK_ZOOM = 16.1;
+const RIDE_ZOOM = 14.9;
+const FLY_PITCH = 56;
+const WALK_ICON =
+  '<circle cx="13" cy="4" r="2"/><path d="M9.5 21l2-6 2.5 2.5V21M8 12l1.5-4.5 3.5-1 2.5 3 3 1.5M10.5 8.5L8 12l-2 1"/>';
+const PIN_ICON =
+  '<path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.4"/>';
+
+/** A round line icon for the fly-through banner, the same size as a route bullet. */
+function hudIcon(paths: string): HTMLElement {
+  const box = h("span", { class: "fly-hud-icon", "aria-hidden": "true" });
+  box.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
+  return box;
+}
+
+const TAIL = 0.045; // share of the trip the comet tail stretches behind the puck
 const LOOK_AHEAD = 0.04; // share of the trip the camera looks ahead to choose its heading
 
 /** Compass heading from one point to another, degrees clockwise from north. */
@@ -1009,6 +1097,10 @@ export async function openRouteMap(
   const closeBtn = h("button", { type: "button", class: "route-map-close glass", "aria-label": "Close map" }, "✕");
   let overview = () => undefined as void;
   let flyThrough: (btn: HTMLButtonElement) => void = () => undefined;
+  let resetFly: () => void = () => undefined;
+  let resample: () => void = () => undefined;
+  // Ask for the street paths of the walks right away, while the map loads.
+  const streets = streetWalks(path, (a, b) => api.walk(a, b));
   const overlay = h(
     "div",
     {
@@ -1022,7 +1114,10 @@ export async function openRouteMap(
     closeBtn,
     tripCard(
       option,
-      () => overview(),
+      () => {
+        resetFly(); // "Whole trip" ends a paused fly-through; the next one starts over
+        overview();
+      },
       (btn) => flyThrough(btn),
     ),
   );
@@ -1065,27 +1160,92 @@ export async function openRouteMap(
     };
     // Fly-through: the camera rides along the trip, low and tilted, turning with the line,
     // with a glowing puck where "you" are. Dragging the map, or the button, stops it.
-    const sample = pathSampler(path);
+    let sample = pathSampler(path);
+    resample = () => (sample = pathSampler(path));
     let flying = 0; // animation frame, 0 when not flying
     let places: PlaceControls | null = null; // set once the map has loaded
     const puckEl = h("div", { class: "map-puck", "aria-hidden": "true" });
     const puck = new maplibre.Marker({ element: puckEl });
+    let progress = 0; // how far the last fly-through got (0..1), so a pause can resume
     const land = (btn: HTMLButtonElement | null) => {
       if (flying) cancelAnimationFrame(flying);
       flying = 0;
       places?.calm(false);
-      puck.remove();
-      if (btn) btn.textContent = "▶ Fly through";
+      if (progress <= 0 || progress >= 1) {
+        puck.remove(); // paused: the puck marks where you stopped
+        fx(false);
+      }
+      puckEl.classList.remove("arrived");
+      if (btn) btn.textContent = progress > 0 && progress < 1 ? "▶ Resume" : "▶ Fly through";
     };
+    // Paused: stay right where it stopped so you can look around; the button resumes.
+    const pause = () => {
+      if (flying) land(flyBtn);
+    };
+    // While flying: a banner saying what you're doing on this leg, with the trip's progress,
+    // and a white-hot comet tail behind the puck. The rest of the route dims so the tail pops.
+    const hudLeg = h("div", { class: "fly-hud-leg" });
+    const hudBar = h("div", { class: "fly-hud-bar" });
+    const hud = h(
+      "div",
+      { class: "fly-hud glass", role: "status", hidden: true },
+      hudLeg,
+      h("div", { class: "fly-hud-track" }, hudBar),
+    );
+    overlay.append(hud);
+    let shownLeg = -1;
+    const showLeg = (leg: number) => {
+      if (leg === shownLeg) return;
+      shownLeg = leg;
+      const p = path.features[leg]?.properties ?? {};
+      const to = String(p.to ?? "");
+      hudLeg.replaceChildren(
+        ...(p.kind === "ride"
+          ? [
+              bullet(String(p.route ?? ""), "md"),
+              h(
+                "span",
+                {},
+                h("strong", {}, to ? `Riding to ${to}` : "Riding"),
+                p.toward ? h("small", {}, `toward ${String(p.toward)}`) : "",
+              ),
+            ]
+          : [hudIcon(WALK_ICON), h("span", {}, h("strong", {}, to ? `Walking to ${to}` : "Walking"))]),
+      );
+      hudLeg.classList.remove("is-new");
+      void hudLeg.offsetWidth; // restart the slide-in
+      hudLeg.classList.add("is-new");
+    };
+    const tailSource = () => m.getSource("fly-tail") as { setData(d: object): void } | undefined;
+    const fx = (on: boolean) => {
+      hud.hidden = !on;
+      shownLeg = -1;
+      if (!m.getLayer("trip-ride-glow")) return;
+      m.setPaintProperty("trip-ride-glow", "line-opacity", on ? 0.25 : dark ? 0.75 : 0.35);
+      m.setPaintProperty("trip-ride-flow", "line-opacity", on ? 0 : 0.7);
+      // Buildings turn to frosted glass while flying, so the route and the puck are never
+      // hidden behind a tower; they firm up again when it lands.
+      if (m.getLayer("building-3d")) {
+        m.setPaintProperty("building-3d", "fill-extrusion-opacity-transition", { duration: 600, delay: 0 });
+        m.setPaintProperty("building-3d", "fill-extrusion-opacity", on ? 0.45 : 0.96);
+      }
+      if (!on) tailSource()?.setData({ type: "FeatureCollection", features: [] });
+    };
+    let zoomNow = 15.6;
     let flyBtn: HTMLButtonElement | null = null;
+    resetFly = () => {
+      progress = 0;
+      land(flyBtn);
+    };
     flyThrough = (btn) => {
       flyBtn = btn;
       if (flying) {
-        land(btn);
-        overview();
+        pause();
         return;
       }
-      btn.textContent = "■ Stop";
+      if (progress >= 1) progress = 0;
+      const from = progress;
+      btn.textContent = "❚❚ Pause";
       const kms = path.features.reduce((n, x) => {
         const c = x.geometry.type === "LineString" ? x.geometry.coordinates : [];
         return (
@@ -1093,24 +1253,37 @@ export async function openRouteMap(
         );
       }, 0);
       const duration = Math.max(9000, Math.min(22000, kms * 1400));
-      const first = sample(0);
-      // Face down the line: from the start toward a point a little way ahead.
-      let heading = headingBetween(first.at, sample(LOOK_AHEAD).at);
+      const ease = (k: number) => (k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2);
+      const first = sample(ease(from));
+      // Face down the line: from here toward a point a little way ahead.
+      let heading = headingBetween(first.at, sample(Math.min(1, ease(from) + LOOK_AHEAD)).at);
       let cam: Position = first.at;
       puck.setLngLat(first.at).addTo(m);
       places?.calm(true);
-      m.easeTo({ center: first.at, zoom: 15.6, pitch: 60, bearing: heading, duration: still ? 0 : 1400 });
-      const begin = performance.now() + (still ? 0 : 1400);
+      fx(true);
+      showLeg(first.leg);
+      const settle = still ? 0 : from > 0 ? 700 : 1400;
+      zoomNow = path.features[first.leg]?.properties.kind === "walk" ? WALK_ZOOM : RIDE_ZOOM;
+      m.easeTo({ center: first.at, zoom: zoomNow, pitch: FLY_PITCH, bearing: heading, duration: settle });
+      // Start the clock as if we'd already flown `from` of the way.
+      const begin = performance.now() + settle - from * duration;
       let lastT = begin;
       const frame = (now: number) => {
         if (!overlay.isConnected) return;
-        const k = Math.max(0, Math.min(1, (now - begin) / duration));
+        const k = Math.max(from, Math.min(1, (now - begin) / duration));
+        progress = k;
         // Ease in and out so it starts and stops gently.
-        const f = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+        const f = ease(k);
         const here = sample(f);
         puckEl.style.setProperty("--puck", here.color);
         puck.setLngLat(here.at);
-        if (now >= begin) {
+        showLeg(here.leg);
+        hudBar.style.width = `${(f * 100).toFixed(1)}%`;
+        hudBar.style.background = here.color;
+        const comet = tail(path, f - TAIL, f);
+        comet.properties.color = here.color;
+        tailSource()?.setData(comet);
+        if (now >= begin + from * duration) {
           // Smoothing by elapsed time, not per frame, so it glides the same at 30 or 120 fps.
           // The camera trails the puck a touch and turns toward where the line is going,
           // like a driver looking down the road, instead of snapping to each bend.
@@ -1123,17 +1296,47 @@ export async function openRouteMap(
           if (ahead[0] !== here.at[0] || ahead[1] !== here.at[1]) {
             heading = turnToward(heading, headingBetween(here.at, ahead), turn);
           }
-          m.jumpTo({ center: cam, bearing: heading });
+          // Swoop low and close on foot, pull back a little on a train to see it go.
+          const kindNow = path.features[here.leg]?.properties.kind;
+          zoomNow += ((kindNow === "walk" ? WALK_ZOOM : RIDE_ZOOM) - zoomNow) * (1 - Math.exp(-dt / 900));
+          m.jumpTo({ center: cam, bearing: heading, zoom: zoomNow });
         }
         if (k < 1) flying = requestAnimationFrame(frame);
         else {
-          land(btn);
-          overview();
+          // Arrived: a burst at the destination, then rise back to the whole trip.
+          flying = 0;
+          puckEl.classList.add("arrived");
+          hudLeg.replaceChildren(hudIcon(PIN_ICON), h("strong", {}, "You're there"));
+          setTimeout(
+            () => {
+              if (!overlay.isConnected || flying) return;
+              land(btn);
+              overview();
+            },
+            still ? 0 : 1600,
+          );
         }
       };
       flying = requestAnimationFrame(frame);
     };
-    m.on("dragstart", () => flying && land(flyBtn));
+    // Any touch on the map pauses it: a drag, a pinch, a twist, or just a tap to stop and look.
+    const surface = m.getCanvasContainer();
+    let pausedByTap = false;
+    surface.addEventListener("pointerdown", () => {
+      pausedByTap = flying !== 0;
+      pause();
+    });
+    // The tap that paused it is just a pause: don't also drop a pin or open a station there.
+    surface.addEventListener(
+      "click",
+      (e) => {
+        if (pausedByTap) e.stopPropagation();
+        pausedByTap = false;
+      },
+      true,
+    );
+    surface.addEventListener("wheel", pause, { passive: true });
+    m.on("dragstart", pause);
     m.addControl(new maplibre.NavigationControl({ showCompass: true, visualizePitch: true }), "top-right");
     m.addControl(new maplibre.AttributionControl({ compact: true }), "top-left");
     m.addControl(
@@ -1204,6 +1407,39 @@ export async function openRouteMap(
         filter: ride,
         layout: round,
         paint: { "line-color": "#ffffff", "line-width": 2.5, "line-opacity": 0.7, "line-dasharray": FLOW[0] },
+      });
+      // The fly-through's comet tail: a colored halo with a core fading to white at the puck.
+      m.addSource("fly-tail", {
+        type: "geojson",
+        lineMetrics: true,
+        data: { type: "FeatureCollection", features: [] },
+      });
+      m.addLayer({
+        id: "fly-tail-glow",
+        type: "line",
+        source: "fly-tail",
+        layout: round,
+        paint: { "line-color": ["get", "color"], "line-width": 30, "line-blur": 16, "line-opacity": 0.95 },
+      });
+      m.addLayer({
+        id: "fly-tail-core",
+        type: "line",
+        source: "fly-tail",
+        layout: round,
+        paint: {
+          "line-width": 7,
+          "line-gradient": [
+            "interpolate",
+            ["linear"],
+            ["line-progress"],
+            0,
+            "rgba(255,255,255,0)",
+            0.6,
+            "rgba(255,255,255,0.55)",
+            1,
+            "rgba(255,255,255,1)",
+          ],
+        },
       });
       m.addLayer({
         id: "trip-via",
@@ -1281,19 +1517,27 @@ export async function openRouteMap(
         requestAnimationFrame(flow);
       }
       overview(); // the fly-in
+      const tripLines = () => m.getSource("trip-lines") as { setData(d: object): void } | undefined;
+      let drawing = !still; // while the trip draws itself in, each frame already reads `path`
       if (!still) {
         m.once("moveend", () => {
           const start = performance.now();
-          const lines = m.getSource("trip-lines") as { setData(d: object): void } | undefined;
           const step = (now: number) => {
             if (!overlay.isConnected) return;
             const k = Math.min(1, (now - start) / DRAW_MS);
-            lines?.setData(traced(path, 1 - (1 - k) ** 3));
+            tripLines()?.setData(traced(path, 1 - (1 - k) ** 3));
             if (k < 1) requestAnimationFrame(step);
+            else drawing = false;
           };
           requestAnimationFrame(step);
         });
       }
+      // The walks' street paths arrive: redraw them and let the fly-through walk the streets too.
+      void streets.then((changed) => {
+        if (!changed || !overlay.isConnected) return;
+        resample();
+        if (!drawing) tripLines()?.setData(path);
+      });
     });
   } catch {
     status.textContent = "The map needs a connection. The step-by-step route below works offline.";

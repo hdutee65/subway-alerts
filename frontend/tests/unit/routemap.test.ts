@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PlanOption, PlanStep } from "../../src/api";
-import { routeGeometry } from "../../src/views/routemap";
+import { routeGeometry, streetWalks, tail } from "../../src/views/routemap";
 
 const stop = (id: string, lat: number, lon: number) => ({ id, name: id, lat, lon, offset_s: 0 });
 const step = (s: Partial<PlanStep>): PlanStep =>
@@ -242,5 +242,77 @@ describe("live train requests", () => {
     expect(batches.flat()).toEqual(all);
     for (const b of batches) expect(b.join(",").length).toBeLessThanOrEqual(60);
     expect(routeBatches(["L"])).toEqual([["L"]]);
+  });
+});
+
+describe("fly-through comet tail", () => {
+  const lines = {
+    type: "FeatureCollection" as const,
+    features: [
+      {
+        type: "Feature" as const,
+        properties: { kind: "walk" },
+        geometry: {
+          type: "LineString" as const,
+          coordinates: [
+            [0, 0],
+            [1, 0],
+          ] as [number, number][],
+        },
+      },
+      {
+        type: "Feature" as const,
+        properties: { kind: "ride" },
+        geometry: {
+          type: "LineString" as const,
+          coordinates: [
+            [1, 0],
+            [3, 0],
+          ] as [number, number][],
+        },
+      },
+    ],
+  };
+  it("runs from one share of the trip to another, across legs", () => {
+    const c = tail(lines, 0.25, 0.5).geometry.coordinates as [number, number][];
+    expect(c[0]?.[0]).toBeCloseTo(0.75);
+    expect(c[c.length - 1]?.[0]).toBeCloseTo(1.5);
+  });
+  it("starts at the beginning when the share is below zero", () => {
+    const c = tail(lines, -0.1, 0.1).geometry.coordinates as [number, number][];
+    expect(c[0]).toEqual([0, 0]);
+  });
+});
+
+describe("streetWalks", () => {
+  const walk = (a: [number, number], b: [number, number]) => ({
+    type: "FeatureCollection" as const,
+    features: [
+      {
+        type: "Feature" as const,
+        properties: { kind: "walk" },
+        geometry: { type: "LineString" as const, coordinates: [a, b] },
+      },
+    ],
+  });
+  it("swaps a straight walk for the street path, keeping its ends", async () => {
+    const lines = walk([-73.9858, 40.7482], [-73.9907, 40.7501]);
+    const changed = await streetWalks(lines, async () => ({
+      coordinates: [
+        [-73.9858, 40.7482],
+        [-73.9883, 40.7492],
+        [-73.9907, 40.7501],
+      ],
+    }));
+    expect(changed).toBe(true);
+    expect(lines.features[0]?.geometry.coordinates).toHaveLength(5);
+  });
+  it("keeps the straight line when the router fails or the walk is tiny", async () => {
+    const lines = walk([-73.9858, 40.7482], [-73.9907, 40.7501]);
+    expect(await streetWalks(lines, () => Promise.reject(new Error("offline")))).toBe(false);
+    const tiny = walk([-73.9858, 40.7482], [-73.9859, 40.7482]);
+    let asked = false;
+    await streetWalks(tiny, async () => ((asked = true), { coordinates: [] }));
+    expect(asked).toBe(false);
   });
 });

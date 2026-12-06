@@ -4415,3 +4415,135 @@ nav a[aria-current="page"] .nav-icon svg {
   border: 1px solid currentColor;
   vertical-align: -3px;
 }
+
+/* ===== Fly-through: leg banner, living puck, arrival burst ============================== */
+.fly-hud {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 64px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(320px, calc(100% - 120px));
+  padding: 10px 14px 12px;
+  border-radius: 16px;
+  z-index: 3;
+  color: #fff;
+  background: rgb(12 16 22 / 0.62);
+  -webkit-backdrop-filter: blur(16px) saturate(1.5);
+  backdrop-filter: blur(16px) saturate(1.5);
+  border: 1px solid rgb(255 255 255 / 0.12);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.35);
+}
+.fly-hud[hidden] {
+  display: none;
+}
+.fly-hud-leg {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+}
+.fly-hud-leg.is-new {
+  animation: fly-leg-in 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.fly-hud-leg > span:last-child {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+  min-width: 0;
+}
+.fly-hud-leg strong {
+  font-size: 0.95rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fly-hud-leg small {
+  font-size: 0.75rem;
+  opacity: 0.7;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fly-hud-walk {
+  font-size: 1.4rem;
+  width: 30px;
+  text-align: center;
+}
+.fly-hud-track {
+  margin-top: 9px;
+  height: 4px;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 0.15);
+  overflow: hidden;
+}
+.fly-hud-bar {
+  height: 100%;
+  width: 0;
+  border-radius: 2px;
+  box-shadow: 0 0 10px currentColor;
+  transition: background 0.4s;
+}
+@keyframes fly-leg-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+
+/* The puck breathes a ring of its line's color while it moves. */
+.map-puck::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 2px solid var(--puck);
+  animation: puck-ring 1.4s ease-out infinite;
+  pointer-events: none;
+}
+@keyframes puck-ring {
+  from {
+    transform: scale(1);
+    opacity: 0.9;
+  }
+  to {
+    transform: scale(3.4);
+    opacity: 0;
+  }
+}
+.map-puck.arrived::before {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgb(255 255 255 / 0.9), var(--puck) 45%, transparent 70%);
+  animation: puck-burst 1.2s ease-out forwards;
+  pointer-events: none;
+}
+@keyframes puck-burst {
+  from {
+    transform: scale(0.6);
+    opacity: 1;
+  }
+  to {
+    transform: scale(9);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .map-puck::after,
+  .map-puck.arrived::before,
+  .fly-hud-leg.is-new {
+    animation: none;
+  }
+}
+.fly-hud-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  color: #fff;
+  background: rgb(255 255 255 / 0.14);
+  border: 1px solid rgb(255 255 255 / 0.2);
+}
