@@ -4354,3 +4354,64 @@ nav a[aria-current="page"] .nav-icon svg {
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 15%, transparent);
 }
+
+/* ===== iPhone alerts: Home Screen guide ================================================= */
+.hs-guide {
+  margin-top: 12px;
+  padding: 14px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
+}
+.hs-guide-title {
+  margin: 0 0 12px;
+  font-weight: 700;
+}
+.hs-steps {
+  counter-reset: hs;
+}
+.hs-steps li {
+  counter-increment: hs;
+  display: block;
+  position: relative;
+  padding-left: 40px;
+  min-height: 28px;
+}
+.hs-steps li::before {
+  content: counter(hs);
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  font-weight: 700;
+  font-size: 0.85rem;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+}
+.hs-steps li strong,
+.hs-steps li .muted {
+  display: block;
+}
+.hs-steps li .muted {
+  font-size: 0.88rem;
+}
+.hs-open {
+  display: inline-block;
+  margin-top: 6px;
+  text-decoration: none;
+}
+.share-glyph {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  font-size: 0.75rem;
+  color: var(--accent);
+  border: 1px solid currentColor;
+  vertical-align: -3px;
+}

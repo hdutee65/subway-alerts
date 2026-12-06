@@ -42,25 +42,7 @@ export async function renderSettings(root: HTMLElement, signal: AbortSignal): Pr
     } else if (state !== "off" && !isNativeApp() && !(state === "unsupported" && isIosBrowserTab())) {
       pushBox.append(h("div", { class: "push-help", "data-testid": "push-help" }, h("p", {}, help.why), steps));
     }
-    if (isNativeApp()) {
-      // Push inside an App Store app goes through Apple's service and needs a paid developer
-      // account, so for now the Home Screen web app is the way to get alerts.
-      pushBox.append(
-        h(
-          "p",
-          { class: "muted small" },
-          "Alerts aren't in the iPhone app yet. To get them, open hdutee65.github.io/subway-alerts in Safari, tap Share, then “Add to Home Screen”, and turn on notifications there.",
-        ),
-      );
-    } else if (isIosBrowserTab()) {
-      pushBox.append(
-        h(
-          "p",
-          { class: "muted small" },
-          "On iPhone or iPad: tap Share, then “Add to Home Screen”, and open the app from there to turn on notifications.",
-        ),
-      );
-    }
+    if (isNativeApp() || isIosBrowserTab()) pushBox.append(homeScreenGuide(isNativeApp()));
     if (state === "off") {
       pushBox.append(
         h(
@@ -268,5 +250,55 @@ function appearance(): HTMLElement {
     h("h2", {}, "Appearance"),
     h("p", { class: "muted" }, "Automatic follows your phone's light or dark setting."),
     row,
+  );
+}
+
+const SITE = "https://hdutee65.github.io/subway-alerts/";
+
+/**
+ * iPhone alerts come through the Home Screen web app: iOS lets a web app added to the
+ * Home Screen send notifications (iOS 16.4+), while push in the App Store-style app would
+ * need a paid Apple developer account. Spell out the steps, starting from wherever you are.
+ */
+function homeScreenGuide(native: boolean): HTMLElement {
+  const step = (title: string, ...rest: (string | HTMLElement)[]) => h("li", {}, h("strong", {}, title), ...rest);
+  const shareIcon = h("span", { class: "share-glyph", "aria-label": "Share" }, "⬆︎");
+  return h(
+    "div",
+    { class: "hs-guide" },
+    h("p", { class: "hs-guide-title" }, "Get alerts on your iPhone"),
+    h(
+      "ol",
+      { class: "empty-steps hs-steps" },
+      ...(native
+        ? [
+            step(
+              "Open the site in Safari",
+              // A link to another site leaves the app and opens in Safari.
+              h(
+                "a",
+                { class: "btn btn-primary btn-small hs-open", href: SITE, target: "_blank", rel: "noopener" },
+                "Open in Safari",
+              ),
+            ),
+          ]
+        : []),
+      step(
+        "Add it to your Home Screen",
+        h("span", { class: "muted" }, "Tap ", shareIcon, " Share, then “Add to Home Screen”."),
+      ),
+      step(
+        "Open it from the Home Screen",
+        h("span", { class: "muted" }, "Go to Settings and tap Turn on notifications."),
+      ),
+      step(
+        "Add your commutes there",
+        h(
+          "span",
+          { class: "muted" },
+          "The Home Screen app keeps its own list, and alerts come for the commutes in it.",
+        ),
+      ),
+    ),
   );
 }
