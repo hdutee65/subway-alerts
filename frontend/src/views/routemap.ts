@@ -9,10 +9,10 @@
 
 import type { FilterSpecification } from "maplibre-gl";
 import { locationAllowed } from "../locate";
-import { type LiveTrain, type PlanOption, type TripEnd, api } from "../api";
-import { bullet, routeColor } from "../bullets";
+import { type LineStatus, type LiveTrain, type PlanOption, type TripEnd, api } from "../api";
+import { bullet, routeColor, routeName } from "../bullets";
 import { h } from "../dom";
-import { clockTime } from "../format";
+import { clockTime, directionLabel, severityClass } from "../format";
 import { localPlanner } from "../offline/data";
 
 type Position = [number, number]; // [lon, lat], GeoJSON order
@@ -244,39 +244,100 @@ interface TrainMap {
 type Points = ReturnType<typeof trainFeatures>;
 const GLIDE_MS = 1500;
 
+/** The server takes up to 60 characters of routes a request; split longer lists. */
+export function routeBatches(routes: string[], max = 60): string[][] {
+  const batches: string[][] = [];
+  let batch: string[] = [];
+  for (const r of routes) {
+    if (batch.length && [...batch, r].join(",").length > max) {
+      batches.push(batch);
+      batch = [];
+    }
+    batch.push(r);
+  }
+  if (batch.length) batches.push(batch);
+  return batches;
+}
+
+/** Every live train on these lines, all drawn alike (the Explore map has no "my train"). */
+export function networkTrainFeatures(trains: LiveTrain[]): Points {
+  return {
+    type: "FeatureCollection",
+    features: trains.map((t) => ({
+      type: "Feature",
+      properties: {
+        id: t.trip_id,
+        route: t.route,
+        color: routeColor(t.route),
+        mine: 1,
+        direction: t.direction,
+        next_stop: t.next_stop,
+        eta_s: t.eta_s,
+        at_station: t.at_station ? 1 : 0,
+      },
+      geometry: { type: "Point", coordinates: [t.lon, t.lat] },
+    })),
+  };
+}
+
 function followTrains(m: TrainMap, option: PlanOption, overlay: HTMLElement, still: boolean): void {
   // Trains only: the trip feeds don't say where buses are.
   const routes = [
     ...new Set(option.steps.filter((s) => s.kind === "ride" && s.route && s.mode !== "bus").map((s) => s.route ?? "")),
   ];
+  showTrains(m, routes, (t) => trainFeatures(t, option), overlay, still, false);
+}
+
+/**
+ * Live trains as dots, refreshed every 15 s until the map closes. On a trip map your
+ * trains stand out; on the Explore map (`everywhere`) every train is a small dot that
+ * grows, and gets its letter, as you zoom in.
+ */
+function showTrains(
+  m: TrainMap,
+  routes: string[],
+  toPoints: (t: LiveTrain[]) => Points,
+  overlay: HTMLElement,
+  still: boolean,
+  everywhere: boolean,
+): void {
   if (!routes.length) return;
   m.addSource("trains", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
   const mine = ["==", ["get", "mine"], 1];
-  m.addLayer({
-    id: "train-halo",
-    type: "circle",
-    source: "trains",
-    filter: mine,
-    paint: { "circle-radius": 18, "circle-color": ["get", "color"], "circle-opacity": 0.3, "circle-blur": 0.8 },
-  });
+  if (!everywhere)
+    m.addLayer({
+      id: "train-halo",
+      type: "circle",
+      source: "trains",
+      filter: mine,
+      paint: { "circle-radius": 18, "circle-color": ["get", "color"], "circle-opacity": 0.3, "circle-blur": 0.8 },
+    });
   m.addLayer({
     id: "trains",
     type: "circle",
     source: "trains",
-    paint: {
-      "circle-radius": ["case", mine, 9, 5],
-      "circle-color": ["get", "color"],
-      "circle-opacity": ["case", mine, 1, 0.4],
-      "circle-stroke-width": ["case", mine, 2.5, 1],
-      "circle-stroke-color": "#ffffff",
-      "circle-stroke-opacity": ["case", mine, 1, 0.4],
-    },
+    paint: everywhere
+      ? {
+          "circle-radius": ["interpolate", ["linear"], ["zoom"], 10, 2.5, 13, 5, 15, 9],
+          "circle-color": ["get", "color"],
+          "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 10, 0.5, 15, 2],
+          "circle-stroke-color": "#ffffff",
+        }
+      : {
+          "circle-radius": ["case", mine, 9, 5],
+          "circle-color": ["get", "color"],
+          "circle-opacity": ["case", mine, 1, 0.4],
+          "circle-stroke-width": ["case", mine, 2.5, 1],
+          "circle-stroke-color": "#ffffff",
+          "circle-stroke-opacity": ["case", mine, 1, 0.4],
+        },
   });
   m.addLayer({
     id: "train-labels",
     type: "symbol",
     source: "trains",
     filter: mine,
+    ...(everywhere ? { minzoom: 14 } : {}),
     layout: {
       "text-field": ["get", "route"],
       "text-font": ["Noto Sans Bold"],
@@ -312,9 +373,8 @@ function followTrains(m: TrainMap, option: PlanOption, overlay: HTMLElement, sti
   const load = () => {
     if (!overlay.isConnected) return clearInterval(timer);
     if (document.visibilityState !== "visible") return;
-    api
-      .trains(routes)
-      .then(({ trains }) => glide(trainFeatures(trains, option)))
+    Promise.all(routeBatches(routes).map((batch) => api.trains(batch)))
+      .then((answers) => glide(toPoints(answers.flatMap((a) => a.trains))))
       .catch(() => undefined); // the route is still drawn; trains come back on the next try
   };
   const timer = setInterval(load, TRAINS_REFRESH_MS);
@@ -879,6 +939,8 @@ function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere
     m.easeTo({ center: [lon, lat], zoom: Math.max(m.getZoom(), 15), duration: 700 });
   };
   m.on("click", (e) => {
+    // A live train has its own card (see openExploreMap); don't drop a pin under it.
+    if (m.getLayer("trains") && m.queryRenderedFeatures(e.point, { layers: ["trains"] }).length) return;
     const hit = m.queryRenderedFeatures(e.point, { layers: layers.filter((id) => m.getLayer(id)) })[0];
     pin?.remove();
     if (hit && hit.geometry.type === "Point") {
@@ -1403,7 +1465,71 @@ export async function openExploreMap(onGo: GoHere): Promise<void> {
         });
       void localPlanner()
         // Under the buildings: close up, the lines run down the avenues between the towers.
-        .then((p) => addNetwork(m, p.data, dark, m.getLayer("building-3d") ? "building-3d" : undefined))
+        .then((p) => {
+          addNetwork(m, p.data, dark, m.getLayer("building-3d") ? "building-3d" : undefined);
+          // Every subway train, live, gliding along. The LIRR's feed isn't in this view.
+          const subway = Object.entries(p.data.routes)
+            .filter(([, r]) => !r.mode || r.mode === "subway")
+            .map(([id]) => id);
+          showTrains(m, subway, networkTrainFeatures, overlay, still, true);
+          // Tap a train: which one, where it's going next, and how its line is running.
+          const status = new Map<string, LineStatus>();
+          void api
+            .status()
+            .then((d) => d.lines.forEach((l) => status.set(l.route, l)))
+            .catch(() => undefined);
+          let card: InstanceType<MapLib["Popup"]> | null = null;
+          m.on("click", (e) => {
+            const f = m.getLayer("trains") ? m.queryRenderedFeatures(e.point, { layers: ["trains"] })[0] : undefined;
+            card?.remove();
+            if (!f || f.geometry.type !== "Point") return;
+            const t = f.properties ?? {};
+            const route = String(t.route);
+            const line = status.get(route);
+            const where = p.name(String(t.next_stop));
+            const mins = Math.max(0, Math.round(Number(t.eta_s) / 60));
+            card = new maplibre.Popup({
+              closeButton: false,
+              offset: 14,
+              className: "place-pop train-pop",
+              maxWidth: "260px",
+            })
+              .setLngLat(f.geometry.coordinates as Position)
+              .setDOMContent(
+                h(
+                  "div",
+                  { class: "train-card" },
+                  h(
+                    "div",
+                    { class: "train-card-head" },
+                    bullet(route, "lg"),
+                    h(
+                      "div",
+                      {},
+                      h("strong", {}, `${routeName(route)}`),
+                      h("small", { class: "place-kind" }, directionLabel(String(t.direction))),
+                    ),
+                  ),
+                  h(
+                    "p",
+                    { class: "train-card-next" },
+                    Number(t.at_station)
+                      ? `At ${where} now`
+                      : `Next: ${where} · ${mins <= 0 ? "arriving" : `${mins} min`}`,
+                  ),
+                  line
+                    ? h(
+                        "span",
+                        { class: `train-state sev-${severityClass(line.severity)}` },
+                        h("span", { class: "dot", "aria-hidden": "true" }),
+                        line.status,
+                      )
+                    : null,
+                ),
+              )
+              .addTo(m);
+          });
+        })
         .catch(() => undefined)
         .finally(() => (still ? dive() : window.setTimeout(dive, 600)));
       // Already allowed to know where you are: start there instead of Midtown.

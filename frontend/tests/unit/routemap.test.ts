@@ -233,3 +233,14 @@ describe("subway network lines", () => {
     ]);
   });
 });
+
+describe("live train requests", () => {
+  it("splits a long list of lines so each request fits the server's limit", async () => {
+    const { routeBatches } = await import("../../src/views/routemap");
+    const all = "1 2 3 4 5 6 6X 7 7X A C E B D F FX M G J Z L N Q R W GS FS H SI".split(" ");
+    const batches = routeBatches(all);
+    expect(batches.flat()).toEqual(all);
+    for (const b of batches) expect(b.join(",").length).toBeLessThanOrEqual(60);
+    expect(routeBatches(["L"])).toEqual([["L"]]);
+  });
+});

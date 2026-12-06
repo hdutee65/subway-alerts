@@ -4106,3 +4106,77 @@ body:has(.go-pill:not([hidden])) #view {
 .explore-map .maplibregl-ctrl-top-left {
   top: calc(env(safe-area-inset-top) + 112px);
 }
+
+/* Explore: a tapped live train */
+.train-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 190px;
+}
+.train-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.train-card-head strong {
+  display: block;
+  font-size: 0.95rem;
+  line-height: 1.2;
+}
+.train-card-next {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+.train-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 3px 10px 3px 8px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--sev);
+  background: color-mix(in srgb, var(--sev) 16%, transparent);
+}
+.train-state .dot {
+  margin: 0;
+  width: 8px;
+  height: 8px;
+}
+
+/* ===== Bottom tab bar: glass, line icons, a lit pill under the current tab ============== */
+nav {
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  backdrop-filter: blur(20px) saturate(1.4);
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+nav a {
+  gap: 3px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  transition: color 0.2s;
+}
+nav a .nav-icon {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 30px;
+  border-radius: 999px;
+  transition:
+    background 0.25s,
+    transform 0.2s;
+}
+nav a[aria-current="page"] .nav-icon {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  transform: translateY(-1px);
+}
+nav a:active .nav-icon {
+  transform: scale(0.92);
+}
+nav a[aria-current="page"] .nav-icon svg {
+  stroke-width: 2.4;
+}
