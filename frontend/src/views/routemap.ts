@@ -849,7 +849,7 @@ function setPhotoMap(m: MapInstance, on: boolean): void {
  * Street View of where you are (or, without location, the middle of the map), facing the
  * way the map is turned. Only shown when the app was built with a Google key.
  */
-function streetViewControl(m: MapInstance): { onAdd(): HTMLElement; onRemove(): void } {
+function streetViewControl(m: MapInstance, maplibre: MapLib, dark: boolean): { onAdd(): HTMLElement; onRemove(): void } {
   const btn = h("button", {
     type: "button",
     class: "map-sv-btn",
@@ -871,7 +871,7 @@ function streetViewControl(m: MapInstance): { onAdd(): HTMLElement; onRemove(): 
           /* no fix: the middle of the map */
         }
       }
-      openStreetView(spot.lat, spot.lon, m.getBearing(), title);
+      openStreetView({ at: spot, heading: m.getBearing(), title, maplibre, style: dark ? STYLE_DARK : STYLE_LIGHT });
     })();
   });
   const box = h("div", { class: "maplibregl-ctrl maplibregl-ctrl-group" }, btn);
@@ -961,7 +961,7 @@ function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere
   }
 
   addAerial(m, dark, firstStreet);
-  if (streetViewReady()) m.addControl(streetViewControl(m), "top-right");
+  if (streetViewReady()) m.addControl(streetViewControl(m, maplibre, dark), "top-right");
 
   // Tilted, the map meets a sky with haze at the horizon instead of ending in a blank band,
   // and buildings are lit from one side so their walls read as walls.
