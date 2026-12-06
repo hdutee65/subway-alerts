@@ -4602,6 +4602,9 @@ nav a[aria-current="page"] .nav-icon svg {
   cursor: pointer;
 }
 .la-expand { padding: 0; width: 34px; font-size: 1rem; }
+.la-compass { padding: 0; width: 34px; display: grid; place-items: center; }
+.la-compass-icon { display: grid; transition: transform 0.2s; }
+.la-compass[aria-pressed="true"] { background: #2f80ff; }
 .la-badge {
   position: absolute;
   left: 12px;

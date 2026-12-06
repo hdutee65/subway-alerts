@@ -58,6 +58,9 @@ function loadGoogle(): Promise<any> {
   return google;
 }
 
+const COMPASS =
+  '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z" fill="currentColor" stroke="none"/></svg>';
+
 const BINOCULARS =
   '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M5.5 6a2 2 0 0 1 2-2h1a1.5 1.5 0 0 1 1.5 1.5V8h4V5.5A1.5 1.5 0 0 1 15.5 4h1a2 2 0 0 1 2 2l1.9 8.2A4 4 0 1 1 13 16v-2h-2v2a4 4 0 1 1-7.4-1.8zM7 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4m10 0a2 2 0 1 0 0-4 2 2 0 0 0 0 4"/></svg>';
 
@@ -81,11 +84,17 @@ export function openStreetView({ at, heading, title = "Street View", maplibre, s
     "⤢",
   ) as HTMLButtonElement;
   const done = h("button", { type: "button", class: "la-btn la-done" }, "Done");
+  const compass = h(
+    "button",
+    { type: "button", class: "la-btn la-compass", "aria-label": "Point where my phone points", "aria-pressed": "false" },
+    h("span", { class: "la-compass-icon", "aria-hidden": "true" }),
+  ) as HTMLButtonElement;
+  (compass.firstElementChild as HTMLElement).innerHTML = COMPASS;
   const card = h(
     "div",
     { class: "la-card" },
     photos,
-    h("div", { class: "la-top" }, expand, done),
+    h("div", { class: "la-top" }, compass, expand, done),
     h("span", { class: "la-badge", "aria-hidden": "true" }, h("span", { class: "la-badge-icon" })),
   );
   (card.querySelector(".la-badge-icon") as HTMLElement).innerHTML = BINOCULARS;
@@ -126,6 +135,9 @@ export function openStreetView({ at, heading, title = "Street View", maplibre, s
 
   // Photos: live panorama if Google lets us, else the embed.
   let goTo: (p: LatLon) => void = () => undefined;
+  // Turn the photos to a compass heading. The embed can only do it by reloading, so it
+  // waits for a real turn and doesn't reload more than about once a second.
+  let lookAt: (deg: number) => void = () => undefined;
   const useEmbed = () => {
     const frame = h("iframe", {
       class: "la-frame",
@@ -138,6 +150,15 @@ export function openStreetView({ at, heading, title = "Street View", maplibre, s
     goTo = (p) => {
       follow(p);
       frame.src = streetViewUrl(p.lat, p.lon, facing);
+    };
+    let shown = facing;
+    let last = 0;
+    lookAt = (deg) => {
+      const now = Date.now();
+      if (angleGap(deg, shown) < 25 || now - last < 1200) return;
+      shown = deg;
+      last = now;
+      frame.src = streetViewUrl(here.lat, here.lon, deg);
     };
   };
   const onAuthFail = () => useEmbed();
@@ -165,6 +186,18 @@ export function openStreetView({ at, heading, title = "Street View", maplibre, s
         if (p) follow({ lat: p.lat(), lon: p.lng() });
       });
       pano.addListener("pov_changed", () => face(pano.getPov().heading));
+      lookAt = (deg) => pano.setPov({ heading: deg, pitch: pano.getPov().pitch });
+      // Without billing set up, Google still draws the photos but stamps them "For
+      // development purposes only". The free embed has no stamp, so switch to it.
+      let checks = 0;
+      const stamp = setInterval(() => {
+        if (!sheet.isConnected || ++checks > 10) return clearInterval(stamp);
+        if (box.textContent?.includes("development purposes")) {
+          clearInterval(stamp);
+          authFailed = true;
+          useEmbed();
+        }
+      }, 800);
       const service = new g.maps.StreetViewService();
       goTo = (p) => {
         // Snap to the nearest street photo, outdoors, within a short walk.
@@ -180,6 +213,46 @@ export function openStreetView({ at, heading, title = "Street View", maplibre, s
 
   m.on("click", (e) => goTo({ lat: e.lngLat.lat, lon: e.lngLat.lng }));
 
+  // Compass: the photos and the map marker turn as you turn the phone.
+  let smooth: number | null = null;
+  let heard = false;
+  const onTurn = (e: DeviceOrientationEvent) => {
+    const deg = compassHeading(e);
+    if (deg === null) return;
+    heard = true;
+    smooth = smooth === null ? deg : (smooth + 0.25 * signedGap(deg, smooth) + 360) % 360;
+    face(smooth);
+    m.easeTo({ bearing: smooth, duration: 200 });
+    lookAt(smooth);
+  };
+  const compassOff = () => {
+    window.removeEventListener("deviceorientation", onTurn);
+    window.removeEventListener("deviceorientationabsolute", onTurn as EventListener);
+    compass.setAttribute("aria-pressed", "false");
+    m.easeTo({ bearing: 0, duration: 400 });
+  };
+  compass.addEventListener("click", async () => {
+    if (compass.getAttribute("aria-pressed") === "true") return compassOff();
+    // iPhone asks once; this has to happen in the tap itself.
+    const ask = (DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> })
+      .requestPermission;
+    if (ask && (await ask().catch(() => "denied")) !== "granted") {
+      note.textContent = "Allow Motion & Orientation access to use the compass.";
+      return;
+    }
+    smooth = null;
+    heard = false;
+    window.addEventListener("deviceorientation", onTurn);
+    window.addEventListener("deviceorientationabsolute", onTurn as EventListener);
+    compass.setAttribute("aria-pressed", "true");
+    setTimeout(() => {
+      if (!heard && compass.getAttribute("aria-pressed") === "true") {
+        compassOff();
+        note.textContent = "This device doesn't have a compass.";
+      }
+    }, 2000);
+  });
+
   expand.addEventListener("click", () => {
     const big = sheet.classList.toggle("is-big");
     expand.setAttribute("aria-pressed", String(big));
@@ -188,6 +261,7 @@ export function openStreetView({ at, heading, title = "Street View", maplibre, s
   });
   const close = () => {
     authListeners.delete(onAuthFail);
+    compassOff();
     document.removeEventListener("keydown", onKey);
     m.remove();
     sheet.remove();
@@ -197,3 +271,20 @@ export function openStreetView({ at, heading, title = "Street View", maplibre, s
   document.addEventListener("keydown", onKey);
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
+
+/** Degrees clockwise from north the phone's top points, or null if the event can't say. */
+export function compassHeading(e: DeviceOrientationEvent): number | null {
+  const ios = (e as DeviceOrientationEvent & { webkitCompassHeading?: number }).webkitCompassHeading;
+  if (typeof ios === "number" && !Number.isNaN(ios)) return ios;
+  if (e.absolute && typeof e.alpha === "number") return (360 - e.alpha) % 360;
+  return null;
+}
+
+/** The turn from b to a, -180..180. */
+export function signedGap(a: number, b: number): number {
+  return ((a - b + 540) % 360) - 180;
+}
+
+function angleGap(a: number, b: number): number {
+  return Math.abs(signedGap(a, b));
+}
