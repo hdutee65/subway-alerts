@@ -10,7 +10,7 @@
 import { isDark } from "../theme";
 import type { ExpressionSpecification, FilterSpecification } from "maplibre-gl";
 import { locate, locationAllowed, watchLocation } from "../locate";
-import { openStreetView, streetViewReady } from "../streetview";
+import { compassHeading, openStreetView, streetViewReady } from "../streetview";
 import { type LineStatus, type LiveTrain, type NearbyBus, type PlanOption, type TripEnd, api } from "../api";
 import { bullet, routeColor, routeName } from "../bullets";
 import { h } from "../dom";
@@ -2386,6 +2386,7 @@ export function walkStreetMap(
     api
       .walk(from, station)
       .then((r) => {
+        if (r.coordinates.length < 2) return; // the straight line stays
         const src = m?.getSource("walk-path") as { setData?: (d: unknown) => void } | undefined;
         src?.setData?.({
           type: "Feature",
@@ -2526,22 +2527,47 @@ export function goMap(box: HTMLElement, option: PlanOption, destination: TripEnd
     if (!m || !here || !target || mode.kind !== "walk") return;
     routedAt = Date.now();
     const from = here;
+    // A straight dashed line at once (and for long walks the street service won't draw).
+    (m.getSource("go-walk") as { setData?: (d: unknown) => void } | undefined)?.setData?.({
+      type: "Feature",
+      properties: {},
+      geometry: {
+        type: "LineString",
+        coordinates: [
+          [from.lon, from.lat],
+          [target.lon, target.lat],
+        ],
+      },
+    });
     api
       .walk(from, target)
-      .then((r) =>
+      .then((r) => {
+        if (r.coordinates.length < 2) return; // no street route (too far): the straight line stays
         (m?.getSource("go-walk") as { setData?: (d: unknown) => void } | undefined)?.setData?.({
           type: "Feature",
           properties: {},
           geometry: { type: "LineString", coordinates: r.coordinates },
-        }),
-      )
+        });
+      })
       .catch(() => undefined);
   };
 
   const camera = (duration = 900) => {
     if (!m || Date.now() - touchedAt < 10_000) return;
     if (mode.kind === "walk" && here) {
-      m.easeTo({ center: [here.lon, here.lat], zoom: 16.6, pitch: 55, duration });
+      const t = mode.target;
+      // Close by: follow you, street level. A long walk: you and where you're going, both in view.
+      if (!t || distanceM(here.lat, here.lon, t.lat, t.lon) < 700) {
+        m.easeTo({ center: [here.lon, here.lat], zoom: 16.6, pitch: 55, duration });
+        return;
+      }
+      m.fitBounds(
+        [
+          [Math.min(here.lon, t.lon), Math.min(here.lat, t.lat)],
+          [Math.max(here.lon, t.lon), Math.max(here.lat, t.lat)],
+        ],
+        { padding: 60, pitch: 40, maxZoom: 16.6, duration },
+      );
       return;
     }
     const pts = [...mode.points, ...(here ? [here] : [])];
@@ -2640,14 +2666,29 @@ export function goMap(box: HTMLElement, option: PlanOption, destination: TripEnd
           "circle-stroke-width": ["case", ["get", "end"], 3, 1],
         },
       });
-      const el = h("div", { class: "walk-me" }, h("span", { class: "walk-me-dot" }));
-      puck = new maplibre.Marker({ element: el });
+      const el = h(
+        "div",
+        { class: "walk-me" },
+        h("span", { class: "walk-me-cone" }),
+        h("span", { class: "walk-me-dot" }),
+      );
+      puck = new maplibre.Marker({ element: el, rotationAlignment: "map" });
       if (here) puck.setLngLat([here.lon, here.lat]).addTo(map);
       camera(0);
       walkRoute();
       pinGoal();
     });
   })();
+
+  // Which way you face, from the phone's compass (iOS asks once, on the GO tap).
+  const onTurn = (e: DeviceOrientationEvent) => {
+    const deg = compassHeading(e);
+    if (deg === null || !puck) return;
+    puck.getElement().classList.add("has-heading");
+    puck.setRotation(deg);
+  };
+  window.addEventListener("deviceorientation", onTurn, true);
+  signal.addEventListener("abort", () => window.removeEventListener("deviceorientation", onTurn, true));
 
   return {
     me(p) {

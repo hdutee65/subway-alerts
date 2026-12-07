@@ -219,6 +219,7 @@ test("plans between any two places, not just stations", async ({ page }) => {
 });
 
 test("saves Home and offers recent places for one-tap trips", async ({ page }) => {
+  test.slow(); // two trips, each drawn on live maps: slow where maps render without a GPU
   await mockApi(page);
   await page.goto("./#plan");
   await page.getByLabel("From", { exact: true }).fill("Bedford Av (L)");

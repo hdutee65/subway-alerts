@@ -74,6 +74,9 @@ BUS_TRAIN_LINK_M = 300  # and to a train station this close
 FIND_PLATFORM_S = 120  # bus <-> train: stairs and fare control on top of the walk
 BUS_NEARBY_M = 500  # from a point: the closest stop of each bus route within this
 BUS_NEARBY_FAR_M = 1000  # when no train station is close, look farther
+BUS_REACH_M = 3000  # and when even that finds no bus and the train is far off, farther still:
+# a 25-minute walk to a bus beats an hour and a half on foot to the train (a college campus,
+# an office park on Long Island)
 BUS_BOARD_PENALTY_S = 60  # buses get stuck in traffic; on a tie, take the train
 
 BlockedFn = Callable[[str, Direction, str, str], bool]
@@ -216,6 +219,10 @@ class Planner:
         )
         trains_close = bool(by_distance) and by_distance[0][0] <= NEARBY_M
         buses = self.nearby_bus_stops(lat, lon, BUS_NEARBY_M if trains_close else BUS_NEARBY_FAR_M)
+        train_far = not by_distance or by_distance[0][0] > 2 * BUS_NEARBY_FAR_M
+        if not buses and train_far:
+            reach = BUS_REACH_M if not by_distance else min(BUS_REACH_M, by_distance[0][0] / 2)
+            buses = self.nearby_bus_stops(lat, lon, reach)
         if (not by_distance or by_distance[0][0] > limit_m) and not buses:
             raise PlanError("That's too far from any train or bus to walk")
         picked: dict[str, float] = {}

@@ -6281,3 +6281,29 @@ div.routes-intro p {
 body.go-open .plan-hero .hero-canvas {
   visibility: hidden;
 }
+
+/* GO walk: directions in the phone's maps, and a note on very long walks. */
+.go-walk-links {
+  display: flex;
+  margin-top: 10px;
+}
+.go-walk-links .walk-there {
+  padding: 7px 12px;
+  font-size: 0.85rem;
+}
+.go-walk-links .walk-there::after {
+  content: " directions";
+}
+.go-long-walk {
+  display: block;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgb(255 176 32 / 0.14);
+  border: 1px solid rgb(255 176 32 / 0.35);
+  color: #ffd27a;
+  font-size: 0.88rem;
+}
+.walk-me .walk-me-cone {
+  width: 80px;
+  height: 72px;
+}

@@ -18,7 +18,7 @@ import { clockTime, entranceText, minutesLabel } from "../format";
 import { haptic } from "../native";
 import { distanceM } from "../offline/planner";
 import { watchLocation } from "../locate";
-import { liveIcon } from "./departures";
+import { liveIcon, walkThere } from "./departures";
 import { goMap } from "./routemap";
 import { icon } from "../icons";
 
@@ -230,6 +230,10 @@ const lineName = (step: PlanStep) =>
 export function startGo(plan: PlanResponse, option: PlanOption, destination: TripEnd, onMap?: () => void): void {
   const legs = goLegs(plan, option, destination);
   if (!legs.length) return;
+  // iOS asks for the compass only from a tap, and this runs from the GO tap.
+  const orient = (window as { DeviceOrientationEvent?: { requestPermission?: () => Promise<string> } })
+    .DeviceOrientationEvent;
+  void orient?.requestPermission?.().catch(() => undefined);
   document.querySelector(".go")?.dispatchEvent(new Event("go-end")); // one trip at a time
   const now = () => Math.floor(Date.now() / 1000);
   const state: GoState = { leg: 0, boardedAt: null, waitUntil: legs[0]?.start ?? now() };
@@ -284,6 +288,7 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
   const mapBox = h("div", { class: "go-map", "aria-hidden": "true" });
   const liveMap = goMap(mapBox, option, destination, life.signal);
   let mapLeg = -1;
+  let here: { lat: number; lon: number } | null = null;
   let shownStop = -1; // the stop the list last scrolled to (reset for each train)
   const panel = h(
     "div",
@@ -405,14 +410,35 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
     } else if (view.phase === "walk") {
       const last = state.leg === legs.length - 1;
       const to = view.leg.target?.name ?? plan.to_name;
-      instruction.textContent = last ? `Walk to ${to}` : `Walk to ${to} station`;
+      const isBus = legs[state.leg + 1]?.step.mode === "bus";
+      instruction.textContent = last ? `Walk to ${to}` : isBus ? `Walk to the ${to} stop` : `Walk to ${to} station`;
       pillText.replaceChildren(icon("walk", 14), ` Walk to ${to}`);
-      detail.textContent = [
-        step.minutes ? `About ${minutesLabel(step.minutes)}` : "It's right here",
-        step.entrance ? entranceText(step.entrance, !step.to_id) : "",
-      ]
-        .filter(Boolean)
-        .join(" · ");
+      // How far, from where you are now when GPS has you; else the planned minutes.
+      const goal = view.leg.target ?? (typeof destination === "string" ? null : destination);
+      const meters = here && goal ? distanceM(here.lat, here.lon, goal.lat, goal.lon) * 1.3 : null;
+      const away =
+        meters === null
+          ? ""
+          : meters >= 1000
+            ? `${(meters / 1000).toFixed(1)} km`
+            : `${Math.round(meters / 10) * 10} m`;
+      detail.replaceChildren(
+        [
+          away,
+          step.minutes ? `about ${minutesLabel(step.minutes)}` : "It's right here",
+          step.entrance ? entranceText(step.entrance, !step.to_id) : "",
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      );
+      // Longer walks: the phone's own maps for turn-by-turn, and a word on very long ones.
+      if (goal && step.minutes >= 10)
+        detail.append(h("span", { class: "go-walk-links" }, walkThere(to, goal.lat, goal.lon, null)));
+      if (step.minutes >= 30)
+        tipBox.replaceChildren(
+          h("span", { class: "go-long-walk" }, `That's a long walk. A taxi or a ride for this part may be worth it.`),
+        );
+      tipBox.hidden = step.minutes < 30;
       action.textContent = last ? "I've arrived" : "I'm at the station";
       action.onclick = advance;
       if (near && view.leg.target && near === view.leg.target.id && !last) advance();
@@ -554,6 +580,9 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
   const onVisible = () => document.visibilityState === "visible" && (wake(), draw());
   document.addEventListener("visibilitychange", onVisible);
   const stopWatch = watchLocation((p) => {
+    const firstFix = !here;
+    here = p;
+    if (firstFix) draw(); // now the walk can say how far
     try {
       liveMap.me(p);
     } catch {
