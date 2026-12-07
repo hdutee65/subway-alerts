@@ -284,6 +284,7 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
   const mapBox = h("div", { class: "go-map", "aria-hidden": "true" });
   const liveMap = goMap(mapBox, option, destination, life.signal);
   let mapLeg = -1;
+  let shownStop = -1; // the stop the list last scrolled to (reset for each train)
   const panel = h(
     "div",
     { class: "go", role: "dialog", "aria-modal": "true", "aria-label": "Trip in progress" },
@@ -349,10 +350,16 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
     const step = view.leg.step;
     if (mapLeg !== state.leg) {
       mapLeg = state.leg;
+      shownStop = -1;
       const leg = view.leg;
       // The last walk goes to the place itself, when it's a place and not a station.
       const goal = leg.target ?? (typeof destination === "string" ? null : destination);
-      liveMap.focus(leg.kind, leg.kind === "ride" ? leg.step.stops : goal ? [goal] : [], goal);
+      // The map is a bonus: if it trips over bad data, the guide carries on without it.
+      try {
+        liveMap.focus(leg.kind, leg.kind === "ride" ? leg.step.stops : goal ? [goal] : [], goal);
+      } catch {
+        /* keep guiding */
+      }
     }
     const color = step.color ?? routeColor(step.route ?? "");
     const lineColor = view.leg.kind === "ride" && view.phase !== "arrived" ? color : "var(--accent)";
@@ -498,7 +505,13 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
             ),
           ),
         );
-        progress.querySelector(".here")?.scrollIntoView?.({ block: "nearest" });
+        // Keep the current stop in view inside the list only: scrolling the whole screen
+        // every tick would move the buttons out from under your thumb.
+        const hereRow = progress.querySelector<HTMLElement>(".here");
+        if (hereRow && view.stopIndex !== shownStop) {
+          shownStop = view.stopIndex;
+          progress.scrollTop = Math.max(0, hereRow.offsetTop - progress.offsetTop - 40);
+        }
       }
     }
 
@@ -541,7 +554,11 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
   const onVisible = () => document.visibilityState === "visible" && (wake(), draw());
   document.addEventListener("visibilitychange", onVisible);
   const stopWatch = watchLocation((p) => {
-    liveMap.me(p);
+    try {
+      liveMap.me(p);
+    } catch {
+      /* keep guiding */
+    }
     const leg = legs[state.leg];
     const stop = leg ? nearStop(leg, p.lat, p.lon) : null;
     if (stop && stop.id !== near) {

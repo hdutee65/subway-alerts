@@ -14,6 +14,7 @@ const PATHS = {
   signal: '<path d="M4 20h0M8 20v-4M12 20v-8M16 20V8M20 20V4"/><path d="M3 3l18 18"/>',
   access: '<circle cx="12" cy="4.5" r="1.6"/><path d="M6 8.5h12M12 8.5v5l-3 7M12 13.5l3 7"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  tune: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
   share: '<path d="M12 3.5v11M8 7.5l4-4 4 4"/><path d="M6 11.5H5v9h14v-9h-1"/>',
 } as const;
 

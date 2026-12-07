@@ -25,6 +25,8 @@ import { type RecentTrip, type SavedPlace, addRecent, addTrip, savedPlaces, setF
 import { matchStations, suggestions } from "./suggest";
 import { busBoards, liveBoards, liveIcon, stationBoard, stationBoards } from "./departures";
 import { departureChoices, startGo } from "./go";
+import { openTimeSheet } from "./timesheet";
+import { applyPrefs, customized, openPrefsSheet } from "./tripprefs";
 import { type GoHere, heroMap, openExploreMap, openRouteMap } from "./routemap";
 import { walkMap } from "./walkmap";
 import { openEditor, stations } from "./editor";
@@ -391,40 +393,46 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
     if (mode.value === "arrive" && !leaveAt.value) leaveAt.focus();
     drawTime();
   });
-  // Most trips leave now, so the time choices stay folded behind one chip.
-  // One tap for the usual "a bit later" cases; the exact time is still there.
   const localInput = (ms: number) => {
     const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60_000);
     return d.toISOString().slice(0, 16);
   };
-  const soon = (min: number, label: string) =>
-    h(
-      "button",
-      {
-        type: "button",
-        class: "chip leave-soon",
-        onclick: () => {
-          mode.value = "leave";
-          setLeave(localInput(Date.now() + min * 60_000));
-        },
-      },
-      label,
-    );
-  const leaveRow = h(
-    "div",
-    { class: "leave-row", hidden: true },
-    h("div", { class: "leave-quick" }, nowBtn, soon(15, "in 15 min"), soon(30, "in 30 min"), soon(60, "in 1 hour")),
-    h("div", { class: "leave-exact" }, mode, leaveAt),
-  );
+  // The time opens a sheet with wheels; picking a time there plans the trip right away.
   const timeBtn = h("button", {
     type: "button",
     class: "chip time-chip",
-    "aria-expanded": "false",
+    "aria-haspopup": "dialog",
     onclick: () => {
-      leaveRow.hidden = !leaveRow.hidden;
-      timeBtn.setAttribute("aria-expanded", String(!leaveRow.hidden));
+      haptic();
+      const at = leaveAt.value ? new Date(leaveAt.value).getTime() : NaN;
+      openTimeSheet(
+        { mode: mode.value === "arrive" ? "arrive" : "leave", at: Number.isFinite(at) ? at : null },
+        (pick) => {
+          mode.value = pick.mode;
+          leaveAt.setAttribute("aria-label", pick.mode === "arrive" ? "Arrive by" : "Leave at");
+          setLeave(pick.at ? localInput(pick.at) : "");
+          if (to.value.trim()) form.requestSubmit();
+        },
+      );
     },
   });
+  // Back to "now" in one tap, without opening the sheet.
+  const timeClear = h(
+    "button",
+    {
+      type: "button",
+      class: "time-clear",
+      "aria-label": "Leave now instead",
+      hidden: true,
+      onclick: () => {
+        haptic();
+        mode.value = "leave";
+        setLeave("");
+        if (to.value.trim() && lastTrip) form.requestSubmit();
+      },
+    },
+    "✕",
+  );
   const drawTime = () => {
     const t = leaveAt.value ? new Date(leaveAt.value) : null;
     const when = t && Number.isFinite(t.getTime()) ? clockTime(Math.floor(t.getTime() / 1000)) : null;
@@ -444,6 +452,7 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
       when ? `${mode.value === "arrive" ? "Arrive by" : "Leave"} ${when}` : "Leave now",
     );
     timeBtn.classList.toggle("chip-on", Boolean(when));
+    timeClear.hidden = !when;
   };
   drawTime();
   // Keep "Now · 3:41 PM" honest while the screen is open.
@@ -561,8 +570,7 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
       swap,
     ),
     quick,
-    h("div", { class: "plan-actions" }, h("span", { class: "plan-actions-left" }, timeBtn), go),
-    leaveRow,
+    h("div", { class: "plan-actions" }, h("span", { class: "plan-actions-left" }, timeBtn, timeClear), go),
     error,
   );
   // Once a trip shows, the form folds into one line ("Bedford Av → Columbus Circle") so the
@@ -681,9 +689,20 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
         heroLive.route(o, origin, toId);
         heroLive.card(goCard(plan, o, () => startGo(plan, o, toId, () => void openRouteMap(o, origin, toId, goHere))));
       };
-      results.append(planView(plan, origin, toId, showOnMap));
+      // Your choices (step-free first, which kinds of transit) sort and filter what was found.
+      const holder = h("div", { class: "plan-holder" });
+      const draw = () => {
+        const mine = applyPrefs(plan.options);
+        holder.replaceChildren(
+          planView({ ...plan, options: mine.options }, origin, toId, showOnMap, mine.hidden, () =>
+            openPrefsSheet(draw),
+          ),
+        );
+        if (mine.options[0]) showOnMap(mine.options[0]);
+      };
+      results.append(holder);
       heroLive.status(null);
-      if (plan.options[0]) showOnMap(plan.options[0]);
+      draw();
       if (toPlace) results.append(favoriteBar(toPlace, drawQuick));
       if (!cached && !quiet) haptic("success");
     } catch (err) {
@@ -929,15 +948,25 @@ function favoriteBar(place: SavedPlace, changed: () => void): HTMLElement {
 function goCard(plan: PlanResponse, option: PlanOption, go: () => void): HTMLElement | null {
   if (!option.steps.some((s) => s.kind === "ride")) return null;
   const leave = option.arrive_at - option.total_minutes * 60;
-  const now = Date.now() / 1000;
-  const soon = leave - now < 90 ? "Leave now" : `Leave at ${clockTime(leave)}`;
+  // "Go in 12 min", counting down while it's on screen; a time when it's a while off.
+  const head = h("strong", {});
+  const tick = () => {
+    const mins = Math.round((leave - Date.now() / 1000) / 60);
+    head.textContent =
+      mins <= 1 ? "Go now" : mins < 60 ? `Go in ${minutesLabel(mins)}` : `Leave at ${clockTime(leave)}`;
+    return head.isConnected || mins > 1e9;
+  };
+  tick();
+  const timer = window.setInterval(() => {
+    if (!tick()) clearInterval(timer);
+  }, 20_000);
   return h(
     "div",
     { class: "hero-go" },
     h(
       "div",
       { class: "hero-go-text" },
-      h("strong", {}, soon),
+      head,
       h("span", {}, `Arrive ${clockTime(option.arrive_at)} · ${minutesLabel(option.total_minutes)}`),
       tripBar(option),
     ),
@@ -981,6 +1010,8 @@ function planView(
   origin: TripEnd,
   destination: TripEnd,
   onShow: (option: PlanOption) => void = () => undefined,
+  hidden = 0,
+  customize?: () => void,
 ): HTMLElement {
   const box = h("div", { class: "plan" });
   const list = h("div", { class: "routes", role: "group", "aria-label": "Route options" });
@@ -1090,13 +1121,37 @@ function planView(
   }
   list.append(...cards.map((c) => c.card));
   // Several ways to go: see them all first, then open one for its steps.
-  if (cards.length > 1)
+  const tune = customize
+    ? h(
+        "button",
+        {
+          type: "button",
+          class: `chip routes-tune${customized() ? " chip-on" : ""}`,
+          onclick: () => {
+            haptic();
+            customize();
+          },
+        },
+        icon("tune", 16),
+        "Customize",
+      )
+    : null;
+  if (cards.length > 1 || tune)
     box.append(
       h(
-        "p",
+        "div",
         { class: "routes-intro" },
-        h("strong", {}, `${cards.length} ways to go`),
-        h("span", { class: "muted" }, " · tap one for the steps"),
+        h(
+          "p",
+          {},
+          h("strong", {}, cards.length > 1 ? `${cards.length} ways to go` : "1 way to go"),
+          h(
+            "span",
+            { class: "muted" },
+            hidden ? ` · ${hidden} left out by your choices` : cards.length > 1 ? " · tap one for the steps" : "",
+          ),
+        ),
+        tune,
       ),
     );
   if (cards.length > 2) box.append(sortBar(cards, list));

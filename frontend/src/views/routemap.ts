@@ -2136,6 +2136,8 @@ export function heroMap(box: HTMLElement, signal: AbortSignal, onOpen: () => voi
   let me: { lat: number; lon: number } | null = null;
   let framed = false; // a trip is framed: following moves the dot, not the camera
   let reframe: (() => void) | null = null;
+  let arrive: InstanceType<MapLib["Marker"]> | null = null;
+  let lib: MapLib | null = null;
   const chip = h("span", { class: "hero-status", hidden: true });
   const slot = h("div", { class: "hero-card-slot" });
   // Taps on the card are its own; they don't open the full map behind it.
@@ -2201,6 +2203,8 @@ export function heroMap(box: HTMLElement, signal: AbortSignal, onOpen: () => voi
     route(option, origin, destination) {
       void loaded.then(({ m }) => {
         const src = m.getSource("hero-trip") as { setData(d: object): void } | undefined;
+        arrive?.remove();
+        arrive = null;
         if (!option) {
           framed = false;
           src?.setData({ type: "FeatureCollection", features: [] });
@@ -2238,6 +2242,20 @@ export function heroMap(box: HTMLElement, signal: AbortSignal, onOpen: () => voi
         const pts = features.flatMap(
           (f) => (f as { geometry: { coordinates: [number, number][] } }).geometry.coordinates,
         );
+        // Where it ends, a bubble with when you get there.
+        const endPt = pts[pts.length - 1];
+        if (endPt && lib)
+          arrive = new lib.Marker({
+            element: h(
+              "div",
+              { class: "hero-arrive" },
+              h("small", {}, "Arrive"),
+              h("strong", {}, clockTime(option.arrive_at)),
+            ),
+            anchor: "bottom",
+          })
+            .setLngLat(endPt)
+            .addTo(m);
         if (me) pts.push([me.lon, me.lat]);
         if (!pts.length) return;
         const lons = pts.map((p) => p[0]);
@@ -2310,12 +2328,14 @@ export function heroMap(box: HTMLElement, signal: AbortSignal, onOpen: () => voi
       }
       box.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
       box.classList.add("hero-ready");
+      lib = maplibre;
       ready({ m, maplibre });
       // A slow turn, like a camera circling: about a full circle every four minutes.
       if (still) return;
       let last = performance.now();
       const spin = (now: number) => {
-        if (!document.hidden && spinning && !m.isMoving()) m.setBearing(m.getBearing() + (now - last) * 0.0015);
+        if (!document.hidden && spinning && !m.isMoving() && !document.body.classList.contains("go-open"))
+          m.setBearing(m.getBearing() + (now - last) * 0.0015);
         last = now;
         frame = requestAnimationFrame(spin);
       };
@@ -2538,6 +2558,8 @@ export function goMap(box: HTMLElement, option: PlanOption, destination: TripEnd
   };
 
   void (async () => {
+    // Let the guide show and answer taps first; the map follows a moment later.
+    await new Promise((r) => setTimeout(r, 400));
     const maplibre = await loadMapLibrary().catch(() => null);
     if (!maplibre || signal.aborted) return;
     lib = maplibre;
@@ -2597,11 +2619,13 @@ export function goMap(box: HTMLElement, option: PlanOption, destination: TripEnd
       // Every stop of the trip as a small dot; where you change and arrive, bigger.
       const stops = option.steps.flatMap((s) =>
         s.kind === "ride"
-          ? s.stops.map((p, i) => ({
-              type: "Feature",
-              properties: { end: i === 0 || i === s.stops.length - 1, color: s.color ?? routeColor(s.route ?? "") },
-              geometry: { type: "Point", coordinates: [p.lon, p.lat] },
-            }))
+          ? s.stops
+              .filter(hasSpot)
+              .map((p, i, all) => ({
+                type: "Feature",
+                properties: { end: i === 0 || i === all.length - 1, color: s.color ?? routeColor(s.route ?? "") },
+                geometry: { type: "Point", coordinates: [p.lon, p.lat] },
+              }))
           : [],
       );
       map.addSource("go-stops", { type: "geojson", data: { type: "FeatureCollection", features: stops } as never });
@@ -2638,7 +2662,7 @@ export function goMap(box: HTMLElement, option: PlanOption, destination: TripEnd
       if (mode.kind === "walk" && (first || Date.now() - routedAt > 45_000)) walkRoute();
     },
     focus(kind, points, target) {
-      mode = { kind, points, target };
+      mode = { kind, points: points.filter(hasSpot), target: hasSpot(target) ? target : null };
       (m?.getSource("go-walk") as { setData?: (d: unknown) => void } | undefined)?.setData?.({
         type: "FeatureCollection",
         features: [],
@@ -2656,13 +2680,19 @@ function tripFeatures(option: PlanOption, start: [number, number] | null, destin
   const features: object[] = [];
   let prev = start;
   for (const step of option.steps) {
-    if (step.kind !== "ride" || step.stops.length < 2) continue;
-    const line = step.stops.map((p) => [p.lon, p.lat] as [number, number]);
+    if (step.kind !== "ride") continue;
+    const line = step.stops.filter(hasSpot).map((p) => [p.lon, p.lat] as [number, number]);
+    if (line.length < 2) continue;
     if (prev) features.push(lineFeature([prev, line[0] as [number, number]], "walk", "#ffffff"));
     features.push(lineFeature(line, "ride", step.color ?? routeColor(step.route ?? "")));
     prev = line[line.length - 1] ?? prev;
   }
-  if (prev && destination && typeof destination !== "string")
+  if (prev && destination && typeof destination !== "string" && hasSpot(destination))
     features.push(lineFeature([prev, [destination.lon, destination.lat]], "walk", "#ffffff"));
   return features;
+}
+
+/** A point with real coordinates (some plans leave a stop's position out). */
+function hasSpot(p: { lat?: number; lon?: number } | null | undefined): p is { lat: number; lon: number } {
+  return !!p && Number.isFinite(p.lat) && Number.isFinite(p.lon);
 }

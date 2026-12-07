@@ -359,15 +359,12 @@ test("plans a trip for later", async ({ page }) => {
   await page.getByLabel("From", { exact: true }).fill("Bedford Av (L)");
   await page.getByLabel("To", { exact: true }).fill("Grand Central-42 St (4 5 6)");
   const later = new Date(Date.now() + 3 * 3600_000);
-  const local = new Date(later.getTime() - later.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
-  await page.getByRole("button", { name: /Leave now/ }).click();
-  await page.getByLabel("Leave at", { exact: true }).fill(local);
   const request = page.waitForRequest((r) => r.url().includes("/api/plan") && r.url().includes("at="));
-  await page.getByRole("button", { name: "Find the fastest route" }).click();
+  await pickTime(page, later, "Leave at"); // Find trips plans it right away
   const at = Number(new URL((await request).url()).searchParams.get("at"));
   expect(Math.abs(at - later.getTime() / 1000)).toBeLessThan(90);
   await page.getByRole("button", { name: "Edit trip" }).click(); // the form folds away once a trip shows
-  await expect(page.getByRole("button", { name: "Now" })).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByRole("button", { name: "Leave now instead" })).toBeVisible();
 });
 
 test("plans a trip to arrive by a time, and labels the choices", async ({ page }) => {
@@ -375,12 +372,7 @@ test("plans a trip to arrive by a time, and labels the choices", async ({ page }
   await page.goto("./#plan");
   await page.getByLabel("From", { exact: true }).fill("Bedford Av (L)");
   await page.getByLabel("To", { exact: true }).fill("Grand Central-42 St (4 5 6)");
-  await page.getByRole("button", { name: /Leave now/ }).click();
-  await page.getByLabel("Leave at or arrive by").selectOption("arrive");
-  const later = new Date(Date.now() + 3 * 3600_000);
-  const local = new Date(later.getTime() - later.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
-  await page.getByLabel("Arrive by", { exact: true }).fill(local);
-  await page.getByRole("button", { name: "Find the fastest route" }).click();
+  await pickTime(page, new Date(Date.now() + 3 * 3600_000), "Arrive by");
   await openFirstRoute(page);
   await expect(page.getByTestId("leave-by")).toContainText("Leave by");
   await expect(page.locator(".option-tag").first()).toHaveText("Fastest");
@@ -482,3 +474,26 @@ test("a recent trip plans again in one tap", async ({ page }) => {
   await expect(page.locator(".route").first()).toBeVisible();
   await expect(page.locator(".summary-text")).toContainText("Grand Central-42 St");
 });
+
+/** Open the When? sheet, turn the wheels to a time and tap Find trips. */
+async function pickTime(page: Page, t: Date, mode: "Leave at" | "Arrive by"): Promise<void> {
+  await page
+    .getByRole("button", { name: /Leave now/ })
+    .first()
+    .click();
+  const sheet = page.getByRole("dialog", { name: "When" });
+  await sheet.getByRole("radio", { name: mode }).click();
+  const today = new Date();
+  const days = Math.round(
+    (new Date(t.getFullYear(), t.getMonth(), t.getDate()).getTime() -
+      new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()) /
+      86_400_000,
+  );
+  const pick = (wheel: string, name: string) =>
+    sheet.getByRole("listbox", { name: wheel }).getByRole("option", { name, exact: true }).click();
+  await pick("Day", days === 0 ? "Today" : "Tomorrow");
+  await pick("Hour", String(((t.getHours() + 11) % 12) + 1));
+  await pick("Minute", String(t.getMinutes()).padStart(2, "0"));
+  await pick("AM or PM", t.getHours() >= 12 ? "PM" : "AM");
+  await sheet.getByRole("button", { name: "Find trips" }).click();
+}
