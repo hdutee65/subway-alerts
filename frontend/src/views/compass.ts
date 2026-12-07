@@ -9,6 +9,7 @@ import { h } from "../dom";
 import { clockTime } from "../format";
 import { localPlanner } from "../offline/data";
 import { bearing, distanceM, walkSeconds } from "../offline/planner";
+import { walkStreetMap } from "./routemap";
 import { type Place, walkMap } from "./walkmap";
 import { watchLocation } from "../locate";
 
@@ -76,7 +77,6 @@ export function walkGuide(station: { name: string } & Point, start: Point, trip?
   );
   const pace = h("span", { class: "cg-pace" });
   const status = h("span", { class: "muted small", role: "status" });
-  const compassBtn = h("button", { class: "btn btn-ghost btn-small", type: "button" }, "🧭 Use compass");
   const then = trip?.route
     ? h(
         "span",
@@ -86,21 +86,30 @@ export function walkGuide(station: { name: string } & Point, start: Point, trip?
         trip.toward ? ` toward ${trip.toward}` : "",
       )
     : null;
+  // A real street map when it can load; the drawn radar stays underneath for offline.
+  const streetBox = h("div", { class: "walk-street" });
   const box = h(
     "div",
     { class: "compass-guide" },
+    streetBox,
     map.svg,
     h("div", { class: "cg-text" }, title, turn, detail),
     progress,
     pace,
     then,
-    h("div", { class: "cg-actions" }, compassBtn, status),
+    h("div", { class: "cg-actions" }, status),
     h(
       "p",
       { class: "muted small cg-note" },
-      "The map marks the middle of each station; entrances can be on any corner. Streets aren't drawn.",
+      "The pin marks the middle of the station; entrances can be on any corner.",
     ),
   );
+
+  const street = walkStreetMap(streetBox, station, start, () => {
+    streetBox.remove();
+    box.classList.remove("cg-street");
+  });
+  box.classList.add("cg-street");
 
   const draw = () => {
     const meters = distanceM(here.lat, here.lon, station.lat, station.lon);
@@ -111,6 +120,7 @@ export function walkGuide(station: { name: string } & Point, start: Point, trip?
     box.classList.toggle("cg-arrived", arrived);
     // With a compass the map turns so "up" is where you face; without one, up is north.
     map.update(here, heading);
+    street.update(here, heading);
     title.textContent = arrived ? `You're at ${station.name}` : ""; // the chip above already names the station
     turn.textContent = arrived ? "" : heading === null ? `Head ${compassPoint(toward)}` : turnHint(heading, toward);
     detail.textContent = arrived
@@ -136,34 +146,46 @@ export function walkGuide(station: { name: string } & Point, start: Point, trip?
           ? 360 - ev.alpha // Android: alpha turns counter-clockwise
           : null;
     if (value === null) return;
+    heard = true;
+    // Small wobbles don't redraw; turns do, a few times a second at most.
+    const now = performance.now();
+    if (heading !== null && Math.abs(((value - heading + 540) % 360) - 180) < 3) return;
+    if (now - lastTurn < 120) return;
+    lastTurn = now;
     heading = value;
     draw();
   };
+  let heard = false;
+  let lastTurn = 0;
   const stopOrientation = () => {
     window.removeEventListener("deviceorientationabsolute", onOrientation);
     window.removeEventListener("deviceorientation", onOrientation);
   };
 
-  compassBtn.addEventListener("click", async () => {
-    const ctor = window.DeviceOrientationEvent as OrientationCtor | undefined;
-    if (!ctor) {
-      status.textContent = "This device has no compass. Follow the direction in the text.";
-      return;
-    }
-    try {
-      if (ctor.requestPermission && (await ctor.requestPermission()) !== "granted") {
-        status.textContent = "Compass access was declined.";
-        return;
-      }
-    } catch {
-      status.textContent = "Couldn't turn on the compass.";
-      return;
-    }
-    window.addEventListener("deviceorientationabsolute", onOrientation);
-    window.addEventListener("deviceorientation", onOrientation);
-    compassBtn.hidden = true;
-    status.textContent = "Hold your phone flat. The map turns to match the way you face.";
-  });
+  // The compass turns on by itself. Listen straight away: if the phone already allows
+  // motion (Android, or iPhone once allowed), readings just arrive. An iPhone that hasn't
+  // allowed it yet only asks during a tap, so then the first tap anywhere asks.
+  window.addEventListener("deviceorientationabsolute", onOrientation);
+  window.addEventListener("deviceorientation", onOrientation);
+  const ctor = window.DeviceOrientationEvent as OrientationCtor | undefined;
+  if (ctor?.requestPermission) {
+    const ask = () => ctor.requestPermission?.() ?? Promise.resolve("granted");
+    window.setTimeout(() => {
+      if (heard || !box.isConnected) return;
+      status.textContent = "Tap anywhere to turn on the compass.";
+      const onTap = () => {
+        void ask()
+          .then((answer) => {
+            status.textContent =
+              answer === "granted"
+                ? "The map turns with you. Hold your phone flat."
+                : "Compass is off. Follow the direction in the text.";
+          })
+          .catch(() => undefined);
+      };
+      document.addEventListener("click", onTap, { once: true, capture: true });
+    }, 1200);
+  }
 
   const stopWatch = watchLocation((p) => {
     if (!box.isConnected && box.dataset.shown) {

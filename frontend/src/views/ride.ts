@@ -3,9 +3,9 @@
 // before the stop you pick. It follows your location only while this screen is open, and
 // nothing about where you are leaves the phone.
 
-import { bullet, routeName } from "../bullets";
+import { bullet, isLirr, routeName } from "../bullets";
 import { h } from "../dom";
-import { locate, locationAllowed, watchLocation } from "../locate";
+import { locationAllowed, watchLocation } from "../locate";
 import { haptic } from "../native";
 import { localPlanner } from "../offline/data";
 import {
@@ -15,9 +15,7 @@ import {
   type RideGuess,
   advance,
   guessRides,
-  nearestStation,
   speedMps,
-  stationsNear,
   stationsPassed,
 } from "../riding";
 
@@ -121,28 +119,9 @@ function end(): void {
   draw();
 }
 
-/** "Which train?" by hand: the lines at the station you're at (or nearest), both ways. */
-async function ask(): Promise<void> {
-  note = "Finding your station…";
-  draw();
-  try {
-    net ??= (await localPlanner()).data;
-    const here = await locate(12000, true);
-    const near = stationsNear(net, here);
-    const nearest = nearestStation(net, here, 700);
-    const ids = near.length ? near : nearest ? [nearest] : [];
-    const n = net;
-    guesses = ids.flatMap((id) => guessRides(n, [id]));
-    pickedRoute = null;
-    note = ids.length ? "" : "No station near you. This works on the subway and the LIRR.";
-  } catch (err) {
-    note = err instanceof Error ? err.message : "Couldn't find where you are.";
-  }
-  draw();
-}
-
 function draw(): void {
   card.className = "ride-card";
+  card.hidden = false;
   if (ride) {
     card.replaceChildren(riding(ride));
     return;
@@ -151,21 +130,9 @@ function draw(): void {
     card.replaceChildren(choose(guesses));
     return;
   }
-  card.classList.add("ride-idle");
-  card.replaceChildren(
-    h(
-      "button",
-      { type: "button", class: "ride-ask", onclick: () => void ask() },
-      h("span", { class: "ride-ask-icon", "aria-hidden": "true" }, trainIcon()),
-      h(
-        "span",
-        { class: "ride-ask-text" },
-        h("strong", {}, "On a train?"),
-        h("span", {}, "Tell me which, and I'll buzz you before your stop"),
-      ),
-      h("span", { class: "ride-ask-chev", "aria-hidden": "true" }, "›"),
-    ),
-  );
+  // Nothing to say until you're moving like a train: then it asks on its own.
+  card.hidden = !note;
+  card.replaceChildren();
   if (note) card.append(h("p", { class: "muted small ride-note" }, note));
 }
 
@@ -219,7 +186,9 @@ function choose(all: RideGuess[]): HTMLElement {
     h(
       "p",
       { class: "ride-title" },
-      one ? `Riding the ${routeName(one.route)} toward ${toward(one)}?` : "Which train are you on?",
+      one
+        ? `Riding the ${isLirr(one.route) ? routeName(one.route) : `${one.route} train`} toward ${toward(one)}?`
+        : "Which train are you on?",
     ),
     h("div", { class: "ride-options" }, list.slice(0, 8).map(pick)),
     pickedRoute
@@ -318,18 +287,4 @@ function riding(r: RideGuess): HTMLElement {
       "Underground the phone loses GPS between stations; it catches up at the next one.",
     ),
   );
-}
-
-function trainIcon(): SVGSVGElement {
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("width", "20");
-  svg.setAttribute("height", "20");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "2");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.innerHTML =
-    '<rect x="5" y="3" width="14" height="14" rx="3"/><path d="M5 11h14M9 21l-2 -3M15 21l2 -3"/><circle cx="9" cy="14" r=".8" fill="currentColor"/><circle cx="15" cy="14" r=".8" fill="currentColor"/>';
-  return svg;
 }

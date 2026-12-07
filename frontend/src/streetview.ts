@@ -40,6 +40,7 @@ let google: Promise<any> | null = null;
 // If Google stamped the live player (no billing yet), skip it for a day and go straight
 // to the clean embed, so the photos show at once. Tried again after that.
 const STAMP_KEY = "sv-live-off-until";
+const LIVE = import.meta.env.VITE_STREETVIEW_LIVE === "1";
 let authFailed = Number(localStorage.getItem(STAMP_KEY) ?? 0) > Date.now();
 const authListeners = new Set<() => void>();
 
@@ -117,7 +118,17 @@ export function openStreetView({
   );
   (card.querySelector(".la-badge-icon") as HTMLElement).innerHTML = BINOCULARS;
   const mapBox = h("div", { class: "la-map" });
-  const note = h("p", { class: "la-note" }, "Street View by Google · tap the map to look somewhere else");
+  // Google's own app always shows the photos, whatever happens with the player here.
+  const inGoogle = h(
+    "a",
+    { class: "la-google", target: "_blank", rel: "noopener", href: "" },
+    "Open in Google Maps",
+  ) as HTMLAnchorElement;
+  const setGoogleLink = () => {
+    inGoogle.href = `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${here.lat.toFixed(6)},${here.lon.toFixed(6)}&heading=${Math.round(facing)}`;
+  };
+  setGoogleLink();
+  const note = h("p", { class: "la-note" }, "Street View by Google · tap the map to look around · ", inGoogle);
   const sheet = h(
     "div",
     { class: "look-around", role: "dialog", "aria-modal": "true", "aria-label": title },
@@ -145,11 +156,13 @@ export function openStreetView({
   const follow = (p: LatLon, move = true) => {
     here = p;
     marker.setLngLat([p.lon, p.lat]);
+    setGoogleLink();
     if (move) m.easeTo({ center: [p.lon, p.lat], duration: 600 });
   };
   const face = (deg: number) => {
     facing = deg;
     marker.setRotation(deg);
+    setGoogleLink();
   };
 
   // Photos: live panorama if Google lets us, else the embed.
@@ -182,7 +195,9 @@ export function openStreetView({
   };
   const onAuthFail = () => useEmbed();
   authListeners.add(onAuthFail);
-  loadGoogle()
+  // Google's live player needs billing on the key; without it the photos come up black
+  // (iPhone) or stamped. So it's off unless the app is built with VITE_STREETVIEW_LIVE=1.
+  (LIVE ? loadGoogle() : Promise.reject(new Error("live player off")))
     .then((g) => {
       if (!sheet.isConnected || authFailed) return;
       // Its own box, so swapping in the embed later never pulls Google's nodes out from under it.

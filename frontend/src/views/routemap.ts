@@ -1480,7 +1480,10 @@ export async function openRouteMap(
       new maplibre.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: true }),
       "top-right",
     );
-    m.on("error", () => {
+    // One missing tile (a slow connection, a gap in the photos) isn't worth a message: only
+    // say something if the map itself didn't come up.
+    m.on("error", (e) => {
+      if ("tile" in e || m.loaded()) return;
       status.textContent = "Some of the map couldn't load. The route is still drawn.";
       status.hidden = false;
     });
@@ -1952,7 +1955,10 @@ export async function openExploreMap(onGo: GoHere): Promise<void> {
     });
     m.addControl(locate, "top-right");
     m.addControl(new maplibre.AttributionControl({ compact: true }), "top-left");
-    m.on("error", () => {
+    // One missing tile (a slow connection, a gap in the photos) isn't worth a message: only
+    // say something if the map itself didn't come up.
+    m.on("error", (e) => {
+      if ("tile" in e || m.loaded()) return;
       status.textContent = "Some of the map couldn't load.";
       status.hidden = false;
     });
@@ -2065,4 +2071,189 @@ export async function openExploreMap(onGo: GoHere): Promise<void> {
   } catch {
     status.textContent = "The map needs a connection.";
   }
+}
+
+/**
+ * The live map across the top of Plan a trip, like a maps app's home screen: real aerial
+ * photos and 3D buildings around you (or Midtown, without location), turning slowly. It's a
+ * picture you can tap, not a map you pan: the page under it still scrolls. Tapping it
+ * opens the full Explore map. Your location only centers the map; it isn't sent anywhere
+ * beyond the map tiles any map needs.
+ */
+export function heroMap(box: HTMLElement, signal: AbortSignal, onOpen: () => void): void {
+  const still = lessMotion();
+  box.addEventListener("click", onOpen);
+  void (async () => {
+    const maplibre = await loadMapLibrary().catch(() => null);
+    if (!maplibre || signal.aborted) return;
+    const dark = prefersDark();
+    const canvas = h("div", { class: "hero-canvas" });
+    box.prepend(canvas);
+    const m = new maplibre.Map({
+      container: canvas,
+      style: dark ? STYLE_DARK : STYLE_LIGHT,
+      center: MIDTOWN,
+      zoom: 15.6,
+      pitch: 55,
+      bearing: -20,
+      interactive: false,
+      attributionControl: { compact: true },
+      fadeDuration: 0,
+    });
+    let frame = 0;
+    signal.addEventListener("abort", () => {
+      cancelAnimationFrame(frame);
+      m.remove();
+    });
+    m.on("load", () => {
+      dressMap(m, maplibre, dark);
+      // Brighter photos here than on the full map: it's the screen's backdrop.
+      if (m.getLayer("aerial")) m.setPaintProperty("aerial", "raster-brightness-max", 1);
+      box.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
+      box.classList.add("hero-ready");
+      // A slow turn, like a camera circling: about a full circle every four minutes.
+      if (still) return;
+      let last = performance.now();
+      const spin = (now: number) => {
+        if (!document.hidden) m.setBearing(m.getBearing() + (now - last) * 0.0015);
+        last = now;
+        frame = requestAnimationFrame(spin);
+      };
+      frame = requestAnimationFrame(spin);
+    });
+    if (await locationAllowed()) {
+      const here = await locate(8000, false).catch(() => null);
+      if (here && !signal.aborted) {
+        m.jumpTo({ center: [here.lon, here.lat] });
+        const dot = h("div", { class: "hero-me" });
+        new maplibre.Marker({ element: dot }).setLngLat([here.lon, here.lat]).addTo(m);
+      }
+    }
+  })();
+}
+
+export interface WalkStreetMap {
+  /** Move "you" and, with a compass reading, turn the map so up is the way you face. */
+  update(here: { lat: number; lon: number }, heading: number | null): void;
+}
+
+/**
+ * A real street map for walking to a station: the walking path along the streets (from
+ * the same router as the trip map), you as a blue dot with a cone the way you face, and the
+ * station. It follows you, and turns with the compass. `onFail` runs if it can't load
+ * (no connection), so the drawn radar can stay instead.
+ */
+export function walkStreetMap(
+  box: HTMLElement,
+  station: { name: string; lat: number; lon: number },
+  start: { lat: number; lon: number },
+  onFail: () => void,
+): WalkStreetMap {
+  let m: MapInstance | null = null;
+  let me: InstanceType<MapLib["Marker"]> | null = null;
+  let last: { here: { lat: number; lon: number }; heading: number | null } = { here: start, heading: null };
+  let lastPath = 0;
+  const dark = prefersDark();
+
+  const routeTo = (from: { lat: number; lon: number }) => {
+    lastPath = Date.now();
+    api
+      .walk(from, station)
+      .then((r) => {
+        const src = m?.getSource("walk-path") as { setData?: (d: unknown) => void } | undefined;
+        src?.setData?.({
+          type: "Feature",
+          properties: {},
+          geometry: { type: "LineString", coordinates: r.coordinates },
+        });
+      })
+      .catch(() => undefined); // the straight line stays
+  };
+
+  void (async () => {
+    const maplibre = await loadMapLibrary().catch(() => null);
+    if (!maplibre) return onFail();
+    const canvas = h("div", { class: "walk-street-canvas" });
+    box.append(canvas);
+    const map = new maplibre.Map({
+      container: canvas,
+      style: dark ? STYLE_DARK : STYLE_LIGHT,
+      bounds: [
+        [Math.min(start.lon, station.lon), Math.min(start.lat, station.lat)],
+        [Math.max(start.lon, station.lon), Math.max(start.lat, station.lat)],
+      ],
+      fitBoundsOptions: { padding: 60, maxZoom: 17.5 },
+      pitch: 45,
+      interactive: false,
+      attributionControl: { compact: true },
+    });
+    m = map;
+    const failTimer = window.setTimeout(() => {
+      if (!box.classList.contains("walk-street-ready")) onFail();
+    }, 12_000);
+    map.on("load", () => {
+      clearTimeout(failTimer);
+      box.classList.add("walk-street-ready");
+      box.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
+      const line = {
+        type: "Feature" as const,
+        properties: {},
+        geometry: {
+          type: "LineString" as const,
+          coordinates: [
+            [start.lon, start.lat],
+            [station.lon, station.lat],
+          ],
+        },
+      };
+      map.addSource("walk-path", { type: "geojson", data: line });
+      map.addLayer({
+        id: "walk-path-glow",
+        type: "line",
+        source: "walk-path",
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": "#38e8ff", "line-width": 12, "line-opacity": 0.25, "line-blur": 4 },
+      });
+      map.addLayer({
+        id: "walk-path",
+        type: "line",
+        source: "walk-path",
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": "#38e8ff", "line-width": 4.5, "line-dasharray": [0.1, 2] },
+      });
+      // The station: a pulsing green beacon with its name.
+      const goal = h("div", { class: "walk-goal" }, h("span", { class: "walk-goal-name" }, station.name));
+      new maplibre.Marker({ element: goal, anchor: "bottom" }).setLngLat([station.lon, station.lat]).addTo(map);
+      const puck = h(
+        "div",
+        { class: "walk-me" },
+        h("span", { class: "walk-me-cone" }),
+        h("span", { class: "walk-me-dot" }),
+      );
+      me = new maplibre.Marker({ element: puck, rotationAlignment: "map" })
+        .setLngLat([start.lon, start.lat])
+        .addTo(map);
+      routeTo(start);
+      moveMe(last.here, last.heading);
+    });
+  })();
+
+  const moveMe = (here: { lat: number; lon: number }, heading: number | null) => {
+    last = { here, heading };
+    if (!m || !me) return;
+    me.setLngLat([here.lon, here.lat]);
+    me.getElement().classList.toggle("has-heading", heading !== null);
+    if (heading !== null) me.setRotation(heading);
+    // Follow you; with a compass, the way you face is up (like turn-by-turn).
+    m.easeTo({
+      center: [here.lon, here.lat],
+      bearing: heading ?? m.getBearing(),
+      zoom: Math.max(m.getZoom(), 16.4),
+      duration: 400,
+      easing: (t) => t,
+    });
+    // Re-route now and then as you walk, in case you took another street.
+    if (Date.now() - lastPath > 45_000) routeTo(here);
+  };
+  return { update: moveMe };
 }

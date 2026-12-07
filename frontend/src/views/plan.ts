@@ -25,7 +25,7 @@ import { type RecentTrip, type SavedPlace, addRecent, addTrip, savedPlaces, setF
 import { matchStations, suggestions } from "./suggest";
 import { busBoards, liveBoards, liveIcon, stationBoard, stationBoards } from "./departures";
 import { departureChoices, startGo } from "./go";
-import { type GoHere, openExploreMap, openRouteMap } from "./routemap";
+import { type GoHere, heroMap, openExploreMap, openRouteMap } from "./routemap";
 import { walkMap } from "./walkmap";
 import { openEditor, stations } from "./editor";
 import { alertCard } from "./status";
@@ -188,14 +188,22 @@ function greeting(hour = new Date().getHours()): string {
 }
 
 export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promise<void> {
-  root.append(
+  // Map first, like a maps app: a live aerial map up top, the trip card over it like a sheet.
+  document.body.classList.add("plan-mapped");
+  signal.addEventListener("abort", () => document.body.classList.remove("plan-mapped"));
+  const hero = h(
+    "div",
+    { class: "plan-hero", role: "button", tabindex: 0, "aria-label": "Open the map around you" },
     h(
       "header",
       { class: "view-head plan-head" },
       h("p", { class: "plan-hello" }, greeting()),
       h("h1", {}, "Plan a trip"),
     ),
+    h("span", { class: "hero-open" }, icon("map", 16), "Explore"),
   );
+  heroMap(hero, signal, () => void openExploreMap((p) => goHere?.(p)));
+  root.append(hero);
   const formBox = h("div", {}, loading("Loading stations…"));
   const results = h("section", { class: "plan-results", "aria-live": "polite" });
   const nearBox = nearMe(() => void openExploreMap((p) => goHere?.(p)));
@@ -344,7 +352,12 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
         .map((r) => {
           // A recent station wears its first line's bullet; an address gets a pin.
           const line = r.station ? data.stations[r.station]?.routes[0] : undefined;
-          return chip(line ? bullet(line, "lg") : icon("pin", 22), r.name.replace(/ \(.*\)$/, ""), r, line ? "line" : "spot");
+          return chip(
+            line ? bullet(line, "lg") : icon("pin", 22),
+            r.name.replace(/ \(.*\)$/, ""),
+            r,
+            line ? "line" : "spot",
+          );
         }),
     ].filter((c): c is HTMLButtonElement => c !== null);
     quick.replaceChildren(...chips);
@@ -379,7 +392,30 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
     drawTime();
   });
   // Most trips leave now, so the time choices stay folded behind one chip.
-  const leaveRow = h("div", { class: "leave-row", hidden: true }, nowBtn, mode, leaveAt);
+  // One tap for the usual "a bit later" cases; the exact time is still there.
+  const localInput = (ms: number) => {
+    const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60_000);
+    return d.toISOString().slice(0, 16);
+  };
+  const soon = (min: number, label: string) =>
+    h(
+      "button",
+      {
+        type: "button",
+        class: "chip leave-soon",
+        onclick: () => {
+          mode.value = "leave";
+          setLeave(localInput(Date.now() + min * 60_000));
+        },
+      },
+      label,
+    );
+  const leaveRow = h(
+    "div",
+    { class: "leave-row", hidden: true },
+    h("div", { class: "leave-quick" }, nowBtn, soon(15, "in 15 min"), soon(30, "in 30 min"), soon(60, "in 1 hour")),
+    h("div", { class: "leave-exact" }, mode, leaveAt),
+  );
   const timeBtn = h("button", {
     type: "button",
     class: "chip time-chip",
@@ -392,13 +428,29 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
   const drawTime = () => {
     const t = leaveAt.value ? new Date(leaveAt.value) : null;
     const when = t && Number.isFinite(t.getTime()) ? clockTime(Math.floor(t.getTime() / 1000)) : null;
+    // Two lines: what kind of time, then the time itself (now, ticking, or the one picked).
     timeBtn.replaceChildren(
-      icon("clock", 16),
-      `${when ? `${mode.value === "arrive" ? "Arrive by" : "Leave"} ${when}` : "Leave now"} ▾`,
+      when ? icon("clock", 18) : h("span", { class: "time-live", "aria-hidden": "true" }),
+      h(
+        "span",
+        { class: "time-text" },
+        h("span", { class: "time-kicker" }, mode.value === "arrive" && when ? "Arrive by" : "Leave"),
+        h("strong", {}, when ?? `Now · ${clockTime(Math.floor(Date.now() / 1000))}`),
+      ),
+      h("span", { class: "time-caret", "aria-hidden": "true" }, "▾"),
+    );
+    timeBtn.setAttribute(
+      "aria-label",
+      when ? `${mode.value === "arrive" ? "Arrive by" : "Leave"} ${when}` : "Leave now",
     );
     timeBtn.classList.toggle("chip-on", Boolean(when));
   };
   drawTime();
+  // Keep "Now · 3:41 PM" honest while the screen is open.
+  const tick = window.setInterval(() => {
+    if (!timeBtn.isConnected) return clearInterval(tick);
+    if (!leaveAt.value) drawTime();
+  }, 20_000);
   /** Now (nothing), a departure, or an arrival deadline, in unix seconds. */
   const timeChoice = (): { at?: number; arriveBy?: number } => {
     const t = leaveAt.value ? new Date(leaveAt.value).getTime() : NaN;
@@ -463,8 +515,11 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
   const go = h(
     "button",
     { class: "btn btn-primary go-btn", type: "submit", "aria-label": "Find the fastest route" },
-    "Go ›",
+    h("span", { class: "go-label" }, "Go"),
+    h("span", { class: "go-arrow", "aria-hidden": "true" }),
   );
+  (go.lastElementChild as HTMLElement).innerHTML =
+    '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13M13 6l6 6-6 6"/></svg>';
   const swap = h(
     "button",
     {
@@ -781,13 +836,7 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
  */
 function nearMe(explore: () => void): HTMLElement {
   const box = h("section", { class: "card near-me" });
-  const exploreBtn = () =>
-    h(
-      "button",
-      { type: "button", class: "chip", onclick: explore },
-      icon("map", 16),
-      "Explore",
-    );
+  const exploreBtn = () => h("button", { type: "button", class: "chip", onclick: explore }, icon("map", 16), "Explore");
   const head = () => h("div", { class: "near-head" }, h("h2", {}, "Trains & buses near you"), exploreBtn());
   const open = () => {
     box.replaceChildren(head(), h("p", { class: "muted small" }, "Finding you…"));
@@ -818,7 +867,8 @@ function nearMe(explore: () => void): HTMLElement {
         box.replaceChildren(head(), h("p", { class: "muted small" }, err.message), button());
       });
   };
-  const button = () => h("button", { type: "button", class: "btn btn-ghost", onclick: open }, icon("pin", 16), "Show what's near me");
+  const button = () =>
+    h("button", { type: "button", class: "btn btn-ghost", onclick: open }, icon("pin", 16), "Show what's near me");
   box.append(
     head(),
     h("p", { class: "muted small near-hint" }, "Live times at the stations and bus stops around you."),
@@ -1257,7 +1307,8 @@ function tripBar(option: PlanOption): HTMLElement {
   const bar = h("span", { class: "trip-bar", "aria-hidden": "true" });
   for (const step of option.steps) {
     if (step.kind === "walk") {
-      if (step.minutes) bar.append(piece("walk", step.minutes, h("span", { class: "bar-walk-icon" }, icon("walk", 13))));
+      if (step.minutes)
+        bar.append(piece("walk", step.minutes, h("span", { class: "bar-walk-icon" }, icon("walk", 13))));
       continue;
     }
     if (step.wait_minutes) bar.append(piece("wait", step.wait_minutes));
