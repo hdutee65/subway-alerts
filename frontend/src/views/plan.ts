@@ -29,6 +29,8 @@ import { type GoHere, openExploreMap, openRouteMap } from "./routemap";
 import { walkMap } from "./walkmap";
 import { openEditor, stations } from "./editor";
 import { alertCard } from "./status";
+import { rideCard } from "./ride";
+import { icon } from "../icons";
 
 const LAST_TRIP = "subway-alerts:last-trip";
 const MY_LOCATION = "📍 My location";
@@ -197,7 +199,7 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
   const formBox = h("div", {}, loading("Loading stations…"));
   const results = h("section", { class: "plan-results", "aria-live": "polite" });
   const nearBox = nearMe(() => void openExploreMap((p) => goHere?.(p)));
-  root.append(formBox, results, nearBox, serviceNow(signal));
+  root.append(formBox, results, rideCard(signal), nearBox, serviceNow(signal));
 
   let data: StationsResponse;
   try {
@@ -304,7 +306,7 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
           h(
             "span",
             { class: "recent-trip-ends" },
-            h("span", { class: "recent-trip-from" }, t.from ? short(t.from.name) : "📍 My location"),
+            h("span", { class: "recent-trip-from" }, t.from ? short(t.from.name) : "My location"),
             h("span", { class: "recent-trip-to" }, short(t.to.name)),
           ),
           h(
@@ -334,15 +336,15 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
         h("span", { class: "tile-name" }, text),
       );
     const chips = [
-      home ? chip("🏠", "Home", home, "home") : null,
-      work ? chip("💼", "Work", work, "work") : null,
+      home ? chip(icon("home", 22), "Home", home, "home") : null,
+      work ? chip(icon("work", 22), "Work", work, "work") : null,
       ...recent
         .filter((r) => !(home && r.name === home.name) && !(work && r.name === work.name))
         .slice(0, 4)
         .map((r) => {
           // A recent station wears its first line's bullet; an address gets a pin.
           const line = r.station ? data.stations[r.station]?.routes[0] : undefined;
-          return chip(line ? bullet(line, "lg") : "📍", r.name.replace(/ \(.*\)$/, ""), r, line ? "line" : "spot");
+          return chip(line ? bullet(line, "lg") : icon("pin", 22), r.name.replace(/ \(.*\)$/, ""), r, line ? "line" : "spot");
         }),
     ].filter((c): c is HTMLButtonElement => c !== null);
     quick.replaceChildren(...chips);
@@ -390,7 +392,10 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
   const drawTime = () => {
     const t = leaveAt.value ? new Date(leaveAt.value) : null;
     const when = t && Number.isFinite(t.getTime()) ? clockTime(Math.floor(t.getTime() / 1000)) : null;
-    timeBtn.textContent = `🕘 ${when ? `${mode.value === "arrive" ? "Arrive by" : "Leave"} ${when}` : "Leave now"} ▾`;
+    timeBtn.replaceChildren(
+      icon("clock", 16),
+      `${when ? `${mode.value === "arrive" ? "Arrive by" : "Leave"} ${when}` : "Leave now"} ▾`,
+    );
     timeBtn.classList.toggle("chip-on", Boolean(when));
   };
   drawTime();
@@ -445,7 +450,7 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
         else to.focus();
       },
     },
-    h("span", { "aria-hidden": "true" }, "📍"),
+    icon("locate", 20),
   );
   // A place picked on a map: plan there, from where you are unless you typed a start.
   goHere = (place) => {
@@ -780,7 +785,7 @@ function nearMe(explore: () => void): HTMLElement {
     h(
       "button",
       { type: "button", class: "chip", onclick: explore },
-      h("span", { "aria-hidden": "true" }, "🗺️"),
+      icon("map", 16),
       "Explore",
     );
   const head = () => h("div", { class: "near-head" }, h("h2", {}, "Trains & buses near you"), exploreBtn());
@@ -813,7 +818,7 @@ function nearMe(explore: () => void): HTMLElement {
         box.replaceChildren(head(), h("p", { class: "muted small" }, err.message), button());
       });
   };
-  const button = () => h("button", { type: "button", class: "btn btn-ghost", onclick: open }, "📍 Show what's near me");
+  const button = () => h("button", { type: "button", class: "btn btn-ghost", onclick: open }, icon("pin", 16), "Show what's near me");
   box.append(
     head(),
     h("p", { class: "muted small near-hint" }, "Live times at the stations and bus stops around you."),
@@ -829,7 +834,7 @@ function favoriteBar(place: SavedPlace, changed: () => void): HTMLElement {
   const draw = () => {
     const { home, work } = savedPlaces();
     const is = (p?: SavedPlace) => p?.name === place.name;
-    const button = (kind: "home" | "work", icon: string, text: string, saved: boolean) =>
+    const button = (kind: "home" | "work", glyph: HTMLElement, text: string, saved: boolean) =>
       h(
         "button",
         {
@@ -843,13 +848,13 @@ function favoriteBar(place: SavedPlace, changed: () => void): HTMLElement {
             changed();
           },
         },
-        h("span", { "aria-hidden": "true" }, icon),
+        glyph,
         saved ? `${text} ✓` : text,
       );
     bar.replaceChildren(
       h("span", { class: "muted small" }, "Save as"),
-      button("home", "🏠", "Home", is(home)),
-      button("work", "💼", "Work", is(work)),
+      button("home", icon("home", 16), "Home", is(home)),
+      button("work", icon("work", 16), "Work", is(work)),
     );
   };
   draw();
@@ -935,7 +940,7 @@ function planView(plan: PlanResponse, origin: TripEnd, destination: TripEnd): HT
       h(
         "div",
         { class: "banner offline-note", role: "note" },
-        h("strong", {}, "📡 No signal. "),
+        h("strong", {}, icon("signal", 16), " No signal. "),
         "Planned on your phone from the schedule; live times come back when you're online.",
       ),
     );
@@ -1052,7 +1057,7 @@ function boardingLine(plan: PlanResponse, option: PlanOption, now: number): HTML
     }
     at += step.minutes * 60;
   }
-  return h("span", { class: "route-leave" }, "🚶 Walk there");
+  return h("span", { class: "route-leave" }, icon("walk", 16), "Walk there");
 }
 
 const walkMinutes = (o: PlanOption) => o.steps.reduce((n, s) => n + (s.kind === "walk" ? s.minutes : 0), 0);
@@ -1092,7 +1097,8 @@ function elevatorNote(option: PlanOption): HTMLElement | null {
     h(
       "strong",
       {},
-      `♿ ${outages.length === 1 ? "An elevator is" : `${outages.length} elevators are`} out on this trip`,
+      icon("access", 16),
+      ` ${outages.length === 1 ? "An elevator is" : `${outages.length} elevators are`} out on this trip`,
     ),
     ...outages.map((o) =>
       h(
@@ -1175,7 +1181,8 @@ function tripCard(plan: PlanResponse, option: PlanOption, origin: TripEnd, desti
               onclick: () =>
                 startGo(plan, option, destination, () => void openRouteMap(option, origin, destination, goHere)),
             },
-            "▶ Start trip",
+            icon("play", 16),
+            "Start trip",
           ),
           h(
             "button",
@@ -1185,7 +1192,8 @@ function tripCard(plan: PlanResponse, option: PlanOption, origin: TripEnd, desti
               "aria-label": "Show on map",
               onclick: () => void openRouteMap(option, origin, destination, goHere),
             },
-            "🗺️ Map",
+            icon("map", 18),
+            "Map",
           ),
         )
       : null,
@@ -1249,7 +1257,7 @@ function tripBar(option: PlanOption): HTMLElement {
   const bar = h("span", { class: "trip-bar", "aria-hidden": "true" });
   for (const step of option.steps) {
     if (step.kind === "walk") {
-      if (step.minutes) bar.append(piece("walk", step.minutes, h("span", { class: "bar-walk-icon" }, "🚶")));
+      if (step.minutes) bar.append(piece("walk", step.minutes, h("span", { class: "bar-walk-icon" }, icon("walk", 13))));
       continue;
     }
     if (step.wait_minutes) bar.append(piece("wait", step.wait_minutes));
@@ -1507,7 +1515,7 @@ function walkBox(
     h(
       "summary",
       { class: "tm-chip tm-walk-chip" },
-      h("span", { "aria-hidden": "true" }, "🚶"),
+      icon("walk", 18),
       label,
       h("span", { class: "tm-caret", "aria-hidden": "true" }),
     ),

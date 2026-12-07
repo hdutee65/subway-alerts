@@ -8,6 +8,28 @@ import { bullet, routeColor } from "../bullets";
 import { h } from "../dom";
 
 const REFRESH_MS = 30_000;
+
+/**
+ * "Walk there": walking directions to a stop in Apple Maps (Google Maps off Apple
+ * devices). Only the stop's own spot goes in the link; the maps app finds you itself.
+ */
+export function walkThere(name: string, lat: number, lon: number, minutes: number | null): HTMLElement {
+  const apple = /iPhone|iPad|Macintosh/.test(navigator.userAgent);
+  const href = apple
+    ? `https://maps.apple.com/?daddr=${lat},${lon}&dirflg=w&q=${encodeURIComponent(name)}`
+    : `https://www.google.com/maps/dir/?api=1&destination=${lat},${lon}&travelmode=walking`;
+  const a = h(
+    "a",
+    { class: "walk-there", href, target: "_blank", rel: "noopener", "aria-label": `Walk to ${name}` },
+    h("span", { class: "walk-there-icon", "aria-hidden": "true" }),
+    minutes ? `${minutes} min` : "Walk",
+  );
+  (a.firstElementChild as HTMLElement).innerHTML = WALKER;
+  return a;
+}
+
+const WALKER =
+  '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><circle cx="13" cy="4" r="2"/><path d="M10.2 7.6 7 9.3V13h2v-2.5l1.4-.7-1.6 8.2L5 17.4l-.6 1.9 5.9 1.5 1.1-5.3 2.1 2V22h2v-6l-2.2-2.1.6-3.2A6 6 0 0 0 18 13v-2a4 4 0 0 1-3.4-2l-1-1.6a2 2 0 0 0-2.5-.8z"/></svg>';
 const TICK_MS = 15_000;
 
 /** Minutes until a train, counted down from when the board was fetched. */
@@ -78,7 +100,7 @@ export function stationBoards(
       "header",
       { class: "boards-head" },
       title,
-      station.walk_minutes ? h("span", { class: "muted small" }, `🚶 ${station.walk_minutes} min`) : null,
+      walkThere(station.name, station.lat, station.lon, station.walk_minutes),
     ),
     station.boards.length
       ? h(
@@ -225,17 +247,15 @@ export function busBoards(stops: BusStop[], fetchedAt: number): HTMLElement | nu
         h(
           "header",
           { class: "boards-head" },
-          h("strong", {}, stop.name),
           h(
             "span",
-            { class: "muted small" },
-            [
-              stop.direction ? `heading ${HEADINGS[stop.direction] ?? stop.direction}` : null,
-              stop.walk_minutes ? `🚶 ${stop.walk_minutes} min` : null,
-            ]
-              .filter(Boolean)
-              .join(" · "),
+            { class: "bus-stop-name" },
+            h("strong", {}, stop.name),
+            stop.direction
+              ? h("span", { class: "muted small" }, `buses heading ${HEADINGS[stop.direction] ?? stop.direction}`)
+              : null,
           ),
+          walkThere(stop.name, stop.lat, stop.lon, stop.walk_minutes),
         ),
         h(
           "ul",

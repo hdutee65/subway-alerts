@@ -17,6 +17,7 @@ import { distanceM } from "../offline/planner";
 import { savedPlaces } from "../saved-places";
 import { loading, problem } from "./common";
 import { suggestions } from "./suggest";
+import { rideCard } from "./ride";
 
 // Lines that share a trunk are shown together, like on station signs.
 const GROUPS = [
@@ -585,6 +586,7 @@ export async function renderStatus(root: HTMLElement, signal: AbortSignal): Prom
         ? h("p", { class: "status-note" }, "Showing the last update: can't reach the server right now.")
         : null,
       overview(lines, near ? "every line near you" : "every line"),
+      rideCard(signal),
       trouble.length
         ? section(
             "Needs attention",

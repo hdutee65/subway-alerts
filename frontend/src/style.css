@@ -4585,9 +4585,25 @@ nav a[aria-current="page"] .nav-icon svg {
   transition: flex-basis 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
   animation: sv-up 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-.look-around.is-big .la-card { flex-basis: 78%; }
-.la-photos, .la-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
-.la-top { position: absolute; top: 10px; right: 10px; display: flex; gap: 8px; z-index: 2; }
+.look-around.is-big .la-card {
+  flex-basis: 78%;
+}
+.la-photos,
+.la-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+.la-top {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: flex;
+  gap: 8px;
+  z-index: 2;
+}
 .la-btn {
   height: 34px;
   min-width: 34px;
@@ -4595,16 +4611,33 @@ nav a[aria-current="page"] .nav-icon svg {
   border: 0;
   border-radius: 999px;
   color: #fff;
-  font: 600 0.9rem/34px ui-sans-serif, -apple-system, sans-serif;
+  font:
+    600 0.9rem/34px ui-sans-serif,
+    -apple-system,
+    sans-serif;
   background: rgb(30 34 40 / 0.55);
   -webkit-backdrop-filter: blur(14px) saturate(1.4);
   backdrop-filter: blur(14px) saturate(1.4);
   cursor: pointer;
 }
-.la-expand { padding: 0; width: 34px; font-size: 1rem; }
-.la-compass { padding: 0; width: 34px; display: grid; place-items: center; }
-.la-compass-icon { display: grid; transition: transform 0.2s; }
-.la-compass[aria-pressed="true"] { background: #2f80ff; }
+.la-expand {
+  padding: 0;
+  width: 34px;
+  font-size: 1rem;
+}
+.la-compass {
+  padding: 0;
+  width: 34px;
+  display: grid;
+  place-items: center;
+}
+.la-compass-icon {
+  display: grid;
+  transition: transform 0.2s;
+}
+.la-compass[aria-pressed="true"] {
+  background: #2f80ff;
+}
 .la-badge {
   position: absolute;
   left: 12px;
@@ -4621,12 +4654,28 @@ nav a[aria-current="page"] .nav-icon svg {
   backdrop-filter: blur(14px);
   pointer-events: none;
 }
-.la-badge-icon { display: grid; }
-.la-map { flex: 1; border-radius: 22px; overflow: hidden; min-height: 120px; }
-.la-note { margin: 0 6px; font-size: 0.72rem; color: #9aa5b1; text-align: center; }
+.la-badge-icon {
+  display: grid;
+}
+.la-map {
+  flex: 1;
+  border-radius: 22px;
+  overflow: hidden;
+  min-height: 120px;
+}
+.la-note {
+  margin: 0 6px;
+  font-size: 0.72rem;
+  color: #9aa5b1;
+  text-align: center;
+}
 
 /* You on the map: a blue disc with binoculars, and a soft cone the way you're looking. */
-.la-marker { position: relative; width: 36px; height: 36px; }
+.la-marker {
+  position: relative;
+  width: 36px;
+  height: 36px;
+}
 .la-dot {
   position: absolute;
   inset: 0;
@@ -4635,7 +4684,9 @@ nav a[aria-current="page"] .nav-icon svg {
   border-radius: 50%;
   color: #2f80ff;
   background: #fff;
-  box-shadow: 0 2px 8px rgb(0 0 0 / 0.4), 0 0 0 3px #2f80ff;
+  box-shadow:
+    0 2px 8px rgb(0 0 0 / 0.4),
+    0 0 0 3px #2f80ff;
   z-index: 1;
 }
 .la-cone {
@@ -4652,8 +4703,17 @@ nav a[aria-current="page"] .nav-icon svg {
   display: grid;
   place-items: center;
 }
-@keyframes sv-fade { from { opacity: 0; } }
-@keyframes sv-up { from { transform: translateY(30px); opacity: 0; } }
+@keyframes sv-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes sv-up {
+  from {
+    transform: translateY(30px);
+    opacity: 0;
+  }
+}
 .map-bus-pill {
   flex: none;
   display: inline-grid;
@@ -4664,4 +4724,518 @@ nav a[aria-current="page"] .nav-icon svg {
   border-radius: 8px;
   font-weight: 800;
   font-size: 0.85rem;
+}
+
+/* ===== Status card: a streak of light orbiting the edge, in the card's status color ===== */
+@property --orbit {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+.status-hero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  padding: 2px;
+  border-radius: inherit;
+  background: conic-gradient(
+    from var(--orbit),
+    transparent 0deg 250deg,
+    color-mix(in srgb, var(--sev) 40%, transparent) 290deg,
+    var(--sev) 335deg,
+    #fff 352deg,
+    transparent 360deg
+  );
+  /* Only the 2px ring shows: the content box is cut out of the gradient. */
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  filter: drop-shadow(0 0 6px var(--sev));
+  animation: hero-orbit 5s linear infinite;
+  pointer-events: none;
+}
+/* Trouble runs faster, so it catches your eye. */
+.status-hero.sev-delays::before,
+.status-hero.sev-suspended::before {
+  animation-duration: 2.6s;
+}
+@keyframes hero-orbit {
+  to {
+    --orbit: 360deg;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .status-hero::before {
+    animation: none;
+    --orbit: 300deg;
+  }
+}
+
+/* ===== Riding: "On a train?" and the live ride card ===================================== */
+.ride-card {
+  margin: 0 0 16px;
+  animation: fade-up 0.3s ease-out both;
+}
+.ride-ask {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--border));
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    transform 0.15s,
+    background 0.2s;
+}
+.ride-ask:active {
+  transform: scale(0.98);
+}
+.ride-ask-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  color: #fff;
+  background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 55%, #b933ad));
+}
+.ride-ask-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.ride-ask-text span {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.ride-ask-chev {
+  color: var(--muted);
+  font-size: 1.3rem;
+}
+.ride-note {
+  margin: 8px 4px 0;
+}
+.ride-choose,
+.ride-live {
+  padding: 14px;
+  border-radius: 18px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: 0 10px 30px -20px color-mix(in srgb, var(--accent) 80%, transparent);
+}
+.ride-title {
+  margin: 0 0 10px;
+  font-weight: 800;
+  font-size: 1.05rem;
+}
+.ride-options {
+  display: grid;
+  gap: 8px;
+}
+.ride-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ride-option:active {
+  transform: scale(0.98);
+}
+.ride-option-text {
+  display: flex;
+  flex-direction: column;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.ride-option-text strong {
+  font-size: 0.95rem;
+  color: var(--text);
+}
+.ride-link {
+  margin-top: 10px;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ride-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.ride-head-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.ride-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #2ecc71;
+}
+.ride-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: ride-pulse 1.6s ease-out infinite;
+}
+@keyframes ride-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 70%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 10px transparent;
+  }
+}
+.ride-end {
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ride-stops {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0 12px;
+  font-size: 0.9rem;
+}
+.ride-stop-was {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--muted) 50%, transparent);
+}
+.ride-stop-was::after {
+  content: " →";
+  text-decoration: none;
+  display: inline-block;
+  margin-left: 6px;
+}
+.ride-getoff {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.ride-select {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.95rem;
+}
+.ride-alert {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-weight: 700;
+  color: #fff;
+  background: linear-gradient(135deg, #f39c12, #e74c3c);
+  animation: ride-flash 1s ease-in-out 3;
+}
+.ride-near .ride-live,
+.ride-here .ride-live {
+  border-color: #f39c12;
+}
+@keyframes ride-flash {
+  50% {
+    transform: scale(1.03);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ride-dot,
+  .ride-alert {
+    animation: none;
+  }
+}
+.ride-lines {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.ride-line {
+  padding: 4px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+  transition: transform 0.15s;
+}
+.ride-line:active {
+  transform: scale(0.9);
+}
+
+/* "Walk there": a pill that opens walking directions to the stop */
+.walk-there {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  text-decoration: none;
+  transition: transform 0.15s;
+}
+.walk-there:active {
+  transform: scale(0.94);
+}
+.walk-there-icon {
+  display: grid;
+}
+.bus-stop-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* ===== Walking map as a radar: sweep, neon route, beacon at the station ================ */
+.walk-map {
+  --wm-core: #12304a;
+  --wm-edge: #070d16;
+  --wm-neon: #38e8ff;
+  --wm-goal: #3dffa0;
+  border-radius: 14px;
+  box-shadow:
+    0 0 0 1px rgb(56 232 255 / 0.18),
+    0 12px 32px -12px rgb(56 232 255 / 0.35);
+}
+.walk-map .wm-bg {
+  stroke: rgb(56 232 255 / 0.25);
+}
+.wm-grid-line {
+  fill: none;
+  stroke: rgb(56 232 255 / 0.06);
+  stroke-width: 1;
+}
+.walk-map .wm-rings circle {
+  stroke: rgb(56 232 255 / 0.28);
+  stroke-dasharray: 1 4;
+}
+.wm-sweep {
+  transform-origin: 160px 110px;
+  animation: wm-spin 4.5s linear infinite;
+  pointer-events: none;
+}
+.wm-sweep-edge {
+  stroke: var(--wm-neon);
+  stroke-opacity: 0.55;
+  stroke-width: 1.2;
+}
+@keyframes wm-spin {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+.walk-map .wm-stations circle {
+  fill: #0b1624;
+  stroke: rgb(160 200 230 / 0.6);
+  stroke-width: 1.5;
+}
+.walk-map .wm-stations text {
+  font-size: 8.5px;
+  fill: rgb(190 215 235 / 0.75);
+  stroke: #08111c;
+}
+.wm-path-glow {
+  stroke: var(--wm-neon);
+  stroke-width: 6;
+  stroke-opacity: 0.35;
+  stroke-linecap: round;
+}
+.walk-map .wm-path {
+  stroke: var(--wm-neon);
+  stroke-width: 3;
+  stroke-dasharray: 3 7;
+  animation: wm-march 0.7s linear infinite;
+}
+.walk-map .wm-goal-halo {
+  fill: rgb(61 255 160 / 0.18);
+  animation: none;
+}
+.walk-map .wm-goal-dot {
+  fill: var(--wm-goal);
+  stroke: #062016;
+  stroke-width: 2.5;
+}
+.wm-ping {
+  fill: none;
+  stroke: var(--wm-goal);
+  stroke-width: 2;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: wm-ping 2.2s ease-out infinite;
+}
+.wm-ping-2 {
+  animation-delay: 1.1s;
+}
+@keyframes wm-ping {
+  from {
+    transform: scale(0.8);
+    opacity: 0.9;
+  }
+  to {
+    transform: scale(3.2);
+    opacity: 0;
+  }
+}
+.walk-map .wm-goal-label {
+  fill: #eafff4;
+  stroke: #062016;
+  letter-spacing: 0.02em;
+}
+.walk-map .wm-me-dot {
+  fill: #4d8dff;
+  stroke: #fff;
+}
+.wm-me-pulse {
+  fill: rgb(77 141 255 / 0.35);
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: wm-breathe 2s ease-in-out infinite;
+}
+@keyframes wm-breathe {
+  50% {
+    transform: scale(1.7);
+    opacity: 0.2;
+  }
+}
+.walk-map .wm-cone {
+  fill: rgb(77 141 255 / 0.3);
+}
+.walk-map .wm-north circle {
+  fill: #0b1624;
+  stroke: rgb(56 232 255 / 0.3);
+}
+.walk-map .wm-north text,
+.walk-map .wm-scale text {
+  fill: #cfe8f7;
+}
+.walk-map .wm-scale line {
+  stroke: #cfe8f7;
+}
+.cg-arrived .wm-ping {
+  animation-duration: 1s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wm-sweep,
+  .wm-ping,
+  .wm-me-pulse {
+    animation: none;
+  }
+  .wm-ping {
+    opacity: 0;
+  }
+}
+
+/* SVG icons sit on the text line like a glyph would */
+.ico {
+  display: inline-grid;
+  place-items: center;
+  vertical-align: -0.2em;
+  line-height: 0;
+}
+.btn .ico,
+.chip .ico {
+  margin-right: 6px;
+}
+.tile-icon .ico {
+  color: var(--accent);
+}
+.tile-work .tile-icon .ico {
+  color: #ff8a4c;
+}
+/* Saved places: two lines for long names instead of "Brooklyn…" */
+.place-tile {
+  width: 84px;
+}
+.tile-name {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  line-height: 1.2;
+  text-align: center;
+  font-size: 0.72rem;
+}
+
+/* The line-color stripe drifts slowly, like a train passing, with a light glinting along it. */
+.plan-form.card::before {
+  background:
+    linear-gradient(90deg, transparent 40%, rgb(255 255 255 / 0.75) 50%, transparent 60%) 0 0 / 40% 100% no-repeat,
+    linear-gradient(
+        90deg,
+        #ee352e 0 7%,
+        #00933c 7% 14%,
+        #b933ad 14% 21%,
+        #0039a6 21% 28%,
+        #ff6319 28% 35%,
+        #6cbe45 35% 42%,
+        #fccc0a 42% 50%,
+        #ee352e 50% 57%,
+        #00933c 57% 64%,
+        #b933ad 64% 71%,
+        #0039a6 71% 78%,
+        #ff6319 78% 85%,
+        #6cbe45 85% 92%,
+        #fccc0a 92% 100%
+      )
+      0 0 / 200% 100%;
+  animation: stripe-run 8s linear infinite;
+}
+/* One loop: the colors shift by exactly one repeat (seamless), the glint crosses once. */
+@keyframes stripe-run {
+  from {
+    background-position:
+      -150% 0,
+      0 0;
+  }
+  to {
+    background-position:
+      250% 0,
+      -100% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .plan-form.card::before {
+    animation: none;
+  }
 }
