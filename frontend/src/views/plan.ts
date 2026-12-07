@@ -628,6 +628,7 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
     error.textContent = "";
     if (!cached && !quiet) {
       clear(results);
+      heroLive.card(null);
       results.append(routeSkeleton());
       heroLive.status("Finding routes…");
     }
@@ -676,9 +677,13 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
       compact(true);
       if (wasOpen) window.scrollTo({ top: 0, behavior: "smooth" });
       // The trip first; saving the place comes after it.
-      results.append(planView(plan, origin, toId, (o) => heroLive.route(o, origin, toId)));
+      const showOnMap = (o: PlanOption) => {
+        heroLive.route(o, origin, toId);
+        heroLive.card(goCard(plan, o, () => startGo(plan, o, toId, () => void openRouteMap(o, origin, toId, goHere))));
+      };
+      results.append(planView(plan, origin, toId, showOnMap));
       heroLive.status(null);
-      heroLive.route(plan.options[0] ?? null, origin, toId);
+      if (plan.options[0]) showOnMap(plan.options[0]);
       if (toPlace) results.append(favoriteBar(toPlace, drawQuick));
       if (!cached && !quiet) haptic("success");
     } catch (err) {
@@ -915,6 +920,41 @@ function favoriteBar(place: SavedPlace, changed: () => void): HTMLElement {
   };
   draw();
   return bar;
+}
+
+/**
+ * The chosen trip, floating on the map: when to leave, when you get there, the lines as a
+ * colored strip, and one big GO that starts the step-by-step guide.
+ */
+function goCard(plan: PlanResponse, option: PlanOption, go: () => void): HTMLElement | null {
+  if (!option.steps.some((s) => s.kind === "ride")) return null;
+  const leave = option.arrive_at - option.total_minutes * 60;
+  const now = Date.now() / 1000;
+  const soon = leave - now < 90 ? "Leave now" : `Leave at ${clockTime(leave)}`;
+  return h(
+    "div",
+    { class: "hero-go" },
+    h(
+      "div",
+      { class: "hero-go-text" },
+      h("strong", {}, soon),
+      h("span", {}, `Arrive ${clockTime(option.arrive_at)} · ${minutesLabel(option.total_minutes)}`),
+      tripBar(option),
+    ),
+    h(
+      "button",
+      {
+        type: "button",
+        class: "hero-go-btn",
+        "aria-label": `Start the trip to ${plan.to_name}`,
+        onclick: () => {
+          haptic("success");
+          go();
+        },
+      },
+      "GO",
+    ),
+  );
 }
 
 /** Cards in the shape of the results, shimmering, while the planner works. */

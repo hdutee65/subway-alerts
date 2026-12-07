@@ -19,6 +19,8 @@ import { haptic } from "../native";
 import { distanceM } from "../offline/planner";
 import { watchLocation } from "../locate";
 import { liveIcon } from "./departures";
+import { goMap } from "./routemap";
+import { icon } from "../icons";
 
 const NEAR_M = 150; // this close to a station counts as being at it
 const TICK_MS = 5000;
@@ -264,15 +266,24 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
   const minimize = h("button", { type: "button", class: "go-icon", "aria-label": "Minimize trip" }, "⌄");
   // Let someone know when you'll be there: text only, never your location.
   let shareText = "";
-  const share = h("button", { type: "button", class: "go-icon", "aria-label": "Share arrival time" }, "📤");
+  const share = h(
+    "button",
+    { type: "button", class: "go-icon", "aria-label": "Share arrival time" },
+    icon("share", 18),
+  );
   share.addEventListener("click", () => {
     haptic();
     if (navigator.share) void navigator.share({ text: shareText }).catch(() => undefined);
     else void navigator.clipboard?.writeText(shareText);
   });
   const mapBtn = onMap
-    ? h("button", { type: "button", class: "go-icon", "aria-label": "Show trip on map" }, "🗺️")
+    ? h("button", { type: "button", class: "go-icon", "aria-label": "Show trip on map" }, icon("map", 18))
     : null;
+  // A live map: you, the trip, and the street route to wherever you're walking.
+  const life = new AbortController();
+  const mapBox = h("div", { class: "go-map", "aria-hidden": "true" });
+  const liveMap = goMap(mapBox, option, destination, life.signal);
+  let mapLeg = -1;
   const panel = h(
     "div",
     { class: "go", role: "dialog", "aria-modal": "true", "aria-label": "Trip in progress" },
@@ -291,6 +302,7 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
       h("span", { class: "go-eta-side" }, etaState, etaLeft),
       bar,
     ),
+    mapBox,
     card,
     h("h3", { class: "go-subhead" }, "Then"),
     upcoming,
@@ -335,6 +347,13 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
     const t = now();
     const view = goView(legs, state, t, near);
     const step = view.leg.step;
+    if (mapLeg !== state.leg) {
+      mapLeg = state.leg;
+      const leg = view.leg;
+      // The last walk goes to the place itself, when it's a place and not a station.
+      const goal = leg.target ?? (typeof destination === "string" ? null : destination);
+      liveMap.focus(leg.kind, leg.kind === "ride" ? leg.step.stops : goal ? [goal] : [], goal);
+    }
     const color = step.color ?? routeColor(step.route ?? "");
     const lineColor = view.leg.kind === "ride" && view.phase !== "arrived" ? color : "var(--accent)";
     panel.style.setProperty("--line", lineColor);
@@ -380,7 +399,7 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
       const last = state.leg === legs.length - 1;
       const to = view.leg.target?.name ?? plan.to_name;
       instruction.textContent = last ? `Walk to ${to}` : `Walk to ${to} station`;
-      pillText.textContent = `🚶 Walk to ${to}`;
+      pillText.replaceChildren(icon("walk", 14), ` Walk to ${to}`);
       detail.textContent = [
         step.minutes ? `About ${minutesLabel(step.minutes)}` : "It's right here",
         step.entrance ? entranceText(step.entrance, !step.to_id) : "",
@@ -495,7 +514,8 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
               : h(
                   "span",
                   {},
-                  `🚶 ${leg.step.minutes ? minutesLabel(leg.step.minutes) : ""} to ${leg.target?.name ?? plan.to_name}`,
+                  icon("walk", 14),
+                  ` ${leg.step.minutes ? minutesLabel(leg.step.minutes) : ""} to ${leg.target?.name ?? plan.to_name}`,
                 ),
           ),
         ),
@@ -521,6 +541,7 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
   const onVisible = () => document.visibilityState === "visible" && (wake(), draw());
   document.addEventListener("visibilitychange", onVisible);
   const stopWatch = watchLocation((p) => {
+    liveMap.me(p);
     const leg = legs[state.leg];
     const stop = leg ? nearStop(leg, p.lat, p.lon) : null;
     if (stop && stop.id !== near) {
@@ -535,6 +556,7 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
   function close() {
     clearInterval(timer);
     stopWatch();
+    life.abort();
     document.removeEventListener("visibilitychange", onVisible);
     document.removeEventListener("keydown", onKey);
     void lock?.release().catch(() => undefined);

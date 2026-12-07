@@ -5833,3 +5833,115 @@ body.plan-mapped .plan-form.card::after {
 @media (prefers-reduced-motion: reduce) {
   .sk, .hero-status::before, .hero-me.is-live::after { animation: none; }
 }
+
+/* The chosen trip on the map, with one big GO. */
+.hero-card-slot {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 84px;
+  z-index: 3;
+  pointer-events: none;
+}
+.hero-go {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 12px 12px 16px;
+  border-radius: 20px;
+  background: rgb(12 16 22 / 0.78);
+  backdrop-filter: blur(14px) saturate(1.3);
+  -webkit-backdrop-filter: blur(14px) saturate(1.3);
+  border: 1px solid rgb(255 255 255 / 0.12);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.4);
+  color: #fff;
+  animation: go-card-in 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes go-card-in {
+  from { opacity: 0; transform: translateY(16px) scale(0.97); }
+}
+.hero-go-text {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.hero-go-text strong {
+  font-size: 1.15rem;
+  letter-spacing: -0.01em;
+}
+.hero-go-text > span:not(.trip-bar) {
+  font-size: 0.82rem;
+  opacity: 0.8;
+}
+.hero-go .trip-bar {
+  height: 18px;
+  margin-top: 6px;
+}
+.hero-go-btn {
+  flex: none;
+  width: 64px;
+  height: 64px;
+  border: 0;
+  border-radius: 50%;
+  font-size: 1.25rem;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 0.02em;
+  color: #04210f;
+  background: radial-gradient(circle at 35% 30%, #7dffb5, #3ddc84 55%, #1fae5f);
+  box-shadow: 0 6px 20px rgb(61 220 132 / 0.45), inset 0 -3px 0 rgb(0 0 0 / 0.15);
+  cursor: pointer;
+  animation: go-pulse 2.2s ease-out infinite;
+}
+.hero-go-btn:active {
+  transform: scale(0.94);
+}
+@keyframes go-pulse {
+  0% { box-shadow: 0 6px 20px rgb(61 220 132 / 0.45), 0 0 0 0 rgb(61 220 132 / 0.5), inset 0 -3px 0 rgb(0 0 0 / 0.15); }
+  70%, 100% { box-shadow: 0 6px 20px rgb(61 220 132 / 0.45), 0 0 0 14px rgb(61 220 132 / 0), inset 0 -3px 0 rgb(0 0 0 / 0.15); }
+}
+.plan-hero.has-card .hero-status {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-go, .hero-go-btn { animation: none; }
+}
+.plan-hero.has-card {
+  height: 58vh;
+  max-height: 540px;
+  transition: height 0.5s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.plan-hero.has-card .maplibregl-ctrl-bottom-right {
+  bottom: auto;
+  top: 64px;
+}
+
+/* GO: a live map under the arrival time. */
+.go-map {
+  position: relative;
+  height: 34vh;
+  min-height: 200px;
+  max-height: 320px;
+  margin: 0 -16px 16px;
+  overflow: hidden;
+  background:
+    repeating-linear-gradient(28deg, transparent 0 46px, rgb(120 170 255 / 0.1) 46px 48px),
+    repeating-linear-gradient(-62deg, transparent 0 70px, rgb(120 170 255 / 0.08) 70px 72px),
+    #0b1018;
+  -webkit-mask-image: linear-gradient(180deg, transparent, #000 14%, #000 82%, transparent);
+  mask-image: linear-gradient(180deg, transparent, #000 14%, #000 82%, transparent);
+}
+.go-map .go-map-canvas {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 0.6s ease-out;
+}
+.go-map.go-map-ready .go-map-canvas {
+  opacity: 1;
+}
+.go-map .maplibregl-ctrl-bottom-right {
+  bottom: 30px;
+}

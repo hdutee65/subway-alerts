@@ -2123,6 +2123,8 @@ export interface HeroMap {
   route(option: PlanOption | null, origin?: TripEnd, destination?: TripEnd): void;
   /** Show or hide a small note on the map ("Finding routes…"). */
   status(text: string | null): void;
+  /** Put a card on the map (the chosen trip with its GO button), or take it away. */
+  card(el: HTMLElement | null): void;
 }
 
 export function heroMap(box: HTMLElement, signal: AbortSignal, onOpen: () => void): HeroMap {
@@ -2133,9 +2135,30 @@ export function heroMap(box: HTMLElement, signal: AbortSignal, onOpen: () => voi
   let spinning = true;
   let me: { lat: number; lon: number } | null = null;
   let framed = false; // a trip is framed: following moves the dot, not the camera
+  let reframe: (() => void) | null = null;
   const chip = h("span", { class: "hero-status", hidden: true });
-  box.append(chip);
+  const slot = h("div", { class: "hero-card-slot" });
+  // Taps on the card are its own; they don't open the full map behind it.
+  slot.addEventListener("click", (e) => e.stopPropagation());
+  box.append(chip, slot);
   const api: HeroMap = {
+    card(el) {
+      slot.replaceChildren(...(el ? [el] : []));
+      if (box.classList.contains("has-card") === !!el) return;
+      box.classList.toggle("has-card", !!el);
+      // The map grows to make room for the card: once it has, fit the trip to the new size.
+      void loaded.then(({ m }) => {
+        let done = false;
+        const fit = () => {
+          if (done) return;
+          done = true;
+          m.resize();
+          reframe?.();
+        };
+        box.addEventListener("transitionend", (e) => e.target === box && fit(), { once: true });
+        setTimeout(fit, 800); // in case there's no transition (reduced motion)
+      });
+    },
     status(text) {
       chip.textContent = text ?? "";
       chip.hidden = !text;
@@ -2183,18 +2206,11 @@ export function heroMap(box: HTMLElement, signal: AbortSignal, onOpen: () => voi
           src?.setData({ type: "FeatureCollection", features: [] });
           return;
         }
-        const features: object[] = [];
-        let prev: [number, number] | null =
-          origin && typeof origin !== "string" ? [origin.lon, origin.lat] : me ? [me.lon, me.lat] : null;
-        for (const step of option.steps) {
-          if (step.kind !== "ride" || step.stops.length < 2) continue;
-          const line = step.stops.map((p) => [p.lon, p.lat] as [number, number]);
-          if (prev) features.push(lineFeature([prev, line[0] as [number, number]], "walk", "#ffffff"));
-          features.push(lineFeature(line, "ride", step.color ?? routeColor(step.route ?? "")));
-          prev = line[line.length - 1] ?? prev;
-        }
-        if (prev && destination && typeof destination !== "string")
-          features.push(lineFeature([prev, [destination.lon, destination.lat]], "walk", "#ffffff"));
+        const features = tripFeatures(
+          option,
+          origin && typeof origin !== "string" ? [origin.lon, origin.lat] : me ? [me.lon, me.lat] : null,
+          destination,
+        );
         const data = { type: "FeatureCollection", features };
         if (src) src.setData(data);
         else {
@@ -2228,19 +2244,21 @@ export function heroMap(box: HTMLElement, signal: AbortSignal, onOpen: () => voi
         const lats = pts.map((p) => p[1]);
         framed = true;
         spinning = false;
-        m.fitBounds(
-          [
-            [Math.min(...lons), Math.min(...lats)],
-            [Math.max(...lons), Math.max(...lats)],
-          ],
-          {
-            padding: { top: 90, bottom: 110, left: 40, right: 40 },
-            pitch: 40,
-            bearing: 0,
-            duration: 1400,
-            maxZoom: 16,
-          },
-        );
+        reframe = () =>
+          m.fitBounds(
+            [
+              [Math.min(...lons), Math.min(...lats)],
+              [Math.max(...lons), Math.max(...lats)],
+            ],
+            {
+              padding: { top: 80, bottom: 235, left: 40, right: 40 },
+              pitch: 40,
+              bearing: 0,
+              duration: 1400,
+              maxZoom: 16,
+            },
+          );
+        reframe();
       });
     },
   };
@@ -2444,4 +2462,207 @@ export function walkStreetMap(
     if (Date.now() - lastPath > 45_000) routeTo(here);
   };
   return { update: moveMe };
+}
+
+/** The live map at the top of GO: the trip, you, and what's next. */
+export interface GoMap {
+  /** Where you are now. */
+  me(p: { lat: number; lon: number }): void;
+  /** What to show: a walk (follow you closely, the street route drawn to `target`), or a
+   * ride (frame its stops). */
+  focus(
+    kind: "walk" | "ride",
+    points: { lat: number; lon: number }[],
+    target: { lat: number; lon: number } | null,
+  ): void;
+}
+
+export function goMap(box: HTMLElement, option: PlanOption, destination: TripEnd, signal: AbortSignal): GoMap {
+  let m: MapInstance | null = null;
+  let puck: InstanceType<MapLib["Marker"]> | null = null;
+  let here: { lat: number; lon: number } | null = null;
+  let mode: {
+    kind: "walk" | "ride";
+    points: { lat: number; lon: number }[];
+    target: { lat: number; lon: number } | null;
+  } = { kind: "walk", points: [], target: null };
+  let touchedAt = 0; // you moved the map: leave the camera alone for a bit
+  let routedAt = 0;
+  let goal: InstanceType<MapLib["Marker"]> | null = null;
+  let lib: MapLib | null = null;
+  // Where this walk ends, pinned with its name (like the walking guide).
+  const pinGoal = () => {
+    goal?.remove();
+    goal = null;
+    const t = mode.target;
+    if (!m || !lib || !t || mode.kind !== "walk") return;
+    const name = "name" in t && typeof t.name === "string" ? t.name : "";
+    const el = h("div", { class: "walk-goal" }, name ? h("span", { class: "walk-goal-name" }, name) : null);
+    goal = new lib.Marker({ element: el, anchor: "bottom" }).setLngLat([t.lon, t.lat]).addTo(m);
+  };
+
+  const walkRoute = () => {
+    const target = mode.target;
+    if (!m || !here || !target || mode.kind !== "walk") return;
+    routedAt = Date.now();
+    const from = here;
+    api
+      .walk(from, target)
+      .then((r) =>
+        (m?.getSource("go-walk") as { setData?: (d: unknown) => void } | undefined)?.setData?.({
+          type: "Feature",
+          properties: {},
+          geometry: { type: "LineString", coordinates: r.coordinates },
+        }),
+      )
+      .catch(() => undefined);
+  };
+
+  const camera = (duration = 900) => {
+    if (!m || Date.now() - touchedAt < 10_000) return;
+    if (mode.kind === "walk" && here) {
+      m.easeTo({ center: [here.lon, here.lat], zoom: 16.6, pitch: 55, duration });
+      return;
+    }
+    const pts = [...mode.points, ...(here ? [here] : [])];
+    if (!pts.length) return;
+    const lons = pts.map((p) => p.lon);
+    const lats = pts.map((p) => p.lat);
+    m.fitBounds(
+      [
+        [Math.min(...lons), Math.min(...lats)],
+        [Math.max(...lons), Math.max(...lats)],
+      ],
+      { padding: 50, pitch: 35, maxZoom: 16, duration },
+    );
+  };
+
+  void (async () => {
+    const maplibre = await loadMapLibrary().catch(() => null);
+    if (!maplibre || signal.aborted) return;
+    lib = maplibre;
+    const canvas = h("div", { class: "go-map-canvas" });
+    box.append(canvas);
+    const map = new maplibre.Map({
+      container: canvas,
+      style: STYLE_DARK,
+      center: heroSpot ? [heroSpot.lon, heroSpot.lat] : MIDTOWN,
+      zoom: 14,
+      pitch: 45,
+      attributionControl: { compact: true },
+      pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
+    });
+    m = map;
+    signal.addEventListener("abort", () => map.remove());
+    for (const ev of ["dragstart", "zoomstart", "rotatestart"] as const)
+      map.on(ev, (e: { originalEvent?: unknown }) => {
+        if (e.originalEvent) touchedAt = Date.now();
+      });
+    map.on("load", () => {
+      const layers = map.getStyle().layers;
+      if (photoMapOn())
+        addAerialLayer(map, true, layers.find((l) => l.type === "line" && /^(highway|road)/.test(l.id))?.id);
+      for (const l of layers)
+        if (l.type === "line" && /^(highway|road|bridge|tunnel)/.test(l.id))
+          map.setPaintProperty(l.id, "line-opacity", photoMapOn() ? 0.3 : 0.8);
+      box.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
+      box.classList.add("go-map-ready");
+
+      const features = tripFeatures(option, null, destination);
+      map.addSource("go-trip", { type: "geojson", data: { type: "FeatureCollection", features } as never });
+      map.addLayer({
+        id: "go-trip-glow",
+        type: "line",
+        source: "go-trip",
+        filter: ["==", ["get", "kind"], "ride"],
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": ["get", "color"], "line-width": 14, "line-opacity": 0.35, "line-blur": 6 },
+      });
+      map.addLayer({
+        id: "go-trip",
+        type: "line",
+        source: "go-trip",
+        filter: ["==", ["get", "kind"], "ride"],
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": ["get", "color"], "line-width": 5 },
+      });
+      map.addSource("go-walk", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+      map.addLayer({
+        id: "go-walk",
+        type: "line",
+        source: "go-walk",
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": "#38e8ff", "line-width": 4.5, "line-dasharray": [0.1, 2] },
+      });
+      // Every stop of the trip as a small dot; where you change and arrive, bigger.
+      const stops = option.steps.flatMap((s) =>
+        s.kind === "ride"
+          ? s.stops.map((p, i) => ({
+              type: "Feature",
+              properties: { end: i === 0 || i === s.stops.length - 1, color: s.color ?? routeColor(s.route ?? "") },
+              geometry: { type: "Point", coordinates: [p.lon, p.lat] },
+            }))
+          : [],
+      );
+      map.addSource("go-stops", { type: "geojson", data: { type: "FeatureCollection", features: stops } as never });
+      map.addLayer({
+        id: "go-stops",
+        type: "circle",
+        source: "go-stops",
+        paint: {
+          "circle-radius": ["case", ["get", "end"], 6, 3],
+          "circle-color": ["case", ["get", "end"], "#ffffff", ["get", "color"]],
+          "circle-stroke-color": ["get", "color"],
+          "circle-stroke-width": ["case", ["get", "end"], 3, 1],
+        },
+      });
+      const el = h("div", { class: "walk-me" }, h("span", { class: "walk-me-dot" }));
+      puck = new maplibre.Marker({ element: el });
+      if (here) puck.setLngLat([here.lon, here.lat]).addTo(map);
+      camera(0);
+      walkRoute();
+      pinGoal();
+    });
+  })();
+
+  return {
+    me(p) {
+      const first = !here;
+      here = p;
+      if (puck && m) {
+        puck.setLngLat([p.lon, p.lat]);
+        if (!puck.getElement().isConnected) puck.addTo(m);
+      }
+      if (mode.kind === "walk") camera(first ? 0 : 800);
+      else if (m && !m.getBounds().contains([p.lon, p.lat])) camera();
+      if (mode.kind === "walk" && (first || Date.now() - routedAt > 45_000)) walkRoute();
+    },
+    focus(kind, points, target) {
+      mode = { kind, points, target };
+      (m?.getSource("go-walk") as { setData?: (d: unknown) => void } | undefined)?.setData?.({
+        type: "FeatureCollection",
+        features: [],
+      });
+      touchedAt = 0;
+      camera();
+      walkRoute();
+      pinGoal();
+    },
+  };
+}
+
+/** A trip as map lines: each ride along its stops in the line's color, walks between. */
+function tripFeatures(option: PlanOption, start: [number, number] | null, destination?: TripEnd): object[] {
+  const features: object[] = [];
+  let prev = start;
+  for (const step of option.steps) {
+    if (step.kind !== "ride" || step.stops.length < 2) continue;
+    const line = step.stops.map((p) => [p.lon, p.lat] as [number, number]);
+    if (prev) features.push(lineFeature([prev, line[0] as [number, number]], "walk", "#ffffff"));
+    features.push(lineFeature(line, "ride", step.color ?? routeColor(step.route ?? "")));
+    prev = line[line.length - 1] ?? prev;
+  }
+  if (prev && destination && typeof destination !== "string")
+    features.push(lineFeature([prev, [destination.lon, destination.lat]], "walk", "#ffffff"));
+  return features;
 }
