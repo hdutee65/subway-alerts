@@ -829,8 +829,8 @@ function addAerialLayer(m: MapInstance, dark: boolean, before: string | undefine
       layout: { visibility: "visible" },
       paint: {
         // At night the photo dims and cools a little, so it sits with the dark map.
-        "raster-brightness-max": dark ? 0.72 : 1,
-        "raster-saturation": dark ? -0.15 : 0.05,
+        "raster-brightness-max": dark ? 0.86 : 1,
+        "raster-saturation": dark ? -0.05 : 0.05,
         "raster-contrast": 0.08,
         "raster-fade-duration": 200,
       },
@@ -1616,10 +1616,13 @@ export async function openRouteMap(
           "text-field": ["get", "name"],
           "text-font": ["Noto Sans Bold"],
           "text-size": 13,
-          "text-offset": [0, 1.4],
-          "text-anchor": "top",
-          // Where you get on, off and arrive must always be named, even over other things.
-          "text-allow-overlap": true,
+          // Two stops close together (get off the train, walk to the bus) used to print
+          // their names on top of each other: each name now takes whichever side is free.
+          "text-variable-anchor": ["top", "bottom", "right", "left"],
+          "text-radial-offset": 1.1,
+          "text-justify": "auto",
+          "text-allow-overlap": false,
+          "text-padding": 1,
         },
         paint: {
           "text-color": dark ? "#f2f5f8" : "#15191e",

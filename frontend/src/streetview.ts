@@ -92,6 +92,7 @@ export function openStreetView({
   let facing = heading;
 
   const photos = h("div", { class: "la-photos" });
+  const loading = h("div", { class: "la-loading", "aria-hidden": "true" }, h("span", {}, "Loading street view"));
   const expand = h(
     "button",
     { type: "button", class: "la-btn la-expand", "aria-label": "Bigger street view", "aria-pressed": "false" },
@@ -112,6 +113,7 @@ export function openStreetView({
   const card = h(
     "div",
     { class: "la-card" },
+    loading,
     photos,
     h("div", { class: "la-top" }, compass, expand, done),
     h("span", { class: "la-badge", "aria-hidden": "true" }, h("span", { class: "la-badge-icon" })),
@@ -146,7 +148,11 @@ export function openStreetView({
     zoom: 17.2,
     attributionControl: { compact: true },
   });
-  if (dress) m.once("load", () => dress(m));
+  m.once("load", () => {
+    dress?.(m);
+    // The photo credit stays a small (i) button instead of covering the map.
+    m.once("idle", () => mapBox.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show"));
+  });
   const markerEl = h("div", { class: "la-marker" }, h("span", { class: "la-cone" }), h("span", { class: "la-dot" }));
   (markerEl.querySelector(".la-dot") as HTMLElement).innerHTML = BINOCULARS;
   const marker = new maplibre.Marker({ element: markerEl, rotationAlignment: "map" })
@@ -178,6 +184,11 @@ export function openStreetView({
       allowfullscreen: "",
       referrerpolicy: "no-referrer-when-downgrade",
     }) as HTMLIFrameElement;
+    // Google's player paints a flat grey box while it starts; keep the shimmer showing
+    // until the photo is actually there.
+    const reveal = () => frame.classList.add("is-loaded");
+    frame.addEventListener("load", () => setTimeout(reveal, 350), { once: true });
+    setTimeout(reveal, 6000);
     photos.replaceChildren(frame);
     goTo = (p) => {
       follow(p);
