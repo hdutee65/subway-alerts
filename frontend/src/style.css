@@ -5667,3 +5667,169 @@ body.plan-mapped .plan-form.card::after {
 @media (prefers-reduced-motion: reduce) {
   .la-loading { animation: none; }
 }
+
+/* Options on one clock: a faint dotted track, the trip's bar placed where it really runs. */
+.clock-axis {
+  position: relative;
+  height: 18px;
+  margin: 2px 16px 4px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--muted, #8a96a3);
+  font-variant-numeric: tabular-nums;
+}
+.clock-axis > span {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.clock-axis > span::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 16px;
+  width: 1px;
+  height: 6px;
+  background: currentColor;
+  opacity: 0.5;
+}
+.trip-track {
+  display: block;
+  position: relative;
+  padding: 3px 0;
+  background: radial-gradient(circle, rgb(127 127 127 / 0.45) 1.2px, transparent 1.6px) 0 50% / 9px 9px repeat-x;
+}
+.trip-track > .trip-bar {
+  transition: margin-left 0.45s cubic-bezier(0.2, 0.8, 0.2, 1), width 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: track-in 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes track-in {
+  from { clip-path: inset(0 100% 0 0 round 6px); }
+  to { clip-path: inset(0 0 0 0 round 6px); }
+}
+
+/* Next departures: bigger tiles you can read at a glance. */
+.tm-next {
+  gap: 7px;
+  margin-top: 8px;
+}
+.tm-next-card {
+  min-width: 60px;
+  padding: 7px 9px;
+  border-radius: 14px;
+}
+.tm-next-card strong {
+  font-size: 1.4rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.tm-next-card.is-yours {
+  transform: translateY(-1px);
+}
+.tm-next-live.is-timetable {
+  color: var(--muted, #8a96a3);
+}
+.tm-fare {
+  display: block;
+  margin-top: 4px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .trip-track > .trip-bar { animation: none; transition: none; }
+}
+
+/* While the map comes in: a street grid drifting under a sweep of light, not an empty box. */
+.plan-hero:not(.hero-ready)::after {
+  top: 0;
+  height: auto;
+  background:
+    linear-gradient(100deg, transparent 35%, rgb(255 255 255 / 0.08) 50%, transparent 65%) 0 0 / 260% 100%,
+    linear-gradient(transparent 0 60%, var(--bg)),
+    repeating-linear-gradient(28deg, transparent 0 46px, rgb(120 170 255 / 0.12) 46px 48px),
+    repeating-linear-gradient(-62deg, transparent 0 70px, rgb(120 170 255 / 0.1) 70px 72px);
+  animation: hero-wait 1.6s linear infinite;
+}
+@keyframes hero-wait {
+  from { background-position: 130% 0, 0 0, 0 0, 0 0; }
+  to { background-position: -130% 0, 0 0, 48px 0, 0 72px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .plan-hero:not(.hero-ready)::after { animation: none; }
+}
+
+/* Go pressed: the map follows you and says what it's doing. */
+.hero-status {
+  position: absolute;
+  left: 50%;
+  bottom: 92px;
+  transform: translateX(-50%);
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgb(10 14 20 / 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #fff;
+  font-size: 0.85rem;
+  font-weight: 700;
+  white-space: nowrap;
+  animation: sv-up 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.hero-status::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #3ddc84;
+  box-shadow: 0 0 0 0 rgb(61 220 132 / 0.6);
+  animation: hero-status-ping 1.2s ease-out infinite;
+}
+@keyframes hero-status-ping {
+  to { box-shadow: 0 0 0 10px rgb(61 220 132 / 0); }
+}
+.hero-me.is-live::after {
+  content: "";
+  position: absolute;
+  inset: -14px;
+  border-radius: 50%;
+  border: 2px solid rgb(77 155 255 / 0.7);
+  animation: hero-me-ring 1.8s ease-out infinite;
+}
+@keyframes hero-me-ring {
+  from { transform: scale(0.4); opacity: 1; }
+  to { transform: scale(1.6); opacity: 0; }
+}
+
+/* Results on their way: cards shaped like the real ones, with light running across. */
+.routes-loading {
+  display: grid;
+  gap: 12px;
+  margin-top: 14px;
+}
+.skeleton-route {
+  display: grid;
+  gap: 12px;
+  padding: 18px 20px;
+  pointer-events: none;
+}
+.skeleton-route:nth-child(2) { opacity: 0.7; }
+.skeleton-route:nth-child(3) { opacity: 0.45; }
+.sk {
+  display: block;
+  border-radius: 8px;
+  background: linear-gradient(100deg, rgb(127 127 127 / 0.14) 30%, rgb(127 127 127 / 0.3) 50%, rgb(127 127 127 / 0.14) 70%) 0 0 / 250% 100%;
+  animation: sk-run 1.3s linear infinite;
+}
+.sk-line { height: 12px; width: 70%; }
+.sk-short { width: 40%; height: 16px; }
+.sk-bar { height: 26px; width: 100%; }
+@keyframes sk-run {
+  from { background-position: 125% 0; }
+  to { background-position: -125% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sk, .hero-status::before, .hero-me.is-live::after { animation: none; }
+}

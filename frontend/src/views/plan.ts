@@ -202,7 +202,7 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
     ),
     h("span", { class: "hero-open" }, icon("map", 16), "Explore"),
   );
-  heroMap(hero, signal, () => void openExploreMap((p) => goHere?.(p)));
+  const heroLive = heroMap(hero, signal, () => void openExploreMap((p) => goHere?.(p)));
   root.append(hero);
   const formBox = h("div", {}, loading("Loading stations…"));
   const results = h("section", { class: "plan-results", "aria-live": "polite" });
@@ -628,8 +628,11 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
     error.textContent = "";
     if (!cached && !quiet) {
       clear(results);
-      results.append(loading("Finding the fastest route…"));
+      results.append(routeSkeleton());
+      heroLive.status("Finding routes…");
     }
+    // From where you are, the map up top flies to you and follows you while the trip loads.
+    if (gps(origin)) heroLive.follow();
     go.disabled = !cached;
     try {
       const when = timeChoice();
@@ -673,12 +676,15 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
       compact(true);
       if (wasOpen) window.scrollTo({ top: 0, behavior: "smooth" });
       // The trip first; saving the place comes after it.
-      results.append(planView(plan, origin, toId));
+      results.append(planView(plan, origin, toId, (o) => heroLive.route(o, origin, toId)));
+      heroLive.status(null);
+      heroLive.route(plan.options[0] ?? null, origin, toId);
       if (toPlace) results.append(favoriteBar(toPlace, drawQuick));
       if (!cached && !quiet) haptic("success");
     } catch (err) {
       if (signal.aborted || mine !== latest) return;
       if (quiet) return; // keep the trip on screen; the next refresh may work
+      heroLive.status(null);
       clear(results);
       results.append(problem(err, () => void search(origin, toId)));
     } finally {
@@ -911,12 +917,40 @@ function favoriteBar(place: SavedPlace, changed: () => void): HTMLElement {
   return bar;
 }
 
-function planView(plan: PlanResponse, origin: TripEnd, destination: TripEnd): HTMLElement {
+/** Cards in the shape of the results, shimmering, while the planner works. */
+function routeSkeleton(): HTMLElement {
+  const card = () =>
+    h(
+      "div",
+      { class: "route skeleton-route", "aria-hidden": "true" },
+      h("span", { class: "sk sk-line sk-short" }),
+      h("span", { class: "sk sk-bar" }),
+      h("span", { class: "sk sk-line" }),
+    );
+  return h(
+    "div",
+    { class: "routes-loading", role: "status", "aria-label": "Finding the fastest route…" },
+    card(),
+    card(),
+    card(),
+  );
+}
+
+function planView(
+  plan: PlanResponse,
+  origin: TripEnd,
+  destination: TripEnd,
+  onShow: (option: PlanOption) => void = () => undefined,
+): HTMLElement {
   const box = h("div", { class: "plan" });
   const list = h("div", { class: "routes", role: "group", "aria-label": "Route options" });
   const tags = optionTags(plan.options);
   const now = Date.now() / 1000;
   const fastest = Math.min(...plan.options.map((o) => o.total_minutes));
+  // Every option sits on one clock, so you see at a glance which leaves first and which
+  // gets there first, not just which is shortest.
+  const starts = plan.options.map((o) => o.arrive_at - o.total_minutes * 60);
+  const span = { from: Math.min(...starts), to: Math.max(...plan.options.map((o) => o.arrive_at)) };
 
   // Each option is a card: the summary always shows, the steps open under it.
   const cards = plan.options.map((option, i) => {
@@ -949,7 +983,7 @@ function planView(plan: PlanResponse, origin: TripEnd, destination: TripEnd): HT
             : null,
         ),
       ),
-      tripBar(option),
+      plan.options.length > 1 ? onClock(tripBar(option), leave, option.arrive_at, span) : tripBar(option),
       h(
         "span",
         { class: "route-meta" },
@@ -980,6 +1014,7 @@ function planView(plan: PlanResponse, origin: TripEnd, destination: TripEnd): HT
       card.classList.toggle("is-open", open);
       head.setAttribute("aria-expanded", String(open));
       if (open && !body.firstChild) body.append(...tripCard(plan, option, origin, destination));
+      if (open) onShow(option);
       body.hidden = !open;
       if (open && index >= 0 && cards.length > 1) card.scrollIntoView({ behavior: "smooth", block: "start" });
     }
@@ -1025,6 +1060,7 @@ function planView(plan: PlanResponse, origin: TripEnd, destination: TripEnd): HT
       ),
     );
   if (cards.length > 2) box.append(sortBar(cards, list));
+  if (cards.length > 1) box.append(clockAxis(span));
   box.append(list);
   if (cards.length === 1) show(0);
   // Count down to each first train while the options are on screen, like the step list.
@@ -1319,6 +1355,27 @@ function tripBar(option: PlanOption): HTMLElement {
   return bar;
 }
 
+/** Place a trip's bar on the clock shared by all the options. */
+function onClock(bar: HTMLElement, from: number, to: number, span: { from: number; to: number }): HTMLElement {
+  const total = Math.max(60, span.to - span.from);
+  bar.style.marginLeft = `${((from - span.from) / total) * 100}%`;
+  bar.style.width = `${Math.max(12, ((to - from) / total) * 100)}%`;
+  return h("span", { class: "trip-track" }, bar);
+}
+
+/** Clock marks over the options: every 15, 30 or 60 minutes, whatever fits. */
+function clockAxis(span: { from: number; to: number }): HTMLElement {
+  const total = Math.max(60, span.to - span.from);
+  const step = [15, 30, 60, 120].find((m) => total / (m * 60) <= 5) ?? 180;
+  const axis = h("div", { class: "clock-axis", "aria-hidden": "true" });
+  for (let t = Math.ceil(span.from / (step * 60)) * step * 60; t <= span.to; t += step * 60) {
+    const mark = h("span", {}, clockTime(t).replace(/:00(?= )/, ""));
+    mark.style.left = `${((t - span.from) / total) * 100}%`;
+    axis.append(mark);
+  }
+  return axis;
+}
+
 function piece(kind: string, minutes: number, ...children: HTMLElement[]): HTMLElement {
   const el = h("span", { class: `bar-${kind}` }, ...children);
   el.style.flexGrow = String(Math.max(1, minutes));
@@ -1432,12 +1489,11 @@ function tripMap(plan: PlanResponse, option: PlanOption, origin: TripEnd, destin
           : step.mode === "lirr"
             ? h(
                 "span",
-                { class: step.live ? "tm-live" : "muted small" },
-                step.live ? h("span", { class: "live-dot", "aria-hidden": "true" }) : null,
+                {},
                 step.next_trains.length
-                  ? `${step.live ? "Live" : "Timetable"} · trains at ${step.next_trains.map((m) => clockTime(plan.generated_at + m * 60)).join(", ")}`
-                  : "Timetable train",
-                h("span", { class: "muted small" }, " · LIRR fares are separate from the subway"),
+                  ? upcoming(step, plan, departs, "trains", step.live)
+                  : h("span", { class: "muted small" }, "Timetable train"),
+                h("span", { class: "muted small tm-fare" }, "LIRR fares are separate from the subway"),
               )
             : step.live && step.next_trains.length
               ? upcoming(step, plan, departs, "trains")
@@ -1692,13 +1748,15 @@ function sign(name: string, big: boolean): HTMLElement {
  * The next few live departures as little cards: the one this trip takes is lit,
  * ones already gone are crossed out. The timeline's ticker keeps the minutes current.
  */
-function upcoming(step: PlanStep, plan: PlanResponse, departs: number, noun: string): HTMLElement {
+function upcoming(step: PlanStep, plan: PlanResponse, departs: number, noun: string, live = true): HTMLElement {
   const now = Date.now() / 1000;
   const choices = departureChoices(step, plan.generated_at, departs, now).slice(0, 4);
   return h(
     "span",
-    { class: "tm-next", role: "group", "aria-label": `Next ${noun}, live` },
-    h("span", { class: "tm-next-live" }, liveIcon(), "Live"),
+    { class: "tm-next", role: "group", "aria-label": `Next ${noun}, ${live ? "live" : "timetable"}` },
+    live
+      ? h("span", { class: "tm-next-live" }, liveIcon(), "Live")
+      : h("span", { class: "tm-next-live is-timetable" }, "Times"),
     ...choices.map((c) =>
       h(
         "span",
@@ -1712,6 +1770,7 @@ function upcoming(step: PlanStep, plan: PlanResponse, departs: number, noun: str
 
 function nextLabel(at: number, now: number): string {
   const mins = Math.round((at - now) / 60);
+  if (mins >= 60) return clockTime(at).replace(/ [AP]M$/, "");
   return at < now - 30 ? "gone" : mins <= 0 ? "now" : `${mins}m`;
 }
 
@@ -1719,12 +1778,7 @@ function nextLabel(at: number, now: number): string {
 function busWait(step: PlanStep, plan: PlanResponse, departs: number): HTMLElement {
   const nice = step.agency === "NICE";
   if (step.live && step.next_trains.length) return upcoming(step, plan, departs, "buses");
-  if (nice && step.next_trains.length)
-    return h(
-      "span",
-      { class: "muted small" },
-      `NICE bus · timetable ${step.next_trains.map((m) => clockTime(plan.generated_at + m * 60)).join(", ")}`,
-    );
+  if (nice && step.next_trains.length) return upcoming(step, plan, departs, "buses", false);
   return h(
     "span",
     { class: "muted small" },

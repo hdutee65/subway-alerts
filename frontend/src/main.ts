@@ -8,6 +8,7 @@ import { haptic, nativeReady } from "./native";
 import { localPlanner } from "./offline/data";
 import { renderCommutes } from "./views/commutes";
 import { renderPlan } from "./views/plan";
+import { warmMapLibrary } from "./views/routemap";
 import { stations } from "./views/editor";
 import { renderSettings } from "./views/settings";
 
@@ -47,6 +48,8 @@ window.addEventListener("hashchange", () => {
 });
 route();
 void nativeReady(route);
+// Maps are on most screens: fetch their code right away, while the first screen draws.
+setTimeout(warmMapLibrary, 300);
 countVisit();
 // Real line colours come with the station list; load it in the background.
 stations()

@@ -8,8 +8,8 @@
 // offline. Motion is skipped for people who ask their phone for less of it.
 
 import { isDark } from "../theme";
-import type { FilterSpecification } from "maplibre-gl";
-import { locate, locationAllowed } from "../locate";
+import type { ExpressionSpecification, FilterSpecification } from "maplibre-gl";
+import { locate, locationAllowed, watchLocation } from "../locate";
 import { openStreetView, streetViewReady } from "../streetview";
 import { type LineStatus, type LiveTrain, type NearbyBus, type PlanOption, type TripEnd, api } from "../api";
 import { bullet, routeColor, routeName } from "../bullets";
@@ -675,7 +675,19 @@ export type GoHere = (place: PickedPlace) => void;
 type MapLib = typeof import("maplibre-gl");
 type MapInstance = InstanceType<MapLib["Map"]>;
 
-async function loadMapLibrary(): Promise<MapLib> {
+let mapLib: Promise<MapLib> | null = null;
+/** Start downloading the map code now (it's cached after the first time). */
+export function warmMapLibrary(): void {
+  void loadMapLibrary().catch(() => undefined);
+}
+function loadMapLibrary(): Promise<MapLib> {
+  mapLib ??= importMapLibrary().catch((e: unknown) => {
+    mapLib = null;
+    throw e;
+  });
+  return mapLib;
+}
+async function importMapLibrary(): Promise<MapLib> {
   const [maplibre, worker] = await Promise.all([
     import("maplibre-gl"),
     // MapLibre parses tiles in a web worker; ship its file as is and say where it is
@@ -830,8 +842,9 @@ function addAerialLayer(m: MapInstance, dark: boolean, before: string | undefine
       paint: {
         // At night the photo dims and cools a little, so it sits with the dark map.
         "raster-brightness-max": dark ? 0.86 : 1,
-        "raster-saturation": dark ? -0.05 : 0.05,
-        "raster-contrast": 0.08,
+        "raster-saturation": dark ? -0.05 : 0.12,
+        "raster-contrast": dark ? 0.08 : 0.12,
+        "raster-resampling": "linear",
         "raster-fade-duration": 200,
       },
     },
@@ -854,15 +867,49 @@ function dressLookAroundMap(m: MapInstance, dark: boolean): void {
     if (l.type === "fill" && /building/.test(l.id)) m.setLayoutProperty(l.id, "visibility", "none");
 }
 
-/** Photos on or off: the drawn map's streets thin out over a photo, buildings turn glassy. */
+/**
+ * Building walls by height. On the drawn map: soft paper tones. Over the photo: the city's
+ * real materials (brick and brownstone low, limestone and concrete mid-rise, blue-grey
+ * glass up high), so the 3D blocks sit in the picture instead of looking like toys.
+ */
+function buildingColor(dark: boolean, photo: boolean): ExpressionSpecification {
+  const stops = photo
+    ? dark
+      ? ["#3a2f2a", "#3d3a36", "#44474b", "#3f4a58", "#4a5c74"]
+      : ["#9c7b68", "#a89f92", "#b8b6b1", "#9fb0c2", "#8fa6bf"]
+    : dark
+      ? ["#26282e", "#2b2e36", "#313641", "#38404f", "#46536a"]
+      : ["#f4efe8", "#ece6dd", "#e1e1e4", "#d0d8e3", "#bccadc"];
+  return [
+    "interpolate",
+    ["linear"],
+    ["coalesce", ["get", "render_height"], 0],
+    0,
+    stops[0],
+    25,
+    stops[1],
+    80,
+    stops[2],
+    180,
+    stops[3],
+    350,
+    stops[4],
+  ] as ExpressionSpecification;
+}
+
+/** Photos on or off: over a photo the drawn streets nearly vanish (the photo has the real
+ * ones) and buildings take on real materials. */
 function setPhotoMap(m: MapInstance, on: boolean): void {
   if (!m.getLayer("aerial")) return;
   m.setLayoutProperty("aerial", "visibility", on ? "visible" : "none");
   for (const l of m.getStyle().layers) {
     if (l.type === "line" && /^(highway|road|bridge|tunnel)/.test(l.id))
-      m.setPaintProperty(l.id, "line-opacity", on ? 0.45 : 1);
+      m.setPaintProperty(l.id, "line-opacity", on ? 0.18 : 1);
   }
-  if (m.getLayer("building-3d")) m.setPaintProperty("building-3d", "fill-extrusion-opacity", on ? 0.8 : 0.96);
+  if (m.getLayer("building-3d")) {
+    m.setPaintProperty("building-3d", "fill-extrusion-opacity", on ? 0.9 : 0.96);
+    m.setPaintProperty("building-3d", "fill-extrusion-color", buildingColor(prefersDark(), on));
+  }
 }
 
 /**
@@ -1024,22 +1071,7 @@ function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere
         "source-layer": "building",
         minzoom: 13,
         paint: {
-          "fill-extrusion-color": [
-            "interpolate",
-            ["linear"],
-            ["coalesce", ["get", "render_height"], 0],
-            // Brownstone and brick low, stone in the middle, glass and steel up high.
-            0,
-            dark ? "#26282e" : "#f4efe8",
-            25,
-            dark ? "#2b2e36" : "#ece6dd",
-            80,
-            dark ? "#313641" : "#e1e1e4",
-            180,
-            dark ? "#38404f" : "#d0d8e3",
-            350,
-            dark ? "#46536a" : "#bccadc",
-          ],
+          "fill-extrusion-color": buildingColor(dark, photoMapOn()),
           "fill-extrusion-height": [
             "interpolate",
             ["linear"],
@@ -1050,7 +1082,7 @@ function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere
             ["coalesce", ["get", "render_height"], 10],
           ],
           "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
-          "fill-extrusion-opacity": photoMapOn() ? 0.8 : 0.96, // solid enough that streets behind don't bleed through
+          "fill-extrusion-opacity": photoMapOn() ? 0.9 : 0.96, // solid enough that streets behind don't bleed through
           "fill-extrusion-vertical-gradient": true,
         },
       },
@@ -2083,25 +2115,162 @@ export async function openExploreMap(onGo: GoHere): Promise<void> {
  * opens the full Explore map. Your location only centers the map; it isn't sent anywhere
  * beyond the map tiles any map needs.
  */
-export function heroMap(box: HTMLElement, signal: AbortSignal, onOpen: () => void): void {
+/** What the plan screen can ask of its map once you press Go. */
+export interface HeroMap {
+  /** Stop the idle spin, fly to you and keep your dot moving with you. */
+  follow(): void;
+  /** Draw a trip (or clear it with null) and frame it with you in view. */
+  route(option: PlanOption | null, origin?: TripEnd, destination?: TripEnd): void;
+  /** Show or hide a small note on the map ("Finding routes…"). */
+  status(text: string | null): void;
+}
+
+export function heroMap(box: HTMLElement, signal: AbortSignal, onOpen: () => void): HeroMap {
   const still = lessMotion();
   box.addEventListener("click", onOpen);
+  let ready: (v: { m: MapInstance; maplibre: MapLib }) => void = () => undefined;
+  const loaded = new Promise<{ m: MapInstance; maplibre: MapLib }>((r) => (ready = r));
+  let spinning = true;
+  let me: { lat: number; lon: number } | null = null;
+  let framed = false; // a trip is framed: following moves the dot, not the camera
+  const chip = h("span", { class: "hero-status", hidden: true });
+  box.append(chip);
+  const api: HeroMap = {
+    status(text) {
+      chip.textContent = text ?? "";
+      chip.hidden = !text;
+    },
+    follow() {
+      spinning = false;
+      box.classList.add("hero-live");
+      void loaded.then(({ m, maplibre }) => {
+        let dot: InstanceType<MapLib["Marker"]> | null = null;
+        const move = (p: { lat: number; lon: number }, first: boolean) => {
+          me = p;
+          heroSpot = p;
+          if (!dot) {
+            for (const old of box.querySelectorAll(".hero-me:not(.is-live)")) old.remove();
+          }
+          if (!dot)
+            dot = new maplibre.Marker({ element: h("div", { class: "hero-me is-live" }) })
+              .setLngLat([p.lon, p.lat])
+              .addTo(m);
+          else dot.setLngLat([p.lon, p.lat]);
+          if (!framed)
+            m.easeTo({
+              center: [p.lon, p.lat],
+              zoom: 16.6,
+              pitch: 55,
+              bearing: m.getBearing(),
+              duration: first ? 1400 : 800,
+            });
+          else if (!m.getBounds().contains([p.lon, p.lat])) m.panTo([p.lon, p.lat], { duration: 800 });
+        };
+        if (heroSpot) move(heroSpot, true);
+        let first = !heroSpot;
+        const stop = watchLocation((p) => {
+          move(p, first);
+          first = false;
+        }, 3000);
+        signal.addEventListener("abort", stop);
+      });
+    },
+    route(option, origin, destination) {
+      void loaded.then(({ m }) => {
+        const src = m.getSource("hero-trip") as { setData(d: object): void } | undefined;
+        if (!option) {
+          framed = false;
+          src?.setData({ type: "FeatureCollection", features: [] });
+          return;
+        }
+        const features: object[] = [];
+        let prev: [number, number] | null =
+          origin && typeof origin !== "string" ? [origin.lon, origin.lat] : me ? [me.lon, me.lat] : null;
+        for (const step of option.steps) {
+          if (step.kind !== "ride" || step.stops.length < 2) continue;
+          const line = step.stops.map((p) => [p.lon, p.lat] as [number, number]);
+          if (prev) features.push(lineFeature([prev, line[0] as [number, number]], "walk", "#ffffff"));
+          features.push(lineFeature(line, "ride", step.color ?? routeColor(step.route ?? "")));
+          prev = line[line.length - 1] ?? prev;
+        }
+        if (prev && destination && typeof destination !== "string")
+          features.push(lineFeature([prev, [destination.lon, destination.lat]], "walk", "#ffffff"));
+        const data = { type: "FeatureCollection", features };
+        if (src) src.setData(data);
+        else {
+          m.addSource("hero-trip", { type: "geojson", data: data as never });
+          m.addLayer({
+            id: "hero-trip-glow",
+            type: "line",
+            source: "hero-trip",
+            filter: ["==", ["get", "kind"], "ride"],
+            layout: { "line-cap": "round", "line-join": "round" },
+            paint: { "line-color": ["get", "color"], "line-width": 16, "line-opacity": 0.35, "line-blur": 8 },
+          });
+          m.addLayer({
+            id: "hero-trip-line",
+            type: "line",
+            source: "hero-trip",
+            layout: { "line-cap": "round", "line-join": "round" },
+            paint: {
+              "line-color": ["get", "color"],
+              "line-width": ["case", ["==", ["get", "kind"], "ride"], 6, 3],
+              "line-dasharray": ["case", ["==", ["get", "kind"], "ride"], ["literal", [1, 0]], ["literal", [0.6, 1.6]]],
+            },
+          });
+        }
+        const pts = features.flatMap(
+          (f) => (f as { geometry: { coordinates: [number, number][] } }).geometry.coordinates,
+        );
+        if (me) pts.push([me.lon, me.lat]);
+        if (!pts.length) return;
+        const lons = pts.map((p) => p[0]);
+        const lats = pts.map((p) => p[1]);
+        framed = true;
+        spinning = false;
+        m.fitBounds(
+          [
+            [Math.min(...lons), Math.min(...lats)],
+            [Math.max(...lons), Math.max(...lats)],
+          ],
+          {
+            padding: { top: 90, bottom: 110, left: 40, right: 40 },
+            pitch: 40,
+            bearing: 0,
+            duration: 1400,
+            maxZoom: 16,
+          },
+        );
+      });
+    },
+  };
   void (async () => {
-    const maplibre = await loadMapLibrary().catch(() => null);
+    // Ask where you are while the map code downloads, and wait for it only briefly, so the
+    // tiles load once, around you, instead of over Midtown and then again where you are.
+    const where = (async () => ((await locationAllowed()) ? locate(8000, false).catch(() => null) : null))();
+    const [maplibre, early] = await Promise.all([
+      loadMapLibrary().catch(() => null),
+      heroSpot ?? Promise.race([where, new Promise<null>((r) => setTimeout(() => r(null), 1200))]),
+    ]);
     if (!maplibre || signal.aborted) return;
+    if (early) heroSpot = early; // kept only while the app is open, never saved
     const dark = prefersDark();
     const canvas = h("div", { class: "hero-canvas" });
     box.prepend(canvas);
     const m = new maplibre.Map({
       container: canvas,
       style: dark ? STYLE_DARK : STYLE_LIGHT,
-      center: MIDTOWN,
-      zoom: 15.6,
-      pitch: 55,
+      center: early ? [early.lon, early.lat] : MIDTOWN,
+      // A little lower and flatter than the full map: far fewer tiles toward the horizon,
+      // so it comes up in about half the time.
+      zoom: 15.4,
+      pitch: 42,
       bearing: -20,
       interactive: false,
       attributionControl: { compact: true },
       fadeDuration: 0,
+      pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
+      renderWorldCopies: false,
     });
     let frame = 0;
     signal.addEventListener("abort", () => {
@@ -2112,28 +2281,44 @@ export function heroMap(box: HTMLElement, signal: AbortSignal, onOpen: () => voi
       dressMap(m, maplibre, dark);
       // Brighter photos here than on the full map: it's the screen's backdrop.
       if (m.getLayer("aerial")) m.setPaintProperty("aerial", "raster-brightness-max", 1);
+      // A backdrop should look like the place: just the photo and street names. Drawn 3D
+      // blocks over a photo taken from above look like grey boxes, so they stay off here.
+      if (m.getLayer("building-3d")) m.setLayoutProperty("building-3d", "visibility", "none");
+      for (const l of m.getStyle().layers) {
+        if (l.type === "line" && !/^walk|^trip/.test(l.id)) m.setLayoutProperty(l.id, "visibility", "none");
+        const from = (l as { "source-layer"?: string })["source-layer"] ?? "";
+        if (l.type === "symbol" && /poi|shield|housenumber/.test(`${l.id} ${from}`))
+          m.setLayoutProperty(l.id, "visibility", "none");
+      }
       box.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
       box.classList.add("hero-ready");
+      ready({ m, maplibre });
       // A slow turn, like a camera circling: about a full circle every four minutes.
       if (still) return;
       let last = performance.now();
       const spin = (now: number) => {
-        if (!document.hidden) m.setBearing(m.getBearing() + (now - last) * 0.0015);
+        if (!document.hidden && spinning && !m.isMoving()) m.setBearing(m.getBearing() + (now - last) * 0.0015);
         last = now;
         frame = requestAnimationFrame(spin);
       };
       frame = requestAnimationFrame(spin);
     });
-    if (await locationAllowed()) {
-      const here = await locate(8000, false).catch(() => null);
-      if (here && !signal.aborted) {
-        m.jumpTo({ center: [here.lon, here.lat] });
-        const dot = h("div", { class: "hero-me" });
-        new maplibre.Marker({ element: dot }).setLngLat([here.lon, here.lat]).addTo(m);
-      }
+    const here = early ?? (await where);
+    if (here && !signal.aborted && !box.classList.contains("hero-live")) {
+      heroSpot = here;
+      me = here;
+      if (!early) m.easeTo({ center: [here.lon, here.lat], duration: 900 });
+      const dot = h("div", { class: "hero-me" });
+      new maplibre.Marker({ element: dot }).setLngLat([here.lon, here.lat]).addTo(m);
     }
   })();
+  return api;
 }
+
+function lineFeature(coordinates: [number, number][], kind: string, color: string): object {
+  return { type: "Feature", properties: { kind, color }, geometry: { type: "LineString", coordinates } };
+}
+let heroSpot: { lat: number; lon: number } | null = null;
 
 export interface WalkStreetMap {
   /** Move "you" and, with a compass reading, turn the map so up is the way you face. */
