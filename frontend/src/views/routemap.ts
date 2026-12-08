@@ -816,7 +816,9 @@ export const PLACE_KINDS: Record<string, readonly string[]> = {
 // with attribution for non-commercial apps like this one. Off by default (from far up the photos
 // are muddy; the drawn map reads better), on with the Photo button, remembered on this phone.
 const AERIAL_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
-const PHOTO_KEY = "map-photo";
+// A new key: an older choice of photos (from when they were the default) is not carried
+// over, so everyone starts on the new drawn map and can turn photos back on.
+const PHOTO_KEY = "map-photo-2";
 export const photoMapOn = (): boolean => localStorage.getItem(PHOTO_KEY) === "1";
 
 function addAerial(m: MapInstance, dark: boolean, before: string | undefined): void {
