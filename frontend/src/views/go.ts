@@ -10,6 +10,8 @@
 // The screen stays on while GO is open (Wake Lock), because phones stop running web
 // pages in the background, so an alert can't fire with the app closed.
 
+import { type RideAlert, cancelReminder, cancelRideAlerts, scheduleRideAlerts } from "../remind";
+import { isNativeApp } from "../push";
 import type { PlanOption, PlanResponse, PlanStep, PlanStop, TripEnd } from "../api";
 import { carTip } from "../boarding";
 import { bullet, isLirr, routeColor, routeLabel } from "../bullets";
@@ -230,6 +232,7 @@ const lineName = (step: PlanStep) =>
 export function startGo(plan: PlanResponse, option: PlanOption, destination: TripEnd, onMap?: () => void): void {
   const legs = goLegs(plan, option, destination);
   if (!legs.length) return;
+  void cancelReminder(); // you're on your way: no "time to leave" now
   // iOS asks for the compass only from a tap, and this runs from the GO tap.
   const orient = (window as { DeviceOrientationEvent?: { requestPermission?: () => Promise<string> } })
     .DeviceOrientationEvent;
@@ -349,8 +352,28 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
     draw();
   };
 
+  // Re-plan the locked-phone alerts whenever the ride's timing changes.
+  let alertsFor = "";
+  const planRideAlerts = () => {
+    const leg = legs[state.leg];
+    const key = leg?.kind === "ride" ? `${state.leg}:${state.boardedAt ?? state.waitUntil}` : "";
+    if (key === alertsFor) return;
+    alertsFor = key;
+    if (!leg || leg.kind !== "ride") return void cancelRideAlerts();
+    const o = offsets(leg.step);
+    const board = state.boardedAt ?? state.waitUntil;
+    const stop = leg.target?.name ?? "";
+    const alerts: RideAlert[] = [
+      { at: board + (o[o.length - 1] ?? 0) - 20, title: `Get off now: ${stop}`, body: "This is your stop." },
+    ];
+    if (o.length > 2)
+      alerts.unshift({ at: board + (o[o.length - 2] ?? 0) + 20, title: "Your stop is next", body: stop });
+    void scheduleRideAlerts(alerts);
+  };
+
   const draw = () => {
     const t = now();
+    planRideAlerts();
     const view = goView(legs, state, t, near);
     const step = view.leg.step;
     if (mapLeg !== state.leg) {
@@ -601,6 +624,7 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
 
   function close() {
     clearInterval(timer);
+    void cancelRideAlerts();
     stopWatch();
     life.abort();
     document.removeEventListener("visibilitychange", onVisible);
@@ -614,7 +638,14 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
   panel.addEventListener("go-end", close);
 
   // Ask once for notifications so the "next stop" alert can show over the lock screen.
-  if ("Notification" in window && Notification.permission === "default") void Notification.requestPermission();
+  if (isNativeApp()) {
+    void import("@capacitor/local-notifications").then(({ LocalNotifications }) =>
+      LocalNotifications.requestPermissions().then(() => {
+        alertsFor = ""; // now that we may, schedule them
+        planRideAlerts();
+      }),
+    );
+  } else if ("Notification" in window && Notification.permission === "default") void Notification.requestPermission();
   document.body.append(panel, pill);
   setMinimized(false);
   draw();

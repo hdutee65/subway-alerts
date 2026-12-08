@@ -813,10 +813,11 @@ export const PLACE_KINDS: Record<string, readonly string[]> = {
 };
 
 // Real photos of the ground, under the streets and labels: Esri World Imagery, free to use
-// with attribution for non-commercial apps like this one. On by default, remembered on this phone.
+// with attribution for non-commercial apps like this one. Off by default (from far up the photos
+// are muddy; the drawn map reads better), on with the Photo button, remembered on this phone.
 const AERIAL_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
 const PHOTO_KEY = "map-photo";
-export const photoMapOn = (): boolean => localStorage.getItem(PHOTO_KEY) !== "0";
+export const photoMapOn = (): boolean => localStorage.getItem(PHOTO_KEY) === "1";
 
 function addAerial(m: MapInstance, dark: boolean, before: string | undefined): void {
   addAerialLayer(m, dark, before);
@@ -857,6 +858,7 @@ function addAerialLayer(m: MapInstance, dark: boolean, before: string | undefine
  * streets and names, so it looks like the place you're looking at.
  */
 function dressLookAroundMap(m: MapInstance, dark: boolean): void {
+  paintBase(m, dark);
   if (!photoMapOn()) return;
   const layers = m.getStyle().layers;
   const firstStreet = layers.find((l) => l.type === "line" && /^(highway|road|bridge|tunnel)/.test(l.id))?.id;
@@ -879,7 +881,7 @@ function buildingColor(dark: boolean, photo: boolean): ExpressionSpecification {
       : ["#9c7b68", "#a89f92", "#b8b6b1", "#9fb0c2", "#8fa6bf"]
     : dark
       ? ["#26282e", "#2b2e36", "#313641", "#38404f", "#46536a"]
-      : ["#f4efe8", "#ece6dd", "#e1e1e4", "#d0d8e3", "#bccadc"];
+      : ["#eef0f3", "#e9ebef", "#e2e6eb", "#d8dee6", "#cbd4df"];
   return [
     "interpolate",
     ["linear"],
@@ -905,6 +907,7 @@ function setPhotoMap(m: MapInstance, on: boolean): void {
   for (const l of m.getStyle().layers) {
     if (l.type === "line" && /^(highway|road|bridge|tunnel)/.test(l.id))
       m.setPaintProperty(l.id, "line-opacity", on ? 0.18 : 1);
+    if (l.id === "highway_minor_edge") m.setLayoutProperty(l.id, "visibility", on ? "none" : "visible");
   }
   if (m.getLayer("building-3d")) {
     m.setPaintProperty("building-3d", "fill-extrusion-opacity", on ? 0.9 : 0.96);
@@ -979,7 +982,128 @@ function photoToggle(m: MapInstance): { onAdd(): HTMLElement; onRemove(): void }
   return { onAdd: () => box, onRemove: () => box.remove() };
 }
 
+// Our own map colors. The free base styles are grey on grey (light) or flat navy (dark):
+// fine for data, but streets, water and highways all look alike. These follow the usual
+// map conventions instead: warm paper land, clear blue water, white streets with a soft
+// edge, amber highways, and names in a dark ink with a halo.
+const PALETTE = {
+  light: {
+    land: "#f5f3ee",
+    residential: "#efece5",
+    water: "#9fd0f2",
+    building: "#e6e2da",
+    buildingEdge: "#d9d4ca",
+    minor: "#ffffff",
+    minorEdge: "#e0dbd2",
+    major: "#ffffff",
+    majorEdge: "#d6cfc2",
+    motorway: "#f8e6b8",
+    motorwayEdge: "#e2c98c",
+    rail: "#c9c4bb",
+    path: "#e2ddd3",
+    label: "#3b3f45",
+    labelSoft: "#5f6670",
+    halo: "#ffffff",
+    waterLabel: "#3f7fb0",
+  },
+  dark: {
+    land: "#1b2029",
+    residential: "#1e2430",
+    water: "#0e2840",
+    building: "#262c38",
+    buildingEdge: "#2d3442",
+    minor: "#2f3746",
+    minorEdge: "#1b2029",
+    major: "#3d4659",
+    majorEdge: "#232936",
+    motorway: "#4a5162",
+    motorwayEdge: "#2a303b",
+    rail: "#3a4150",
+    path: "#2a313e",
+    label: "#d3d9e2",
+    labelSoft: "#9aa4b3",
+    halo: "#141920",
+    waterLabel: "#7fb2dc",
+  },
+};
+
+/** Street widths in pixels by zoom: hairlines from far away, real streets up close. */
+const widths = (...stops: number[]): ExpressionSpecification =>
+  ["interpolate", ["exponential", 1.5], ["zoom"], ...stops] as unknown as ExpressionSpecification;
+const MINOR_W = widths(12, 0.4, 14, 1.6, 16, 5, 18, 13);
+const MAJOR_W = widths(9, 0.6, 12, 1.6, 14, 3.4, 16, 8, 18, 18);
+const MOTORWAY_W = widths(7, 0.6, 10, 1.4, 13, 3, 16, 9, 18, 20);
+const edge = (w: number[]) => widths(...w.map((v, i) => (i % 2 ? v + (v < 2 ? 0.8 : 2.2) : v)));
+
+/** Recolor the base map with PALETTE. Safe on either base style; missing layers are skipped. */
+export function paintBase(m: MapInstance, dark: boolean): void {
+  const c = dark ? PALETTE.dark : PALETTE.light;
+  const set = (id: string, prop: string, value: unknown) => {
+    if (m.getLayer(id)) m.setPaintProperty(id, prop as never, value as never);
+  };
+  const lay = (id: string, prop: string, value: unknown) => {
+    if (m.getLayer(id)) m.setLayoutProperty(id, prop as never, value as never);
+  };
+  set("background", "background-color", c.land);
+  set("landuse_residential", "fill-color", c.residential);
+  set("landuse_residential", "fill-opacity", 1);
+  set("water", "fill-color", c.water);
+  set("waterway", "line-color", c.water);
+  set("building", "fill-color", c.building);
+  set("building", "fill-outline-color", c.buildingEdge);
+  set("highway_path", "line-color", c.path);
+  set("highway_minor", "line-color", c.minor);
+  set("highway_minor", "line-width", MINOR_W);
+  set("highway_minor", "line-opacity", 1);
+  set("highway_major_casing", "line-color", c.majorEdge);
+  set("highway_major_casing", "line-width", edge([9, 0.6, 12, 1.6, 14, 3.4, 16, 8, 18, 18]));
+  set("highway_major_inner", "line-color", c.major);
+  set("highway_major_inner", "line-width", MAJOR_W);
+  set("highway_major_subtle", "line-color", c.majorEdge);
+  for (const id of ["highway_motorway_casing", "highway_motorway_bridge_casing", "tunnel_motorway_casing"]) {
+    set(id, "line-color", c.motorwayEdge);
+    set(id, "line-width", edge([7, 0.6, 10, 1.4, 13, 3, 16, 9, 18, 20]));
+  }
+  for (const id of ["highway_motorway_inner", "highway_motorway_bridge_inner", "tunnel_motorway_inner"]) {
+    set(id, "line-color", c.motorway);
+    set(id, "line-width", MOTORWAY_W);
+  }
+  set("highway_motorway_subtle", "line-color", c.motorwayEdge);
+  for (const id of ["railway", "railway_transit", "railway_service", "railway_minor"]) set(id, "line-color", c.rail);
+
+  // Side streets get a soft edge too (the base style draws them as bare lines), so a white
+  // street reads on the paper-colored land.
+  const minor = m.getStyle().layers.find((l) => l.id === "highway_minor");
+  if (minor && !m.getLayer("highway_minor_edge") && minor.type === "line") {
+    m.addLayer(
+      {
+        ...minor,
+        id: "highway_minor_edge",
+        paint: { "line-color": c.minorEdge, "line-width": edge([12, 0.4, 14, 1.6, 16, 5, 18, 13]) },
+      } as never,
+      "highway_minor",
+    );
+  }
+
+  // Names: dark ink with a clean halo; neighborhoods and towns softer than cities.
+  for (const l of m.getStyle().layers) {
+    if (l.type !== "symbol") continue;
+    const water = /water/.test(l.id);
+    const place = /^(label_|place_)/.test(l.id);
+    const minorPlace = /(other|village|suburb)/.test(l.id);
+    set(l.id, "text-color", water ? c.waterLabel : place && minorPlace ? c.labelSoft : c.label);
+    set(l.id, "text-halo-color", c.halo);
+    set(l.id, "text-halo-width", 1.6);
+    set(l.id, "text-halo-blur", 0.3);
+    if (place) {
+      lay(l.id, "text-transform", "none");
+      lay(l.id, "text-letter-spacing", minorPlace ? 0.04 : 0.01);
+    }
+  }
+}
+
 function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere): PlaceControls {
+  paintBase(m, dark);
   // Labels stay on top of everything we add, and buildings cover the streets behind them:
   // so add above the last road or rail line (some styles put a few labels, like water
   // names, before the roads).
@@ -1056,8 +1180,8 @@ function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere
   m.setLight({
     anchor: "map",
     position: [1.4, 215, 40],
-    color: dark ? "#ffe2bf" : "#fff3e0",
-    intensity: dark ? 0.45 : 0.5,
+    color: dark ? "#ffe2bf" : "#ffffff",
+    intensity: dark ? 0.45 : 0.3, // soft: walls a shade darker than roofs, not black
   });
 
   // 3D buildings, rising as you zoom in. Taller ones catch more light.
@@ -1089,10 +1213,10 @@ function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere
       firstLabel,
     );
   }
-  // Quieter base map: the trip and the places are the stars. Roads and rail fade back.
+  // Rail lines step back a little: the trip and the subway lines are the stars.
   for (const layer of m.getStyle().layers) {
-    if (layer.type !== "line" || !/^(highway|railway|road)/.test(layer.id)) continue;
-    m.setPaintProperty(layer.id, "line-opacity", dark ? 0.45 : 0.6);
+    if (layer.type !== "line" || !/^railway/.test(layer.id)) continue;
+    m.setPaintProperty(layer.id, "line-opacity", dark ? 0.55 : 0.7);
   }
   // Street names: calm and readable, like a nav app. Title case (not shouting), a bit larger
   // as you zoom in, a soft halo, fewer repeats, and side streets only once you're close.
@@ -1106,8 +1230,8 @@ function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere
     m.setLayoutProperty(id, "symbol-spacing", 520);
     m.setLayoutProperty(id, "text-padding", 12);
     m.setLayoutProperty(id, "text-max-angle", 25);
-    m.setPaintProperty(id, "text-color", dark ? "rgb(203 213 225 / 0.78)" : "rgb(71 85 105 / 0.9)");
-    m.setPaintProperty(id, "text-halo-color", dark ? "rgb(15 23 42 / 0.85)" : "rgb(255 255 255 / 0.9)");
+    m.setPaintProperty(id, "text-color", dark ? PALETTE.dark.labelSoft : PALETTE.light.labelSoft);
+    m.setPaintProperty(id, "text-halo-color", dark ? PALETTE.dark.halo : PALETTE.light.halo);
     m.setPaintProperty(id, "text-halo-width", 1.4);
     m.setPaintProperty(id, "text-halo-blur", 0.4);
     m.setPaintProperty(id, "text-opacity", [
@@ -2228,13 +2352,21 @@ export function heroMap(box: HTMLElement, signal: AbortSignal, onOpen: () => voi
             paint: { "line-color": ["get", "color"], "line-width": 16, "line-opacity": 0.35, "line-blur": 8 },
           });
           m.addLayer({
+            id: "hero-trip-edge",
+            type: "line",
+            source: "hero-trip",
+            filter: ["==", ["get", "kind"], "ride"],
+            layout: { "line-cap": "round", "line-join": "round" },
+            paint: { "line-color": prefersDark() ? "#0b0f16" : "#ffffff", "line-width": 10, "line-opacity": 0.95 },
+          });
+          m.addLayer({
             id: "hero-trip-line",
             type: "line",
             source: "hero-trip",
             layout: { "line-cap": "round", "line-join": "round" },
             paint: {
               "line-color": ["get", "color"],
-              "line-width": ["case", ["==", ["get", "kind"], "ride"], 6, 3],
+              "line-width": ["case", ["==", ["get", "kind"], "ride"], 6.5, 4],
               "line-dasharray": ["case", ["==", ["get", "kind"], "ride"], ["literal", [1, 0]], ["literal", [0.6, 1.6]]],
             },
           });
@@ -2249,8 +2381,13 @@ export function heroMap(box: HTMLElement, signal: AbortSignal, onOpen: () => voi
             element: h(
               "div",
               { class: "hero-arrive" },
-              h("small", {}, "Arrive"),
-              h("strong", {}, clockTime(option.arrive_at)),
+              h(
+                "span",
+                { class: "hero-arrive-pill" },
+                h("small", {}, "Arrive"),
+                h("strong", {}, clockTime(option.arrive_at)),
+              ),
+              h("span", { class: "hero-arrive-pin" }),
             ),
             anchor: "bottom",
           })
@@ -2317,13 +2454,16 @@ export function heroMap(box: HTMLElement, signal: AbortSignal, onOpen: () => voi
       dressMap(m, maplibre, dark);
       // Brighter photos here than on the full map: it's the screen's backdrop.
       if (m.getLayer("aerial")) m.setPaintProperty("aerial", "raster-brightness-max", 1);
-      // A backdrop should look like the place: just the photo and street names. Drawn 3D
-      // blocks over a photo taken from above look like grey boxes, so they stay off here.
-      if (m.getLayer("building-3d")) m.setLayoutProperty("building-3d", "visibility", "none");
+      // A backdrop should look like the place. Over the photo: just the photo and names
+      // (drawn 3D blocks over a photo from above look like grey boxes). On the drawn map:
+      // the streets and the 3D city, without the rail and the clutter.
+      const photo = photoMapOn();
+      if (photo && m.getLayer("building-3d")) m.setLayoutProperty("building-3d", "visibility", "none");
       for (const l of m.getStyle().layers) {
-        if (l.type === "line" && !/^walk|^trip/.test(l.id)) m.setLayoutProperty(l.id, "visibility", "none");
+        const hide = photo ? !/^walk|^trip/.test(l.id) : /^(railway|boundary|aeroway)/.test(l.id);
+        if (l.type === "line" && hide) m.setLayoutProperty(l.id, "visibility", "none");
         const from = (l as { "source-layer"?: string })["source-layer"] ?? "";
-        if (l.type === "symbol" && /poi|shield|housenumber/.test(`${l.id} ${from}`))
+        if (l.type === "symbol" && /poi|shield|housenumber|highway_name_motorway|oneway/.test(`${l.id} ${from}`))
           m.setLayoutProperty(l.id, "visibility", "none");
       }
       box.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
@@ -2420,6 +2560,7 @@ export function walkStreetMap(
     }, 12_000);
     map.on("load", () => {
       clearTimeout(failTimer);
+      paintBase(map, dark);
       box.classList.add("walk-street-ready");
       box.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
       const line = {

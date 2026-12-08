@@ -514,13 +514,18 @@ class Planner:
                 i = j
             else:  # getting off: ride -> walk, no time
                 i += 1
-        if arrive and steps and isinstance(steps[-1], WalkStep):
-            # Two walks in a row (a passage to another station, then out to the place) are
-            # one walk to the rider.
-            steps[-1] = WalkStep(steps[-1].from_station, THERE, steps[-1].walk_s + arrive.walk_s)
-        elif arrive:
+        if arrive:
             steps.append(arrive)
-        return Itinerary(tuple(steps))
+        # Walks in a row (out to a stop, then over to another one nearby; a passage, then out
+        # to the place) are one walk to the rider.
+        merged: list[Step] = []
+        for step in steps:
+            last = merged[-1] if merged else None
+            if isinstance(step, WalkStep) and isinstance(last, WalkStep):
+                merged[-1] = WalkStep(last.from_station, step.to_station, last.walk_s + step.walk_s)
+            else:
+                merged.append(step)
+        return Itinerary(tuple(merged))
 
 
 def _direction(patterns: list[dict[str, int]], a: str, b: str) -> Direction | None:
