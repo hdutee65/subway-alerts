@@ -26,6 +26,9 @@ import { matchStations, suggestions } from "./suggest";
 import { busBoards, liveBoards, liveIcon, stationBoard, stationBoards } from "./departures";
 import { departureChoices, startGo } from "./go";
 import { openTimeSheet } from "./timesheet";
+import { EARLY_S, cancelReminder, currentReminder, remindToLeave } from "../remind";
+import { isNativeApp } from "../push";
+import { fareLabel, tripFare } from "../fare";
 import { applyPrefs, customized, openPrefsSheet } from "./tripprefs";
 import { type GoHere, heroMap, openExploreMap, openRouteMap } from "./routemap";
 import { walkMap } from "./walkmap";
@@ -330,7 +333,35 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
     );
     tripsBox.hidden = trips.length === 0;
   };
+  // One tap home (or to work) from wherever you are, like "Get me home" in other apps.
+  const homeRow = h("div", { class: "go-places", hidden: true });
+  const drawHomeRow = () => {
+    const { home, work, trips } = savedPlaces();
+    const lastMinutes = (p: SavedPlace) =>
+      trips.find((t) => !t.from && t.to.name === p.name && t.to.station === p.station)?.minutes;
+    const pill = (kind: "home" | "work", place: SavedPlace, text: string) => {
+      const mins = lastMinutes(place);
+      return h(
+        "button",
+        {
+          type: "button",
+          class: `go-place go-place-${kind}`,
+          "aria-label": `${text} from where you are`,
+          onclick: () => replay({ from: null, to: place, lines: [], minutes: 0 }),
+        },
+        h("span", { class: "go-place-icon" }, icon(kind, 18)),
+        h("span", { class: "go-place-text" }, h("strong", {}, text), mins ? h("small", {}, `about ${mins} min`) : null),
+      );
+    };
+    homeRow.replaceChildren(
+      ...[home ? pill("home", home, "Get me home") : null, work ? pill("work", work, "To work") : null].filter(
+        (x): x is HTMLButtonElement => x !== null,
+      ),
+    );
+    homeRow.hidden = !home && !work;
+  };
   const drawQuick = () => {
+    drawHomeRow();
     const { home, work, recent } = savedPlaces();
     const chip = (icon: string | HTMLElement, text: string, place: SavedPlace, kind = "") =>
       h(
@@ -569,6 +600,7 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
       ),
       swap,
     ),
+    homeRow,
     quick,
     h("div", { class: "plan-actions" }, h("span", { class: "plan-actions-left" }, timeBtn, timeClear), go),
     error,
@@ -967,9 +999,16 @@ function goCard(plan: PlanResponse, option: PlanOption, go: () => void): HTMLEle
       "div",
       { class: "hero-go-text" },
       head,
-      h("span", {}, `Arrive ${clockTime(option.arrive_at)} · ${minutesLabel(option.total_minutes)}`),
+      h(
+        "span",
+        {},
+        [`Arrive ${clockTime(option.arrive_at)}`, minutesLabel(option.total_minutes), fareLabel(tripFare(option))]
+          .filter(Boolean)
+          .join(" · "),
+      ),
       tripBar(option),
     ),
+    remindButton(leave, plan.to_name),
     h(
       "button",
       {
@@ -984,6 +1023,44 @@ function goCard(plan: PlanResponse, option: PlanOption, go: () => void): HTMLEle
       "GO",
     ),
   );
+}
+
+/**
+ * A bell on the trip card: a notification a few minutes before you have to leave. Only
+ * when there's time for one (not for "go now"); tap again to cancel.
+ */
+function remindButton(leave: number, to: string): HTMLElement | null {
+  if (leave - Date.now() / 1000 < EARLY_S + 120) return null;
+  const btn = h("button", { type: "button", class: "hero-bell" }) as HTMLButtonElement;
+  const draw = () => {
+    const set = currentReminder();
+    const on = !!set && Math.abs(set.at - (leave - EARLY_S)) < 120;
+    btn.classList.toggle("is-on", on);
+    btn.setAttribute("aria-pressed", String(on));
+    btn.setAttribute("aria-label", on ? `Reminder set for ${clockTime(set.at)}. Tap to cancel` : "Remind me to leave");
+    btn.replaceChildren(icon("bell", 20));
+  };
+  btn.addEventListener("click", () => {
+    haptic();
+    if (btn.classList.contains("is-on")) {
+      void cancelReminder().then(() => {
+        toast("Reminder off");
+        draw();
+      });
+      return;
+    }
+    void remindToLeave(leave, to).then((ok) => {
+      const at = currentReminder()?.at;
+      toast(
+        ok && at
+          ? `I'll remind you at ${clockTime(at)}${isNativeApp() ? "" : " (keep this page open)"}`
+          : "Turn on notifications for this app to get reminders",
+      );
+      draw();
+    });
+  });
+  draw();
+  return btn;
 }
 
 /** Cards in the shape of the results, shimmering, while the planner works. */
@@ -1313,7 +1390,8 @@ export function dayAndTime(at: number, now = Date.now() / 1000): string {
 function optionMeta(o: PlanOption): string {
   const transfers = o.transfers ? `${o.transfers} transfer${o.transfers > 1 ? "s" : ""}` : "direct";
   const walk = walkMinutes(o);
-  return walk ? `${transfers} · ${walk} min walk` : transfers;
+  const fare = fareLabel(tripFare(o));
+  return [transfers, walk ? `${walk} min walk` : "", fare].filter(Boolean).join(" · ");
 }
 
 function tripCard(plan: PlanResponse, option: PlanOption, origin: TripEnd, destination: TripEnd): HTMLElement[] {

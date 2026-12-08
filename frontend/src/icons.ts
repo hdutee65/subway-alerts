@@ -15,6 +15,7 @@ const PATHS = {
   access: '<circle cx="12" cy="4.5" r="1.6"/><path d="M6 8.5h12M12 8.5v5l-3 7M12 13.5l3 7"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   tune: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
+  bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>',
   share: '<path d="M12 3.5v11M8 7.5l4-4 4 4"/><path d="M6 11.5H5v9h14v-9h-1"/>',
 } as const;
 

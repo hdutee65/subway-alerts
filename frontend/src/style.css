@@ -6307,3 +6307,82 @@ body.go-open .plan-hero .hero-canvas {
   width: 80px;
   height: 72px;
 }
+
+/* Get me home / To work: one tap from where you are. */
+.go-places {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 8px;
+  margin: 12px 0 4px;
+}
+.go-places[hidden] {
+  display: none;
+}
+.go-place {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 16px;
+  border: 1px solid rgb(127 127 127 / 0.22);
+  background: linear-gradient(135deg, rgb(77 141 255 / 0.22), rgb(77 141 255 / 0.06));
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.15s;
+}
+.go-place:active {
+  transform: scale(0.97);
+}
+.go-place-work {
+  background: linear-gradient(135deg, rgb(255 166 0 / 0.22), rgb(255 166 0 / 0.06));
+}
+.go-place-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: #4d8dff;
+  color: #fff;
+  flex: none;
+}
+.go-place-work .go-place-icon {
+  background: #ff9f1a;
+  color: #1a0d00;
+}
+.go-place-text {
+  display: grid;
+  line-height: 1.15;
+}
+.go-place-text small {
+  opacity: 0.7;
+  font-size: 0.75rem;
+}
+/* Remind me to leave: a quiet bell beside GO, filled in once a reminder is set. */
+.hero-bell {
+  flex: none;
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgb(255 255 255 / 0.18);
+  border-radius: 50%;
+  color: inherit;
+  background: rgb(255 255 255 / 0.08);
+  cursor: pointer;
+  transition: background 0.2s, color 0.2s, transform 0.15s;
+}
+.hero-bell:active {
+  transform: scale(0.92);
+}
+.hero-bell.is-on {
+  color: #04210f;
+  background: #ffd166;
+  border-color: transparent;
+}
+.hero-bell.is-on svg {
+  fill: currentColor;
+}
