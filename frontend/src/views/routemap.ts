@@ -14,6 +14,7 @@ import { compassHeading, openStreetView, streetViewReady } from "../streetview";
 import { type LineStatus, type LiveTrain, type NearbyBus, type PlanOption, type TripEnd, api } from "../api";
 import { bullet, routeColor, routeName } from "../bullets";
 import { h } from "../dom";
+import { icon } from "../icons";
 import { clockTime, directionLabel, severityClass } from "../format";
 import { localPlanner } from "../offline/data";
 import { distanceM } from "../offline/planner";
@@ -1014,9 +1015,9 @@ const PALETTE = {
     water: "#0e2840",
     building: "#262c38",
     buildingEdge: "#2d3442",
-    minor: "#2f3746",
+    minor: "#364053",
     minorEdge: "#1b2029",
-    major: "#3d4659",
+    major: "#4a5570",
     majorEdge: "#232936",
     motorway: "#4a5162",
     motorwayEdge: "#2a303b",
@@ -2650,8 +2651,24 @@ export function goMap(box: HTMLElement, option: PlanOption, destination: TripEnd
     points: { lat: number; lon: number }[];
     target: { lat: number; lon: number } | null;
   } = { kind: "walk", points: [], target: null };
-  let touchedAt = 0; // you moved the map: leave the camera alone for a bit
+  let touchedAt = 0; // you moved the map: leave the camera alone until you tap Re-center
   let routedAt = 0;
+  let routedFrom: { lat: number; lon: number } | null = null; // where the drawn walk starts
+  let heading: number | null = null; // compass, degrees; the map turns to face it on walks
+  let turnedAt = 0;
+  const recenter = h(
+    "button",
+    { type: "button", class: "go-map-recenter", hidden: true, "aria-label": "Follow me again" },
+    icon("locate", 16),
+    " Re-center",
+  ) as HTMLButtonElement;
+  recenter.addEventListener("click", (e) => {
+    e.stopPropagation();
+    touchedAt = 0;
+    recenter.hidden = true;
+    camera(600);
+  });
+  box.append(recenter);
   let goal: InstanceType<MapLib["Marker"]> | null = null;
   let lib: MapLib | null = null;
   // Where this walk ends, pinned with its name (like the walking guide).
@@ -2670,6 +2687,7 @@ export function goMap(box: HTMLElement, option: PlanOption, destination: TripEnd
     if (!m || !here || !target || mode.kind !== "walk") return;
     routedAt = Date.now();
     const from = here;
+    routedFrom = from;
     // A straight dashed line at once (and for long walks the street service won't draw).
     (m.getSource("go-walk") as { setData?: (d: unknown) => void } | undefined)?.setData?.({
       type: "Feature",
@@ -2689,28 +2707,27 @@ export function goMap(box: HTMLElement, option: PlanOption, destination: TripEnd
         (m?.getSource("go-walk") as { setData?: (d: unknown) => void } | undefined)?.setData?.({
           type: "Feature",
           properties: {},
-          geometry: { type: "LineString", coordinates: r.coordinates },
+          // From your dot itself: the street route starts on the nearest street.
+          geometry: { type: "LineString", coordinates: [[from.lon, from.lat], ...r.coordinates] },
         });
       })
       .catch(() => undefined);
   };
 
   const camera = (duration = 900) => {
-    if (!m || Date.now() - touchedAt < 10_000) return;
+    if (!m || touchedAt) return;
     if (mode.kind === "walk" && here) {
-      const t = mode.target;
-      // Close by: follow you, street level. A long walk: you and where you're going, both in view.
-      if (!t || distanceM(here.lat, here.lon, t.lat, t.lon) < 700) {
-        m.easeTo({ center: [here.lon, here.lat], zoom: 16.6, pitch: 55, duration });
-        return;
-      }
-      m.fitBounds(
-        [
-          [Math.min(here.lon, t.lon), Math.min(here.lat, t.lat)],
-          [Math.max(here.lon, t.lon), Math.max(here.lat, t.lat)],
-        ],
-        { padding: 60, pitch: 40, maxZoom: 16.6, duration },
-      );
+      // Like a nav app: you in the lower middle, street level, the map turned the way you
+      // face, so the street ahead of you is the street ahead on screen.
+      m.easeTo({
+        center: [here.lon, here.lat],
+        zoom: 17,
+        pitch: 50,
+        bearing: heading ?? m.getBearing(),
+        padding: { top: 90, bottom: 10, left: 0, right: 0 },
+        duration,
+        essential: true,
+      });
       return;
     }
     const pts = [...mode.points, ...(here ? [here] : [])];
@@ -2734,28 +2751,41 @@ export function goMap(box: HTMLElement, option: PlanOption, destination: TripEnd
     lib = maplibre;
     const canvas = h("div", { class: "go-map-canvas" });
     box.append(canvas);
+    const dark = prefersDark();
+    // A fix may have come in while the map code loaded (TS can't see that from here).
+    const startAt = (here as { lat: number; lon: number } | null) ?? heroSpot;
     const map = new maplibre.Map({
       container: canvas,
-      style: STYLE_DARK,
-      center: heroSpot ? [heroSpot.lon, heroSpot.lat] : MIDTOWN,
-      zoom: 14,
-      pitch: 45,
+      style: dark ? STYLE_DARK : STYLE_LIGHT,
+      center: startAt ? [startAt.lon, startAt.lat] : MIDTOWN,
+      zoom: 16,
+      pitch: 50,
       attributionControl: { compact: true },
       pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
     });
     m = map;
-    signal.addEventListener("abort", () => map.remove());
+    // The map grows while you walk: keep it drawn to its box.
+    const sized = new ResizeObserver(() => map.resize());
+    sized.observe(box);
+    signal.addEventListener("abort", () => {
+      sized.disconnect();
+      map.remove();
+    });
     for (const ev of ["dragstart", "zoomstart", "rotatestart"] as const)
       map.on(ev, (e: { originalEvent?: unknown }) => {
-        if (e.originalEvent) touchedAt = Date.now();
+        if (!e.originalEvent) return;
+        touchedAt = Date.now();
+        recenter.hidden = false;
       });
     map.on("load", () => {
+      paintBase(map, dark);
       const layers = map.getStyle().layers;
-      if (photoMapOn())
-        addAerialLayer(map, true, layers.find((l) => l.type === "line" && /^(highway|road)/.test(l.id))?.id);
-      for (const l of layers)
-        if (l.type === "line" && /^(highway|road|bridge|tunnel)/.test(l.id))
-          map.setPaintProperty(l.id, "line-opacity", photoMapOn() ? 0.3 : 0.8);
+      if (photoMapOn()) {
+        addAerialLayer(map, dark, layers.find((l) => l.type === "line" && /^(highway|road)/.test(l.id))?.id);
+        for (const l of layers)
+          if (l.type === "line" && /^(highway|road|bridge|tunnel)/.test(l.id))
+            map.setPaintProperty(l.id, "line-opacity", 0.3);
+      }
       box.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
       box.classList.add("go-map-ready");
 
@@ -2779,11 +2809,18 @@ export function goMap(box: HTMLElement, option: PlanOption, destination: TripEnd
       });
       map.addSource("go-walk", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
       map.addLayer({
+        id: "go-walk-edge",
+        type: "line",
+        source: "go-walk",
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": dark ? "#0b1220" : "#ffffff", "line-width": 9, "line-opacity": 0.9 },
+      });
+      map.addLayer({
         id: "go-walk",
         type: "line",
         source: "go-walk",
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": "#38e8ff", "line-width": 4.5, "line-dasharray": [0.1, 2] },
+        paint: { "line-color": "#3b82f6", "line-width": 5 },
       });
       // Every stop of the trip as a small dot; where you change and arrive, bigger.
       const stops = option.steps.flatMap((s) =>
@@ -2829,6 +2866,15 @@ export function goMap(box: HTMLElement, option: PlanOption, destination: TripEnd
     if (deg === null || !puck) return;
     puck.getElement().classList.add("has-heading");
     puck.setRotation(deg);
+    heading = deg;
+    // Turn the map with you, gently: only for a real change, at most about once a second.
+    if (m && mode.kind === "walk" && !touchedAt && Date.now() - turnedAt > 1000) {
+      const diff = Math.abs(((deg - m.getBearing() + 540) % 360) - 180);
+      if (diff > 12) {
+        turnedAt = Date.now();
+        m.easeTo({ bearing: deg, duration: 700 });
+      }
+    }
   };
   window.addEventListener("deviceorientation", onTurn, true);
   signal.addEventListener("abort", () => window.removeEventListener("deviceorientation", onTurn, true));
@@ -2841,9 +2887,15 @@ export function goMap(box: HTMLElement, option: PlanOption, destination: TripEnd
         puck.setLngLat([p.lon, p.lat]);
         if (!puck.getElement().isConnected) puck.addTo(m);
       }
-      if (mode.kind === "walk") camera(first ? 0 : 800);
+      if (mode.kind === "walk") camera(first ? 0 : 700);
       else if (m && !m.getBounds().contains([p.lon, p.lat])) camera();
-      if (mode.kind === "walk" && (first || Date.now() - routedAt > 45_000)) walkRoute();
+      // Draw the walk again from where you really are once you've moved off its start.
+      const moved = routedFrom ? distanceM(p.lat, p.lon, routedFrom.lat, routedFrom.lon) : Infinity;
+      if (
+        mode.kind === "walk" &&
+        (first || (moved > 40 && Date.now() - routedAt > 4000) || Date.now() - routedAt > 45_000)
+      )
+        walkRoute();
     },
     focus(kind, points, target) {
       mode = { kind, points: points.filter(hasSpot), target: hasSpot(target) ? target : null };
@@ -2852,6 +2904,7 @@ export function goMap(box: HTMLElement, option: PlanOption, destination: TripEnd
         features: [],
       });
       touchedAt = 0;
+      recenter.hidden = true;
       camera();
       walkRoute();
       pinGoal();

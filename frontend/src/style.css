@@ -6455,3 +6455,97 @@ body.go-open .plan-hero .hero-canvas {
   border-color: rgb(0 0 0 / 0.08);
   box-shadow: 0 2px 10px rgb(0 0 0 / 0.12);
 }
+
+/* GO map: a Re-center pill once you've moved the map yourself. */
+.go-map-recenter {
+  position: absolute;
+  right: 14px;
+  bottom: 28px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 999px;
+  font-weight: 700;
+  font-size: 0.85rem;
+  color: #1f2328;
+  background: #fff;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.3);
+  cursor: pointer;
+}
+.go-map-recenter[hidden] {
+  display: none;
+}
+
+/* GO while walking: the map is the main thing, so it grows; the card says how far and how
+   long in big numbers, then the button(s). */
+.go.go-walking .go-map {
+  height: 50vh;
+  max-height: 480px;
+  transition: height 0.4s ease;
+}
+.go-walk-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-top: 12px;
+}
+.go-stat {
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgb(255 255 255 / 0.06);
+}
+.go-stat strong {
+  font-size: 1.25rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  white-space: nowrap;
+}
+.go-stat small {
+  font-size: 0.75rem;
+  color: rgb(255 255 255 / 0.6);
+}
+.go-entrance {
+  display: block;
+  margin-top: 10px;
+  font-size: 0.95rem;
+}
+.go-long-walk {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: #f5c46b;
+  font-size: 0.88rem;
+}
+.go-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 16px;
+}
+.go-actions .go-action {
+  flex: 1;
+  margin-top: 0;
+}
+.go-actions .walk-there {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 54px;
+  padding: 0 16px;
+  border-radius: 16px;
+  font-weight: 700;
+  background: rgb(255 255 255 / 0.1);
+}
+.go-actions .walk-there::after {
+  content: none;
+}

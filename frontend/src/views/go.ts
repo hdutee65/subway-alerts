@@ -221,6 +221,13 @@ async function alertRider(title: string, body: string): Promise<void> {
   }
 }
 
+/** "Directions": walking directions in the phone's own maps app. */
+function directionsTo(name: string, goal: { lat: number; lon: number }): HTMLElement {
+  const link = walkThere(name, goal.lat, goal.lon, null);
+  if (link.lastChild) link.lastChild.textContent = "Directions";
+  return link;
+}
+
 const lineName = (step: PlanStep) =>
   isLirr(step.route ?? "")
     ? `LIRR ${step.route_name ?? ""}`.trim()
@@ -268,7 +275,8 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
   const action = h("button", { type: "button", class: "btn btn-primary go-action" });
   const upcoming = h("ol", { class: "go-next", "aria-label": "Next steps" });
   const tipBox = h("p", { class: "go-tip" });
-  const card = h("section", { class: "go-card" }, instruction, detail, tipBox, picker, progress, action);
+  const actions = h("div", { class: "go-actions" }, action);
+  const card = h("section", { class: "go-card" }, instruction, detail, tipBox, picker, progress, actions);
   const end = h("button", { type: "button", class: "go-icon go-end", "aria-label": "End trip" }, "✕");
   const minimize = h("button", { type: "button", class: "go-icon", "aria-label": "Minimize trip" }, "⌄");
   // Let someone know when you'll be there: text only, never your location.
@@ -423,6 +431,10 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
     pillFill.style.width = `${(pos * 100).toFixed(2)}%`;
     pillEta.textContent = view.phase === "arrived" ? "Arrived" : `Arrive ${clockTime(eta)}`;
 
+    if (view.phase !== "walk") {
+      panel.classList.remove("go-walking");
+      if (actions.firstChild !== action || actions.childElementCount > 1) actions.replaceChildren(action);
+    }
     if (view.phase === "arrived") {
       card.classList.add("go-done");
       instruction.textContent = "You've arrived 🎉";
@@ -431,6 +443,7 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
       action.textContent = "Done";
       action.onclick = close;
     } else if (view.phase === "walk") {
+      panel.classList.add("go-walking");
       const last = state.leg === legs.length - 1;
       const to = view.leg.target?.name ?? plan.to_name;
       const isBus = legs[state.leg + 1]?.step.mode === "bus";
@@ -438,32 +451,37 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
       pillText.replaceChildren(icon("walk", 14), ` Walk to ${to}`);
       // How far, from where you are now when GPS has you; else the planned minutes.
       const goal = view.leg.target ?? (typeof destination === "string" ? null : destination);
+      // How far and how long from where you are right now (streets aren't straight: x1.3,
+      // at an easy 80 m a minute); the planned minutes until GPS has you.
       const meters = here && goal ? distanceM(here.lat, here.lon, goal.lat, goal.lon) * 1.3 : null;
       const away =
         meters === null
-          ? ""
+          ? "—"
           : meters >= 1000
             ? `${(meters / 1000).toFixed(1)} km`
-            : `${Math.round(meters / 10) * 10} m`;
+            : `${Math.max(10, Math.round(meters / 10) * 10)} m`;
+      const mins = meters === null ? step.minutes : Math.max(1, Math.round(meters / 80));
+      const stat = (value: string, label: string) =>
+        h("span", { class: "go-stat" }, h("strong", {}, value), h("small", {}, label));
       detail.replaceChildren(
-        [
-          away,
-          step.minutes ? `about ${minutesLabel(step.minutes)}` : "It's right here",
-          step.entrance ? entranceText(step.entrance, !step.to_id) : "",
-        ]
-          .filter(Boolean)
-          .join(" · "),
+        h(
+          "span",
+          { class: "go-walk-stats" },
+          stat(away, "to go"),
+          stat(mins ? minutesLabel(mins) : "Here", "walking"),
+          stat(clockTime(t + mins * 60), "you get there"),
+        ),
+        step.entrance ? h("span", { class: "go-entrance" }, entranceText(step.entrance, !step.to_id)) : "",
       );
-      // Longer walks: the phone's own maps for turn-by-turn, and a word on very long ones.
-      if (goal && step.minutes >= 10)
-        detail.append(h("span", { class: "go-walk-links" }, walkThere(to, goal.lat, goal.lon, null)));
-      if (step.minutes >= 30)
-        tipBox.replaceChildren(
-          h("span", { class: "go-long-walk" }, `That's a long walk. A taxi or a ride for this part may be worth it.`),
-        );
-      tipBox.hidden = step.minutes < 30;
-      action.textContent = last ? "I've arrived" : "I'm at the station";
+      // A very long walk: say so, quietly.
+      tipBox.replaceChildren(
+        h("span", { class: "go-long-walk" }, icon("walk", 14), " A long walk. A ride may be faster for this part."),
+      );
+      tipBox.hidden = mins < 30;
+      action.textContent = last ? "I've arrived" : isBus ? "I'm at the stop" : "I'm at the station";
       action.onclick = advance;
+      // Turn-by-turn in the phone's own maps, next to the main button.
+      actions.replaceChildren(...(goal && mins >= 5 ? [directionsTo(to, goal)] : []), action);
       if (near && view.leg.target && near === view.leg.target.id && !last) advance();
     } else {
       const stops = step.stops;
@@ -617,7 +635,7 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
       near = stop.id || undefined;
       draw();
     }
-  }, 10_000);
+  }, 2000); // fresh fixes, so the dot keeps up with you
   const timer = setInterval(draw, TICK_MS);
   const onKey = (e: KeyboardEvent) => e.key === "Escape" && !panel.hidden && setMinimized(true);
   document.addEventListener("keydown", onKey);
