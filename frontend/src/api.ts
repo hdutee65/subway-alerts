@@ -244,6 +244,12 @@ export type TripEnd = string | { lat: number; lon: number; name?: string };
 export interface Meta {
   vapid_public_key: string;
   push_enabled: boolean;
+  email_enabled?: boolean; // older servers don't say
+}
+
+export interface EmailState {
+  address: string;
+  confirmed: boolean;
 }
 
 export class ApiError extends Error {
@@ -334,6 +340,13 @@ const json = (body: unknown): RequestInit => ({ body: JSON.stringify(body) });
 
 export const api = {
   meta: () => request<Meta>("/api/meta"),
+  /** Alerts by email too: where to (null: none), set (sends a confirmation link), remove. */
+  email: () => request<EmailState | null>("/api/email", {}, true),
+  setEmail: (address: string) => request<EmailState>("/api/email", { method: "PUT", ...json({ address }) }, true),
+  deleteEmail: () => request<void>("/api/email", { method: "DELETE" }, true),
+  /** The tokens from the links in an email (they work from any phone or browser). */
+  confirmEmail: (token: string) => request<EmailState>("/api/email/confirm", { method: "POST", ...json({ token }) }),
+  stopEmail: (token: string) => request<void>("/api/email/stop", { method: "POST", ...json({ token }) }),
   /** Every subway line, plus these MTA bus routes and LIRR branches when given (the ones near you). */
   status: (buses: string[] = [], lirr: string[] = [], signal?: AbortSignal) => {
     const params = new URLSearchParams();

@@ -268,11 +268,23 @@ A round of fixes from using the app day to day, on a school Mac and from Hicksvi
 - *Isn't 30 minutes slow to notice?* Polls run every minute, but GitHub can start scheduled runs late, and a check that cries wolf gets ignored. 30 minutes catches a dead poll the same morning without false alarms.
 - *Why does the check run on GitHub, the same thing that drives the poll?* If GitHub's scheduler stops, both stop and nobody is told. A second scheduler (a free cron-job.org monitor on `/health`) would cover that.
 
-## 21. What I'd do next
+## 21. Email alerts (`backend/app/email.py`)
+
+Web Push can't reach every browser: a school laptop can have notifications switched off by its owner, and old Safari has no push at all. Email reaches anyone, so it's an opt-in second channel.
+
+**Confirm first.** Anyone could type someone else's address, so the server sends only one email, with a confirmation link, until that link is opened. Asking again resends it, at most once a minute. The confirm token is stored hashed (like device tokens) and works once.
+
+**The links open the app, not the API.** A link like `…/#settings?confirm=TOKEN` opens Settings, which POSTs the token. If the link called the API with a GET instead, the link scanners many mail providers run would confirm or unsubscribe people without them clicking. The app takes the token out of the address bar right away.
+
+**One-click unsubscribe.** Every alert has a "stop these emails" link and a `List-Unsubscribe` header (mail apps show their own button for it). That stop token can't be stored hashed, because each alert has to put it in the link; all it can do is remove that one address. Deleting the device removes the address too.
+
+**Why Resend.** It's one HTTPS POST with a key (no SMTP server, no SDK), and the free tier (3,000 emails a month) covers a few hundred commuters. With no key configured, the server says `email_enabled: false` and the app hides the card, so forks and local runs need no account. An address is never written to the logs, not even when the provider refuses it, since its error can echo the address back.
+
+**Delivery counts.** An alert's `delivered` count includes the email, and the poller now skips a commute only when it has neither a browser with push nor a confirmed address.
+
+## 22. What I'd do next
 
 - Alembic migrations instead of `create_all`.
-- Email as a fallback channel for browsers without push (free tier of Resend or similar).
 - Per-station headways for a sharper long-wait rule.
 - Holiday timetables for the LIRR (today a holiday runs the normal weekday or weekend schedule).
 - Alerts in the iPhone app itself (needs Apple's push service and a paid developer account).
-- Street-level walking routes (OpenStreetMap has the streets; walks are straight lines to the right entrance today).

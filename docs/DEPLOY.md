@@ -26,6 +26,7 @@ Create a free Neon project, open **Connect**, turn **Connection pooling** off an
    - `CORS_ORIGINS=https://<your-user>.github.io`, `TRUST_PROXY=true`, `RUN_POLLER=false`
    - `LOG_FORMAT` (optional): `json` (the default: one JSON object per line, searchable by field in Vercel's logs) or `text`
    - `MTA_BUS_TIME_KEY` (optional): a free key from [MTA Bus Time](https://register.developer.obanyc.com/). With it, "Trains near you" also lists the next buses at the stops within a 5-minute walk; without it, buses are simply left out. Never commit it: it travels in Bus Time's query string, so the app doesn't log those URLs.
+   - `RESEND_API_KEY`, `EMAIL_FROM` and `APP_URL` (optional): email alerts. Make a free [Resend](https://resend.com) account (3,000 emails a month), verify a domain you own there, create an API key, and set `EMAIL_FROM` to an address on that domain (`Subway Alerts <alerts@your-domain>`). `APP_URL` is the GitHub Pages address from step 3; the links in emails open it. Without these, the email card simply doesn't show.
 3. Deploy, then check `https://<project>.vercel.app/health` returns `{"ok": true, ...}`. Once polls run (step 4), it also shows `last_poll_at` and `last_poll_age_seconds`.
 
 `RUN_POLLER=false` because a serverless function only runs while it handles a request, so a background loop would never fire. Step 4 drives the poll instead.
