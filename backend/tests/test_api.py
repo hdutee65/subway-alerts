@@ -167,7 +167,29 @@ def test_health_and_stations(api: tuple[TestClient, FakePusher]) -> None:
     assert "A41" in data["route_stations"]["F"]
 
 
-def test_status_board_uses_alerts(api: tuple[TestClient, FakePusher]) -> None:
+# The subway, bus and LIRR alert fixtures were recorded on different days (Nov 28 to Dec 3).
+# 4 PM in New York on Dec 3 is after all of them, and between two of the LI2 planned-work
+# windows, so every recorded alert the tests talk about is in the state they expect.
+RECORDED_NOW = 1796331600  # 2026-12-03 21:00 UTC
+
+
+class _RecordedClock(datetime):
+    """`datetime` whose now() is a fixed moment just after the alert fixtures were recorded."""
+
+    @classmethod
+    def now(cls, tz=None):  # type: ignore[no-untyped-def, override]
+        return datetime.fromtimestamp(RECORDED_NOW, tz)
+
+
+@pytest.fixture
+def recorded_now(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Read the recorded alerts as of the moment they were recorded. The feeds carry real
+    dates, so on the wall clock a planned-work window that was in the future at recording
+    time eventually opens, and the status board test then fails only at certain hours."""
+    monkeypatch.setattr("app.main.datetime", _RecordedClock)
+
+
+def test_status_board_uses_alerts(api: tuple[TestClient, FakePusher], recorded_now: None) -> None:
     client, _ = api
     lines = {line["route"]: line for line in client.get("/api/status").json()["lines"]}
     # The recorded F delay alert is open-ended, so it is still active "now".
@@ -175,7 +197,7 @@ def test_status_board_uses_alerts(api: tuple[TestClient, FakePusher]) -> None:
     assert lines["L"]["status"] == "Good service"
 
 
-def test_status_board_adds_the_bus_routes_asked_for(api: tuple[TestClient, FakePusher]) -> None:
+def test_status_board_adds_the_bus_routes_asked_for(api: tuple[TestClient, FakePusher], recorded_now: None) -> None:
     client, _ = api
     lines = {line["route"]: line for line in client.get("/api/status?buses=B44-SBS,M5,Bx1").json()["lines"]}
     # The feed spells Select Bus Service "B44+"; we ask for "B44-SBS".
@@ -185,7 +207,7 @@ def test_status_board_adds_the_bus_routes_asked_for(api: tuple[TestClient, FakeP
     assert lines["F"]["status"] == "Delays"  # the subway is still all there
 
 
-def test_status_board_adds_the_lirr_branches_asked_for(api: tuple[TestClient, FakePusher]) -> None:
+def test_status_board_adds_the_lirr_branches_asked_for(api: tuple[TestClient, FakePusher], recorded_now: None) -> None:
     client, _ = api
     lines = {line["route"]: line for line in client.get("/api/status?lirr=LI3,LI2,12").json()["lines"]}
     assert lines["LI3"]["status"] == "Delays"  # the feed says "3"; we call it LI3
