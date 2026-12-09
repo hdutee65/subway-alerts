@@ -24,8 +24,10 @@ Create a free Neon project, open **Connect**, turn **Connection pooling** off an
    - `VAPID_SUBJECT`: a `mailto:` address or an `https://` URL push services can use to reach you
    - `POLL_TOKEN`: a long random string, also saved as the `POLL_TOKEN` GitHub Actions secret
    - `CORS_ORIGINS=https://<your-user>.github.io`, `TRUST_PROXY=true`, `RUN_POLLER=false`
+   - `LOG_FORMAT` (optional): `json` (the default: one JSON object per line, searchable by field in Vercel's logs) or `text`
    - `MTA_BUS_TIME_KEY` (optional): a free key from [MTA Bus Time](https://register.developer.obanyc.com/). With it, "Trains near you" also lists the next buses at the stops within a 5-minute walk; without it, buses are simply left out. Never commit it: it travels in Bus Time's query string, so the app doesn't log those URLs.
-3. Deploy, then check `https://<project>.vercel.app/health` returns `{"ok": true, ...}`.
+   - `RESEND_API_KEY`, `EMAIL_FROM` and `APP_URL` (optional): email alerts. Make a free [Resend](https://resend.com) account (3,000 emails a month), verify a domain you own there, create an API key, and set `EMAIL_FROM` to an address on that domain (`Subway Alerts <alerts@your-domain>`). `APP_URL` is the GitHub Pages address from step 3; the links in emails open it. Without these, the email card simply doesn't show.
+3. Deploy, then check `https://<project>.vercel.app/health` returns `{"ok": true, ...}`. Once polls run (step 4), it also shows `last_poll_at` and `last_poll_age_seconds`.
 
 `RUN_POLLER=false` because a serverless function only runs while it handles a request, so a background loop would never fire. Step 4 drives the poll instead.
 
@@ -38,6 +40,8 @@ Create a free Neon project, open **Connect**, turn **Connection pooling** off an
 ## 4. Running the poll
 
 `.github/workflows/keepalive.yml` starts every 5 minutes from about 5 AM to midnight New York time and calls `POST /internal/poll` (with the `X-Poll-Token` header) once a minute for 5 minutes, so polls happen about every minute. Public repos get GitHub Actions minutes for free. It needs the `API_URL` variable and the `POLL_TOKEN` secret. GitHub may delay scheduled runs by a few minutes at busy times.
+
+`.github/workflows/uptime.yml` checks `/health` every 15 minutes with the same `API_URL` variable and fails (GitHub emails you) if the API is down or, during commute hours, the last poll is over 30 minutes old.
 
 For more reliable timing, a free [cron-job.org](https://cron-job.org) job can call the same URL every minute (method `POST`, header `X-Poll-Token: <POLL_TOKEN>`). Polls are idempotent, so overlapping triggers never double-send.
 

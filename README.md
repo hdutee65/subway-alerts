@@ -34,7 +34,8 @@ Pick your train, where you get on and off, and when you ride (for example, the F
 - **Precise matching.** An alert only counts if it is on your route, in your direction, and touches a station between your origin and destination. A planned reroute in Coney Island won't ping someone riding from Jay St to W 4 St.
 - **Long-wait detection.** Most trip feeds don't report delays, so the app compares the wait for the next train at your station with the *scheduled* gap between trains at that hour.
 - **Web Push notifications** (free, no SMS, no email account needed). Installable PWA, works offline for the app shell. On iPhone, add it to the Home Screen first.
-- **Private by design.** No accounts, no email, no tracking cookies. A random device key in your browser; only its hash is stored. One button deletes everything.
+- **Email alerts, if you want them.** For a computer where browser notifications are blocked (a school laptop) or as well as push: confirm the address by a link, and every alert has a one-click unsubscribe. Off unless the server has a [Resend](https://resend.com) key.
+- **Private by design.** No accounts, no tracking cookies, and no email unless you ask for alerts by email. A random device key in your browser; only its hash is stored. One button deletes everything.
 
 ## Architecture
 

@@ -15,24 +15,26 @@ import secrets
 from collections import defaultdict
 from collections.abc import AsyncIterator, Iterable, Iterator
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app import schemas
 from app.buses import nearby_bus_routes
 from app.config import Settings
 from app.db import Database
+from app.email import Mailer, ResendMailer, confirm_message
 from app.entrances import load_entrances, side_of
 from app.live import next_trains, prev_index, train_positions
+from app.logs import configure_logging
 from app.matching import NYC, STATUS_LABELS, alert_hits_segment, line_status, watch_window
-from app.models import Commute, DailyVisits, Device, Notification, PushSubscription
+from app.models import Commute, DailyVisits, Device, EmailAddress, Notification, PushSubscription, aware
 from app.mta.alerts import Alert, Severity
 from app.mta.bustime import BusTime
 from app.mta.client import MtaClient
@@ -51,7 +53,7 @@ from app.planner import (
     distance_m,
     walk_seconds,
 )
-from app.poller import Poller, PollResult, to_spec
+from app.poller import Poller, PollResult, last_poll_at, to_spec
 from app.push import Pusher, PushMessage, WebPusher
 from app.ratelimit import RateLimitMiddleware, TokenBucketLimiter
 from app.walks import WalkRouter
@@ -101,19 +103,21 @@ def create_app(
     http: httpx.AsyncClient | None = None,
     pusher: Pusher | None = None,
     static: StaticData | None = None,
+    mailer: Mailer | None = None,
 ) -> FastAPI:
     settings = settings or Settings()
     static = static or load_static()
     db = Database(settings.database_url)
     db.create_all()
     pusher = pusher or WebPusher(settings.vapid_private_key, settings.vapid_subject)
+    mailer = mailer or ResendMailer(settings.resend_api_key, settings.email_from, settings.app_url)
 
     # Built here rather than in the lifespan so the app also works on serverless hosts
     # (Vercel) that may not run lifespan events.
     own_http = http is None
     client_http = http or httpx.AsyncClient(headers={"User-Agent": "subway-alerts (portfolio project)"})
     mta_client = MtaClient(client_http)
-    poller = Poller(db.sessions, mta_client, static, pusher)
+    poller = Poller(db.sessions, mta_client, static, pusher, mailer)
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -222,12 +226,31 @@ def create_app(
 
     @app.get("/health")
     def health() -> dict[str, object]:
+        """Always 200 while the app is up. `last_poll` is this process's last poll (None on
+        serverless, where every request may land on a fresh instance); `last_poll_at` comes
+        from the database, so it covers polls run by any instance, e.g. via /internal/poll."""
         last = poller.last
-        return {"ok": True, "last_poll": last.at if last else None}
+        try:
+            with db.sessions() as session:
+                polled = last_poll_at(session)
+        except SQLAlchemyError:
+            log.warning("health: could not read the last poll time", exc_info=True)
+            polled = None
+        age = max(0, round((datetime.now(UTC) - polled).total_seconds())) if polled else None
+        return {
+            "ok": True,
+            "last_poll": last.at if last else None,
+            "last_poll_at": polled.isoformat() if polled else None,
+            "last_poll_age_seconds": age,
+        }
 
     @app.get("/api/meta")
     def meta() -> dict[str, object]:
-        return {"vapid_public_key": settings.vapid_public_key, "push_enabled": bool(settings.vapid_private_key)}
+        return {
+            "vapid_public_key": settings.vapid_public_key,
+            "push_enabled": bool(settings.vapid_private_key),
+            "email_enabled": mailer.enabled,
+        }
 
     @app.get("/api/stations")
     def stations(response: Response) -> dict[str, object]:
@@ -911,6 +934,78 @@ def create_app(
         session.commit()
         return {"delivered": delivered}
 
+    # --- email -------------------------------------------------------------------------
+
+    def email_out(row: EmailAddress | None) -> schemas.EmailOut | None:
+        return schemas.EmailOut(address=row.address, confirmed=row.verified_at is not None) if row else None
+
+    @app.get("/api/email", response_model=schemas.EmailOut | None)
+    def get_email(device: DeviceDep) -> schemas.EmailOut | None:
+        return email_out(device.email)
+
+    @app.put("/api/email", response_model=schemas.EmailOut)
+    def set_email(body: schemas.EmailIn, session: SessionDep, device: DeviceDep) -> schemas.EmailOut | None:
+        """Ask for alerts at this address too. A confirmation link goes out first; nothing
+        else is sent until it's opened. Asking again resends it, at most once a minute."""
+        if not mailer.enabled:
+            raise HTTPException(503, "Email isn't set up on this server yet")
+        row = device.email
+        now = datetime.now(UTC)
+        if row and row.address.lower() == body.address.lower() and row.verified_at:
+            return email_out(row)  # already confirmed: nothing to do
+        if row and now - aware(row.sent_confirm_at) < timedelta(seconds=60):
+            raise HTTPException(429, "A confirmation was just sent. Check your inbox, or try again in a minute.")
+        # However many devices ask, one inbox gets at most 3 confirmations in 10 minutes.
+        recent = session.scalar(
+            select(func.count())
+            .select_from(EmailAddress)
+            .where(
+                func.lower(EmailAddress.address) == body.address.lower(),
+                EmailAddress.verified_at.is_(None),
+                EmailAddress.sent_confirm_at > now - timedelta(minutes=10),
+            )
+        )
+        if (recent or 0) >= 3:
+            raise HTTPException(429, "Too many confirmation emails to that address. Try again later.")
+        token = secrets.token_urlsafe(32)
+        if row is None:
+            row = EmailAddress(device_id=device.id, stop_token=secrets.token_urlsafe(32))
+            session.add(row)
+        row.address = body.address
+        row.confirm_hash = hash_token(token)
+        row.verified_at = None
+        row.sent_confirm_at = now
+        session.commit()
+        if not mailer.send(confirm_message(mailer.app_url, body.address, token)):
+            raise HTTPException(502, "Couldn't send the confirmation email. Check the address and try again.")
+        session.refresh(row)
+        return email_out(row)
+
+    @app.delete("/api/email", status_code=204)
+    def delete_email(session: SessionDep, device: DeviceDep) -> None:
+        if device.email:
+            session.delete(device.email)
+            session.commit()
+
+    # The links in emails open the app, which posts the token here. No device token needed:
+    # the link may be opened on another phone, or in the mail app's browser.
+    @app.post("/api/email/confirm", response_model=schemas.EmailOut)
+    def confirm_email(body: schemas.EmailTokenIn, session: SessionDep) -> schemas.EmailOut | None:
+        row = session.scalar(select(EmailAddress).where(EmailAddress.confirm_hash == hash_token(body.token)))
+        if row is None:
+            raise HTTPException(404, "That link has expired or was already used")
+        row.verified_at = datetime.now(UTC)
+        row.confirm_hash = None
+        session.commit()
+        return email_out(row)
+
+    @app.post("/api/email/stop", status_code=204)
+    def stop_email(body: schemas.EmailTokenIn, session: SessionDep) -> None:
+        row = session.scalar(select(EmailAddress).where(EmailAddress.stop_token == body.token))
+        if row:
+            session.delete(row)
+            session.commit()
+
     # --- internal --------------------------------------------------------------------
 
     @app.post("/internal/poll")
@@ -926,5 +1021,6 @@ def create_app(
 
 
 def app_factory() -> FastAPI:
-    logging.basicConfig(level=logging.INFO)
-    return create_app()
+    settings = Settings()
+    configure_logging(settings.log_format)
+    return create_app(settings)

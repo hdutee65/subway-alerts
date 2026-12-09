@@ -254,12 +254,41 @@ A round of fixes from using the app day to day, on a school Mac and from Hicksvi
 
 **Entrances up close** (`frontend/src/entrances.ts`). From zoom 15.5, every subway entrance is a dot on the map: green like the lamps on real entrances, blue for an elevator or ramp, and from zoom 17 a word when it isn't plain stairs ("Elevator", "Exit only"). It's the same MTA open-data file the server uses to pick your entrance (about 2,100 entrances, 80 KB), loaded the first time the map is zoomed in that far, so a map seen from far away doesn't pay for it.
 
-## 20. What I'd do next
+## 20. Structured logs and an uptime check (`backend/app/logs.py`, `.github/workflows/uptime.yml`)
+
+**Logs as JSON lines.** Vercel keeps whatever the function writes to stdout/stderr, one entry per line, and lets you search it. `JsonFormatter` (stdlib `logging`, no new dependency) writes each record as one JSON object: `time`, `level`, `logger`, `message`, then every field passed with `extra=`, then `exception` with the traceback (JSON escapes its newlines, so it stays one line). Anything `json` can't encode is written with `str()` instead of crashing the log call. `LOG_FORMAT=json` is the default so production gets it without setting anything; `.env.example` sets `LOG_FORMAT=text` for local runs, where a plain line is easier to read. Uvicorn's own access lines keep their format (uvicorn sets up its own handlers); Vercel doesn't use uvicorn.
+
+**One line per poll.** The poller used to log only when it sent something or hit an error. Now every poll logs `"poll finished"` with `duration_ms`, `active_commutes`, `alerts_matched`, `pushes_sent`, `failed_routes` (routes whose trip feed failed) and `errors`, at `WARNING` when anything failed. That answers "is it running, how long does it take, which feeds are flaky" with a log search instead of a guess.
+
+**What never goes in a log.** Push endpoints and keys (an endpoint is a capability: whoever has it, with our VAPID key, can push to that browser), device tokens, the poll token, and riders' locations or stations. The poll line only has counts and route letters. As a safety net, `extra` fields with names like `endpoint`, `auth`, `token`, `lat`, `lon` are written as `"[redacted]"`, and a test runs a real poll with a subscription and checks no line contains the endpoint or the device token.
+
+**Poll freshness on `/health`.** `/health` used to say when *this process* last polled. On Vercel that's almost always `null`: the poll (`POST /internal/poll`) and the health check usually land on different instances, and instances don't share memory. So the poll's finish time goes in the database: a one-row `poller_state` table, upserted at the end of every poll (a primary-key lookup to read it, so `/health` stays cheap). The time only moves forward, so a slow poll finishing late doesn't rewind it; two first-ever polls racing to insert the row is handled by retrying as an update after the `IntegrityError`. `/health` keeps `ok` and `last_poll` and the 200, and adds `last_poll_at` and `last_poll_age_seconds`. If the database can't be read, those are `null` and it still answers 200: "the API is up" and "the poll is fresh" are separate questions. A poll counts once it finishes, even if an MTA feed failed: that's the MTA's uptime, and it shows up in `failed_routes`.
+
+**The uptime check.** `.github/workflows/uptime.yml` runs every 15 minutes, calls `/health` and fails (GitHub emails the repo owner about failed scheduled runs) if it doesn't answer 200, or, during commute hours, if the last poll is more than 30 minutes old. Commute hours are keepalive's own UTC window minus its first hour, so the two stay in step through daylight saving time and the first morning polls have time to land. Like keepalive, it skips when `API_URL` isn't set.
+
+**Likely questions**
+- *Why not a logging library (structlog, python-json-logger)?* Thirty lines of stdlib do it; one less dependency to update on a serverless bundle.
+- *Why not an uptime service (UptimeRobot, Better Stack)?* They can check for a 200 but not "the poll is fresh during commute hours" without paying. GitHub Actions is already where the poll lives, and free for a public repo.
+- *Isn't 30 minutes slow to notice?* Polls run every minute, but GitHub can start scheduled runs late, and a check that cries wolf gets ignored. 30 minutes catches a dead poll the same morning without false alarms.
+- *Why does the check run on GitHub, the same thing that drives the poll?* If GitHub's scheduler stops, both stop and nobody is told. A second scheduler (a free cron-job.org monitor on `/health`) would cover that.
+
+## 21. Email alerts (`backend/app/email.py`)
+
+Web Push can't reach every browser: a school laptop can have notifications switched off by its owner, and old Safari has no push at all. Email reaches anyone, so it's an opt-in second channel.
+
+**Confirm first.** Anyone could type someone else's address, so the server sends only one email, with a confirmation link, until that link is opened. Asking again resends it, at most once a minute. The confirm token is stored hashed (like device tokens) and works once.
+
+**The links open the app, not the API.** A link like `…/#settings?confirm=TOKEN` opens Settings, which POSTs the token. If the link called the API with a GET instead, the link scanners many mail providers run would confirm or unsubscribe people without them clicking. The app takes the token out of the address bar right away.
+
+**One-click unsubscribe.** Every alert has a "stop these emails" link and a `List-Unsubscribe` header (mail apps show their own button for it). That stop token can't be stored hashed, because each alert has to put it in the link; all it can do is remove that one address. Deleting the device removes the address too.
+
+**Why Resend.** It's one HTTPS POST with a key (no SMTP server, no SDK), and the free tier (3,000 emails a month) covers a few hundred commuters. With no key configured, the server says `email_enabled: false` and the app hides the card, so forks and local runs need no account. An address is never written to the logs, not even when the provider refuses it, since its error can echo the address back.
+
+**Delivery counts.** An alert's `delivered` count includes the email, and the poller now skips a commute only when it has neither a browser with push nor a confirmed address.
+
+## 22. What I'd do next
 
 - Alembic migrations instead of `create_all`.
-- Email as a fallback channel for browsers without push (free tier of Resend or similar).
 - Per-station headways for a sharper long-wait rule.
-- Structured logs and an uptime check on `/health`.
 - Holiday timetables for the LIRR (today a holiday runs the normal weekday or weekend schedule).
 - Alerts in the iPhone app itself (needs Apple's push service and a paid developer account).
-- Street-level walking routes (OpenStreetMap has the streets; walks are straight lines to the right entrance today).

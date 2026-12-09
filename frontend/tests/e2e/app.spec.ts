@@ -498,3 +498,27 @@ async function pickTime(page: Page, t: Date, mode: "Leave at" | "Arrive by"): Pr
   await pick("AM or PM", t.getHours() >= 12 ? "PM" : "AM");
   await sheet.getByRole("button", { name: "Find trips" }).click();
 }
+
+test("alerts by email: send a link, confirm it from the email, stop them", async ({ page }) => {
+  const state = await mockApi(page, { withCommute: true });
+  await page.goto("./#settings");
+  const card = page.getByRole("region", { name: "Email alerts" });
+  await card.getByLabel("Email address").fill("rider@example.com");
+  await card.getByRole("button", { name: "Send link" }).click();
+  await expect(card.getByTestId("email-status")).toContainText("Check rider@example.com for a link");
+
+  // The link in the email opens Settings with the token, and the token leaves the address bar.
+  await page.goto("./#settings?confirm=good-token");
+  await expect(page.getByText("Confirmed: alerts will also go to rider@example.com")).toBeVisible();
+  await expect(page).toHaveURL(/#settings$/);
+  await expect(card.getByTestId("email-status")).toContainText("Alerts also go to rider@example.com");
+
+  // With email confirmed, My commutes no longer asks to turn on notifications.
+  await page.goto("./#commutes");
+  await expect(page.locator(".commute").first()).toBeVisible();
+  await expect(page.getByText("Turn on notifications so we can alert you")).toHaveCount(0);
+
+  await page.goto("./#settings?stop=good-token");
+  await expect(page.getByText("Done: no more alert emails")).toBeVisible();
+  expect(state.email).toBeNull();
+});
