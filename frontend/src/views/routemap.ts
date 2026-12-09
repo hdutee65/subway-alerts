@@ -17,6 +17,7 @@ import { h } from "../dom";
 import { type IconName, icon } from "../icons";
 import { haptic } from "../native";
 import { clockTime, directionLabel, severityClass } from "../format";
+import { loadEntrances } from "../entrances";
 import { localPlanner } from "../offline/data";
 import { distanceM } from "../offline/planner";
 
@@ -114,6 +115,61 @@ function addNetwork(m: MapInstance, data: NetworkData, dark: boolean, before?: s
     },
     before,
   );
+}
+
+/** Close up, where it matters which corner to cross to, every subway entrance: a green dot
+ * (green like the lamps on the real ones), blue for an elevator or ramp, and from closer
+ * still a word when it isn't plain stairs ("Elevator", "Exit only"). The data loads the
+ * first time the map is zoomed in that far. */
+const ENTRANCE_ZOOM = 15.5;
+function addEntrances(m: MapInstance, dark: boolean): void {
+  const load = () => {
+    if (m.getZoom() < ENTRANCE_ZOOM - 0.5 || m.getSource("entrances")) return;
+    m.off("zoomend", load);
+    loadEntrances()
+      .then((data) => {
+        if (m.getSource("entrances") || !m.getStyle()) return;
+        m.addSource("entrances", { type: "geojson", data: data as never });
+        m.addLayer({
+          id: "entrances",
+          type: "circle",
+          source: "entrances",
+          minzoom: ENTRANCE_ZOOM,
+          paint: {
+            "circle-color": ["case", ["==", ["get", "stepFree"], 1], "#2f6fde", "#00933c"],
+            "circle-radius": ["interpolate", ["linear"], ["zoom"], ENTRANCE_ZOOM, 3, 17, 5.5, 19, 8],
+            "circle-stroke-color": dark ? "#0b0f14" : "#ffffff",
+            "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], ENTRANCE_ZOOM, 1, 17, 2],
+            "circle-pitch-alignment": "map",
+            "circle-opacity": ["interpolate", ["linear"], ["zoom"], ENTRANCE_ZOOM, 0, ENTRANCE_ZOOM + 0.4, 1],
+            "circle-stroke-opacity": ["interpolate", ["linear"], ["zoom"], ENTRANCE_ZOOM, 0, ENTRANCE_ZOOM + 0.4, 1],
+          },
+        });
+        m.addLayer({
+          id: "entrance-labels",
+          type: "symbol",
+          source: "entrances",
+          minzoom: 17,
+          filter: ["!=", ["get", "label"], ""],
+          layout: {
+            "text-field": ["get", "label"],
+            "text-font": ["Noto Sans Regular"],
+            "text-size": 11,
+            "text-offset": [0, 1.1],
+            "text-anchor": "top",
+            "text-optional": true,
+          },
+          paint: {
+            "text-color": ["case", ["==", ["get", "stepFree"], 1], "#2f6fde", dark ? "#7fd39b" : "#00733a"],
+            "text-halo-color": dark ? "#0b0f14" : "#ffffff",
+            "text-halo-width": 1.4,
+          },
+        });
+      })
+      .catch(() => m.on("zoomend", load)); // try again on the next zoom
+  };
+  m.on("zoomend", load);
+  load();
 }
 
 const STYLE_LIGHT = "https://tiles.openfreemap.org/styles/positron";
@@ -1208,7 +1264,7 @@ function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere
     anchor: "map",
     position: [1.3, 210, 35],
     color: dark ? "#cfdcff" : "#ffffff",
-    intensity: dark ? 0.4 : 0.5,
+    intensity: dark ? 0.4 : 0.3, // any stronger and the shady walls go nearly black
   });
 
   // 3D buildings, rising as you zoom in. Taller ones catch more light.
@@ -1240,6 +1296,7 @@ function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere
       firstLabel,
     );
   }
+  addEntrances(m, dark);
   // Rail lines step back a little: the trip and the subway lines are the stars.
   for (const layer of m.getStyle().layers) {
     if (layer.type !== "line" || !/^railway/.test(layer.id)) continue;
