@@ -32,4 +32,10 @@ class Settings:
     trust_proxy: bool = field(default_factory=lambda: os.getenv("TRUST_PROXY", "false").lower() == "true")
     # Free key for MTA Bus Time (register.developer.obanyc.com). Empty: no buses shown.
     bus_time_key: str = field(default_factory=lambda: os.getenv("MTA_BUS_TIME_KEY", ""), repr=False)
+    # "json" (one JSON object per line, for log search on the host) or "text" (easier to read locally).
+    log_format: str = field(default_factory=lambda: os.getenv("LOG_FORMAT", "json").strip().lower())
     max_commutes_per_device: int = 10
+
+    def __post_init__(self) -> None:
+        if self.log_format not in ("json", "text"):
+            raise ValueError(f"LOG_FORMAT must be json or text, not {self.log_format!r}")

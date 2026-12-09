@@ -3,6 +3,7 @@ feeds, and Web Push by a fake that records what would have been sent."""
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -355,6 +356,66 @@ def test_rate_limit(tmp_path: Path) -> None:
         assert codes[:5] == [200] * 5
         assert codes[5] == 429
         assert client.get("/health").status_code == 200  # health checks are not limited
+
+
+def test_health_reports_last_poll_from_the_database(tmp_path: Path) -> None:
+    client, _ = make_client(tmp_path)
+    with client:
+        before = client.get("/health")
+        assert before.status_code == 200
+        assert before.json() == {"ok": True, "last_poll": None, "last_poll_at": None, "last_poll_age_seconds": None}
+        poll = client.post("/internal/poll", headers={"X-Poll-Token": "secret-token"})
+        assert poll.status_code == 200
+        assert {"duration_ms", "unavailable_routes"} <= poll.json().keys()
+        after = client.get("/health").json()
+        assert after["ok"] is True and after["last_poll"] is not None
+        polled = datetime.fromisoformat(after["last_poll_at"])
+        assert abs((datetime.now(UTC) - polled).total_seconds()) < 60
+        assert 0 <= after["last_poll_age_seconds"] < 60
+    # A second app on the same database (another serverless instance) sees the same poll.
+    other, _ = make_client(tmp_path)
+    with other:
+        seen = other.get("/health").json()
+        assert seen["last_poll"] is None  # this process never polled...
+        assert seen["last_poll_at"] == after["last_poll_at"]  # ...but the database knows
+
+
+def test_poll_time_only_moves_forward(tmp_path: Path) -> None:
+    from app.db import Database
+    from app.poller import last_poll_at, mark_polled
+
+    db = Database(f"sqlite:///{tmp_path / 'p.db'}")
+    db.create_all()
+    t1 = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
+    mark_polled(db.sessions, t1)
+    mark_polled(db.sessions, t1 + timedelta(minutes=1))
+    mark_polled(db.sessions, t1)  # a slow poll finishing late doesn't rewind it
+    with db.sessions() as s:
+        assert last_poll_at(s) == t1 + timedelta(minutes=1)
+
+
+def test_poll_log_has_no_endpoints_or_tokens(
+    api: tuple[TestClient, FakePusher], caplog: pytest.LogCaptureFixture
+) -> None:
+    import logging
+
+    from app.logs import JsonFormatter
+
+    client, pusher = api
+    me = register(client)
+    client.post("/api/commutes", json=COMMUTE, headers=me)
+    client.post("/api/push/subscribe", json=SUB, headers=me)
+    with caplog.at_level(logging.DEBUG):
+        client.portal.call(client.app.state.poller.run_once, at(ALERTS_TS))  # type: ignore[attr-defined,union-attr]
+    assert pusher.sent  # the poll did push something
+    lines = [JsonFormatter().format(r) for r in caplog.records]
+    poll_lines = [line for line in lines if '"event": "poll"' in line]
+    assert len(poll_lines) == 1
+    assert json.loads(poll_lines[0])["pushes_sent"] == len(pusher.sent)
+    token = me["Authorization"].removeprefix("Bearer ")
+    for line in lines:
+        assert SUB["endpoint"] not in line
+        assert token not in line
 
 
 def test_poll_ignores_devices_without_notifications(api: tuple[TestClient, FakePusher]) -> None:
