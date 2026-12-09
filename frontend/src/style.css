@@ -283,9 +283,8 @@ nav a[aria-current="page"] {
   gap: 8px;
 }
 .alert-card {
-  background: var(--surface);
+  background: linear-gradient(var(--sev), var(--sev)) left / 5px 100% no-repeat var(--surface);
   border: 1px solid var(--border);
-  border-left: 5px solid var(--sev);
   border-radius: 10px;
   padding: 10px 12px;
 }
@@ -2580,8 +2579,33 @@ button.board-station {
 }
 .explore-chips .chip {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   color: inherit;
   min-height: 34px;
+  font-weight: 600;
+}
+.explore-chips .chip .ico,
+.explore-search .ico {
+  display: inline-flex;
+  opacity: 0.75;
+}
+.explore-chips .chip.chip-on .ico {
+  opacity: 1;
+}
+/* A soft fade behind the search bar and chips, so map names don't show through them. */
+.explore-map::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: calc(env(safe-area-inset-top) + 150px);
+  background: linear-gradient(
+    color-mix(in srgb, var(--bg) 92%, transparent) 40%,
+    color-mix(in srgb, var(--bg) 0%, transparent)
+  );
+  pointer-events: none;
+  z-index: 1;
 }
 .explore-chips .chip.chip-on {
   background: #2f80ff;
@@ -3233,9 +3257,13 @@ body:has(.go-pill:not([hidden])) #view {
   width: 100%;
   padding: 12px;
   text-align: left;
-  border-bottom-width: 1px;
-  border-left: 5px solid var(--sev);
-  background: linear-gradient(90deg, color-mix(in srgb, var(--sev) 12%, var(--surface)), var(--surface) 60%);
+  border-bottom: 1px solid var(--border);
+  /* The severity color is a straight band drawn inside the card, which its rounded corners
+     clip cleanly. A thick left border would bend into a crescent at the corners. */
+  border-left-width: 1px;
+  background:
+    linear-gradient(var(--sev), var(--sev)) left / 5px 100% no-repeat,
+    linear-gradient(90deg, color-mix(in srgb, var(--sev) 12%, var(--surface)), var(--surface) 60%);
 }
 .line-row-text {
   display: flex;
@@ -4162,7 +4190,7 @@ body:has(.go-pill:not([hidden])) #view {
 
 /* ===== Bottom tab bar: glass, line icons, a lit pill under the current tab ============== */
 nav {
-  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  background: color-mix(in srgb, var(--surface) 92%, transparent); /* text behind can't show through the labels */
   -webkit-backdrop-filter: blur(20px) saturate(1.4);
   backdrop-filter: blur(20px) saturate(1.4);
   border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
@@ -6567,4 +6595,26 @@ body.go-open .plan-hero .hero-canvas {
 }
 .leg-pop > span {
   opacity: 0.75;
+}
+
+/* ===== Map credit: a small, quiet "i" instead of a heavy black button =================== */
+.maplibregl-ctrl.maplibregl-ctrl-attrib.maplibregl-compact {
+  background-color: color-mix(in srgb, var(--surface) 75%, transparent);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+.maplibregl-ctrl-attrib.maplibregl-compact .maplibregl-ctrl-attrib-button {
+  background-color: transparent;
+  opacity: 0.5;
+}
+:root[data-theme="dark"] .maplibregl-ctrl-attrib.maplibregl-compact .maplibregl-ctrl-attrib-button {
+  filter: invert(1);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .maplibregl-ctrl-attrib.maplibregl-compact .maplibregl-ctrl-attrib-button {
+    filter: invert(1);
+  }
+}
+.explore-map .route-map-close {
+  z-index: 2; /* above the fade at the top */
 }
