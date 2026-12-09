@@ -338,6 +338,7 @@ nav a[aria-current="page"] {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
+  gap: 2px 8px; /* a flex row drops leading spaces, so the bullet needs a real gap */
   padding: 2px 0;
 }
 .card-actions {
@@ -358,7 +359,10 @@ nav a[aria-current="page"] {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 2px;
+  gap: 4px 8px;
+}
+.live-head .leg-sev {
+  margin-left: auto; /* the status sits at the right edge, not wrapped mid-row */
 }
 .arrivals {
   display: flex;
@@ -4118,15 +4122,15 @@ body:has(.go-pill:not([hidden])) #view {
   margin: 0 0 10px;
   font-size: 1.05rem;
 }
-.settings-card > h2::before {
-  content: var(--icon, "•");
+/* Each heading starts with its line icon on a soft tile. */
+.settings-card > h2 > .ico {
   display: grid;
   place-items: center;
   width: 34px;
   height: 34px;
   flex: none;
   border-radius: 10px;
-  font-size: 1rem;
+  color: var(--accent);
   background: color-mix(in srgb, var(--accent) 16%, var(--bg));
 }
 .settings-card > p:not(.muted) {
@@ -6239,7 +6243,9 @@ div.routes-intro p {
 .pref-text small {
   opacity: 0.65;
 }
-.switch {
+/* The switch in the trip preferences is the <input> itself; the commute switch is a
+   <label class="switch"> around one, styled further up. */
+input.switch {
   appearance: none;
   -webkit-appearance: none;
   flex: none;
@@ -6251,7 +6257,7 @@ div.routes-intro p {
   cursor: pointer;
   transition: background 0.2s;
 }
-.switch::after {
+input.switch::after {
   content: "";
   position: absolute;
   top: 3px;
@@ -6263,10 +6269,10 @@ div.routes-intro p {
   box-shadow: 0 2px 6px rgb(0 0 0 / 0.3);
   transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-.switch:checked {
+input.switch:checked {
   background: var(--good, #3ddc84);
 }
-.switch:checked::after {
+input.switch:checked::after {
   transform: translateX(20px);
 }
 

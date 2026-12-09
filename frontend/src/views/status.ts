@@ -73,8 +73,12 @@ function alertsOf(lines: LineStatus[]): AlertOut[] {
   return [...seen.values()];
 }
 
-/** Lines with trouble: a wide row with the first alert's headline so you can skim. */
-function lineRow(lines: LineStatus[], onOpen: Open): HTMLElement {
+/**
+ * Lines with trouble: a wide row with the first alert's headline so you can skim. Under the
+ * "Planned work" heading the row doesn't repeat "Planned work" on screen (`underHeading`),
+ * but screen readers still hear it as part of the button's name.
+ */
+function lineRow(lines: LineStatus[], onOpen: Open, underHeading = false): HTMLElement {
   const [lead] = lines as [LineStatus, ...LineStatus[]];
   const alerts = alertsOf(lines);
   const first = alerts.find((a) => a.active_now) ?? alerts[0];
@@ -99,7 +103,7 @@ function lineRow(lines: LineStatus[], onOpen: Open): HTMLElement {
       { class: "line-row-text" },
       h(
         "span",
-        { class: "line-status" },
+        { class: underHeading && !isLirr(lead.route) ? "line-status sr-only" : "line-status" },
         isLirr(lead.route) ? `${lines.map((l) => routeName(l.route)).join(", ")} · ${lead.status}` : lead.status,
       ),
       first ? h("span", { class: "line-row-head" }, ...richText(first.header)) : null,
@@ -502,7 +506,7 @@ export async function renderStatus(root: HTMLElement, signal: AbortSignal): Prom
       const rows = h(
         "div",
         { class: "line-rows" },
-        (folded ? groups.slice(0, PLANNED_SHOWN) : groups).map((g) => lineRow(g, toggle)),
+        (folded ? groups.slice(0, PLANNED_SHOWN) : groups).map((g) => lineRow(g, toggle, true)),
       );
       const rest = groups.slice(PLANNED_SHOWN);
       return section(
@@ -523,7 +527,10 @@ export async function renderStatus(root: HTMLElement, signal: AbortSignal): Prom
               h(
                 "span",
                 { class: "status-more-bullets", "aria-hidden": "true" },
-                rest.flat().slice(0, 8).map((l) => bullet(l.route, "sm")),
+                rest
+                  .flat()
+                  .slice(0, 8)
+                  .map((l) => bullet(l.route, "sm")),
               ),
               `${rest.flat().length} more with planned work`,
             )
