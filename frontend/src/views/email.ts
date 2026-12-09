@@ -2,6 +2,7 @@
 // Safari), or as well as them. The server confirms the address by a link before sending
 // anything else; every alert has a link to stop them.
 import { type EmailState, api, hasDevice } from "../api";
+import { icon } from "../icons";
 import { clear, h, toast } from "../dom";
 
 /**
@@ -29,18 +30,13 @@ export async function handleEmailLink(): Promise<void> {
 
 /** The Settings card. Hidden when the server has no email set up. */
 export function emailCard(signal: AbortSignal): HTMLElement {
-  const box = h("section", {
-    class: "card settings-card email-card",
-    style: `--icon: "✉️"`,
-    hidden: true,
-    "aria-label": "Email alerts",
-  });
+  const box = h("section", { class: "card settings-card email-card", hidden: true, "aria-label": "Email alerts" });
   let state: EmailState | null = null;
 
   const draw = () => {
     if (signal.aborted) return;
     clear(box);
-    box.append(h("h2", {}, "Email alerts"));
+    box.append(h("h2", {}, icon("mail", 18), "Email alerts"));
     if (state?.confirmed) {
       box.append(
         h("p", { "data-testid": "email-status" }, "Alerts also go to ", h("strong", {}, state.address), "."),

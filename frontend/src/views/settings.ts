@@ -1,4 +1,5 @@
 import { clearPlaces } from "../saved-places";
+import { icon } from "../icons";
 import { api, hasDevice } from "../api";
 import { clear, h, toast } from "../dom";
 import { type Theme, getTheme, setTheme } from "../theme";
@@ -14,8 +15,8 @@ const PUSH_TEXT: Record<PushStatus, string> = {
 };
 
 export async function renderSettings(root: HTMLElement, signal: AbortSignal): Promise<void> {
-  const pushBox = h("section", { class: "card settings-card", style: `--icon: "🔔"` });
-  const historyBox = h("section", { class: "card settings-card", style: `--icon: "🕘"` });
+  const pushBox = h("section", { class: "card settings-card" });
+  const historyBox = h("section", { class: "card settings-card" });
   const statsLine = h("p", { class: "muted small" });
 
   const drawPush = async (status?: PushStatus) => {
@@ -27,7 +28,10 @@ export async function renderSettings(root: HTMLElement, signal: AbortSignal): Pr
     }
     if (signal.aborted) return;
     clear(pushBox);
-    pushBox.append(h("h2", {}, "Notifications"), h("p", { "data-testid": "push-status" }, PUSH_TEXT[state]));
+    pushBox.append(
+      h("h2", {}, icon("bell", 18), "Notifications"),
+      h("p", { "data-testid": "push-status" }, PUSH_TEXT[state]),
+    );
     const help = pushHelp(state);
     const steps = help.steps.length
       ? h(
@@ -40,7 +44,12 @@ export async function renderSettings(root: HTMLElement, signal: AbortSignal): Pr
       pushBox.append(
         h("details", { class: "push-help" }, h("summary", {}, "Test didn't show up?"), h("p", {}, help.why), steps),
       );
-    } else if (state !== "off" && !isNativeApp() && !(state === "unsupported" && isIosBrowserTab())) {
+    } else if (
+      state !== "off" &&
+      state !== "server-off" &&
+      !isNativeApp() &&
+      !(state === "unsupported" && isIosBrowserTab())
+    ) {
       pushBox.append(h("div", { class: "push-help", "data-testid": "push-help" }, h("p", {}, help.why), steps));
     }
     if (isNativeApp() || isIosBrowserTab()) pushBox.append(homeScreenGuide(isNativeApp()));
@@ -105,7 +114,7 @@ export async function renderSettings(root: HTMLElement, signal: AbortSignal): Pr
 
   const drawHistory = async () => {
     clear(historyBox);
-    historyBox.append(h("h2", {}, "Recent alerts"));
+    historyBox.append(h("h2", {}, icon("clock", 18), "Recent alerts"));
     if (!hasDevice()) {
       historyBox.append(h("p", { class: "muted" }, "Nothing yet."));
       return;
@@ -142,8 +151,8 @@ export async function renderSettings(root: HTMLElement, signal: AbortSignal): Pr
     historyBox,
     h(
       "section",
-      { class: "card settings-card", style: `--icon: "🔒"` },
-      h("h2", {}, "Privacy"),
+      { class: "card settings-card" },
+      h("h2", {}, icon("lock", 18), "Privacy"),
       h(
         "p",
         {},
@@ -193,8 +202,8 @@ export async function renderSettings(root: HTMLElement, signal: AbortSignal): Pr
     ),
     h(
       "section",
-      { class: "card settings-card", style: `--icon: "🚇"` },
-      h("h2", {}, "About"),
+      { class: "card settings-card" },
+      h("h2", {}, icon("train", 18), "About"),
       h(
         "p",
         {},
@@ -250,8 +259,8 @@ function appearance(): HTMLElement {
   draw();
   return h(
     "section",
-    { class: "card settings-card", style: `--icon: "🎨"` },
-    h("h2", {}, "Appearance"),
+    { class: "card settings-card" },
+    h("h2", {}, icon("palette", 18), "Appearance"),
     h("p", { class: "muted" }, "Automatic follows your phone's light or dark setting."),
     row,
   );
