@@ -250,6 +250,8 @@ A round of fixes from using the app day to day, on a school Mac and from Hicksvi
 
 **Small things from a second look.** The status card's "Live" badge was squeezed to 16 px because it reused the class name of the plan page's 8 px live dot; CSS class names are global, so the badge got its own. A long planned-work list now shows three lines and folds the rest into one row of bullets. Plan a trip remembers your last three whole trips (both ends, the lines the fastest way took and how long it was) on the phone, next to the saved places, so a daily trip is one tap; a trip from "my location" is kept as just that, never the position.
 
+**Details up close** (`frontend/src/entrances.ts`, `addEntrances` in `routemap.ts`). From zoom 15.5, every subway entrance is a dot on the map: green like the lamps on real entrances, blue for an elevator or ramp, and from zoom 17 a word when it isn't plain stairs ("Elevator", "Exit only"). It's the same MTA open-data file the server uses to pick your entrance (about 2,100 entrances, 80 KB), loaded the first time the map is zoomed in that far, so a map seen from far away doesn't pay for it. Right up close, 3D buildings now settle back down (full height until zoom 16.2, a low block by 17.6): at street level a full-height tower filled the whole screen and hid the very corners and entrances you had zoomed in to see.
+
 ## 20. What I'd do next
 
 - Alembic migrations instead of `create_all`.

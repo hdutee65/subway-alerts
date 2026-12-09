@@ -17,6 +17,7 @@ import { h } from "../dom";
 import { icon } from "../icons";
 import { haptic } from "../native";
 import { clockTime, directionLabel, severityClass } from "../format";
+import { loadEntrances } from "../entrances";
 import { localPlanner } from "../offline/data";
 import { distanceM } from "../offline/planner";
 
@@ -1110,6 +1111,67 @@ export function paintBase(m: MapInstance, dark: boolean): void {
   }
 }
 
+/** Close up, where it matters which corner to cross to, every subway entrance: a green dot
+ * (green like the lamps on the real ones), blue for an elevator or ramp, and from closer
+ * still a word when it isn't plain stairs ("Elevator", "Exit only"). The data loads the
+ * first time the map is zoomed in that far. */
+export const ENTRANCE_ZOOM = 15.5;
+function addEntrances(m: MapInstance, dark: boolean): void {
+  const load = () => {
+    if (m.getZoom() < ENTRANCE_ZOOM - 0.5 || m.getSource("entrances")) return;
+    m.off("zoomend", load);
+    loadEntrances()
+      .then((data) => {
+        if (m.getSource("entrances") || !m.getStyle()) return;
+        m.addSource("entrances", { type: "geojson", data: data as never });
+        const halo = dark ? "#0b0f14" : "#ffffff";
+        const color: ExpressionSpecification = ["case", ["==", ["get", "stepFree"], 1], "#2f6fde", "#00933c"];
+        m.addLayer({
+          id: "entrances",
+          type: "circle",
+          source: "entrances",
+          minzoom: ENTRANCE_ZOOM,
+          paint: {
+            "circle-color": color,
+            "circle-radius": ["interpolate", ["linear"], ["zoom"], ENTRANCE_ZOOM, 3, 17, 5, 19, 7],
+            "circle-stroke-color": halo,
+            "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], ENTRANCE_ZOOM, 1, 18, 2],
+            "circle-pitch-alignment": "viewport", // a round dot even with the map tilted
+            "circle-opacity": ["interpolate", ["linear"], ["zoom"], ENTRANCE_ZOOM, 0, ENTRANCE_ZOOM + 0.4, 1],
+            "circle-stroke-opacity": ["interpolate", ["linear"], ["zoom"], ENTRANCE_ZOOM, 0, ENTRANCE_ZOOM + 0.4, 1],
+          },
+        });
+        m.addLayer({
+          id: "entrance-labels",
+          type: "symbol",
+          source: "entrances",
+          minzoom: 17,
+          filter: ["!=", ["get", "label"], ""],
+          layout: {
+            "text-field": ["get", "label"],
+            "text-font": ["Noto Sans Bold"],
+            "text-size": ["interpolate", ["linear"], ["zoom"], 17, 11.5, 19, 13.5],
+            "text-anchor": "left",
+            "text-offset": [0.8, 0],
+            "text-pitch-alignment": "viewport",
+            "text-optional": true,
+          },
+          paint: {
+            "text-color": dark ? ["case", ["==", ["get", "stepFree"], 1], "#8fb4ff", "#6fd394"] : color,
+            "text-halo-color": halo,
+            "text-halo-width": 1.6,
+          },
+        });
+      })
+      .catch(() => {
+        // No entrances is fine; the map still works. Try again on the next zoom.
+        m.on("zoomend", load);
+      });
+  };
+  m.on("zoomend", load);
+  load();
+}
+
 function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere): PlaceControls {
   paintBase(m, dark);
   // Labels stay on top of everything we add, and buildings cover the streets behind them:
@@ -1204,6 +1266,9 @@ function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere
         minzoom: 13,
         paint: {
           "fill-extrusion-color": buildingColor(dark, photoMapOn()),
+          // Rising as you zoom in, then settling low again right up close: at street level a
+          // full-height tower fills the screen and hides the corners, entrances and names you
+          // zoomed in to read.
           "fill-extrusion-height": [
             "interpolate",
             ["linear"],
@@ -1212,8 +1277,20 @@ function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere
             0,
             15.5,
             ["coalesce", ["get", "render_height"], 10],
+            16.2,
+            ["coalesce", ["get", "render_height"], 10],
+            17.6,
+            ["min", 12, ["*", 0.12, ["coalesce", ["get", "render_height"], 10]]],
           ],
-          "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
+          "fill-extrusion-base": [
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            16.2,
+            ["coalesce", ["get", "render_min_height"], 0],
+            17.6,
+            0,
+          ],
           "fill-extrusion-opacity": photoMapOn() ? 0.9 : 0.96, // solid enough that streets behind don't bleed through
           "fill-extrusion-vertical-gradient": true,
         },
@@ -1221,6 +1298,7 @@ function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere
       firstLabel,
     );
   }
+  addEntrances(m, dark);
   // Rail lines step back a little: the trip and the subway lines are the stars.
   for (const layer of m.getStyle().layers) {
     if (layer.type !== "line" || !/^railway/.test(layer.id)) continue;
