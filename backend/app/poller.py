@@ -6,6 +6,7 @@ One poll:
 3. Download the alerts feed, plus trip feeds for just the routes those commutes use.
 4. Match alerts and long waits against each commute (pure logic in matching.py).
 5. For each new match, record it (the unique key makes this idempotent), then push it.
+6. Note the time in the poller_state table (what /health reports) and log one JSON line.
 
 Because step 5 records before sending, running the poll twice - or from two processes at
 once - never sends a duplicate. The trade-off is "at most once": if a push fails we do not
@@ -16,16 +17,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time as clock
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, time, timedelta
 
 from sqlalchemy import delete, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.email import Mailer, alert_message
 from app.matching import CommuteSpec, Leg, Match, Window, leg_segments, match_alerts, match_gaps, watch_window
-from app.models import Commute, Notification, PushSubscription
+from app.models import Commute, Notification, PollerState, PushSubscription
 from app.mta.alerts import Alert
 from app.mta.client import MtaClient
 from app.mta.static import SegmentError, StaticData
@@ -43,6 +45,8 @@ class PollResult:
     matches: int = 0
     sent: int = 0
     errors: list[str] = field(default_factory=list)
+    unavailable_routes: list[str] = field(default_factory=list)  # routes whose trip feed failed
+    duration_ms: int = 0
 
 
 def to_spec(c: Commute) -> CommuteSpec:
@@ -131,8 +135,9 @@ def process(
                 continue  # nowhere to send it; matching again once they turn on notifications or email
             try:
                 segments = leg_segments(spec, static)
-            except SegmentError as exc:
-                result.errors.append(f"commute {commute.id}: {exc}")
+            except SegmentError:
+                # Not the message itself: it names the rider's stations, and errors are logged.
+                result.errors.append(f"commute {commute.id}: its legs no longer match the subway map")
                 continue
             matches = match_alerts(spec, segments, alerts, window) + match_gaps(
                 spec, segments, by_stop, static, window, now, trips.unavailable
@@ -145,6 +150,51 @@ def process(
                     result.sent += 1
         session.execute(delete(Notification).where(Notification.created_at < now - KEEP_NOTIFICATIONS))
         session.commit()
+
+
+def as_utc(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=UTC)  # SQLite drops the time zone
+
+
+def mark_polled(sessions: sessionmaker[Session], at: datetime) -> None:
+    """Upsert the single poller_state row. Two first-ever polls racing to insert it is fine:
+    the loser gets IntegrityError and updates the row the winner made."""
+    with sessions() as session:
+        for _ in range(2):
+            state = session.get(PollerState, 1)
+            if state is None:
+                session.add(PollerState(id=1, last_poll_at=at))
+            elif as_utc(state.last_poll_at) < at:  # never move it backwards
+                state.last_poll_at = at
+            try:
+                session.commit()
+                return
+            except IntegrityError:
+                session.rollback()
+
+
+def last_poll_at(session: Session) -> datetime | None:
+    """When the last poll finished, from any process. A primary-key lookup, cheap enough for /health."""
+    value = session.scalar(select(PollerState.last_poll_at).where(PollerState.id == 1))
+    return as_utc(value) if value else None
+
+
+def log_poll(result: PollResult) -> None:
+    """One structured line per poll. Counts and route names only: no push endpoints, no
+    device tokens, no stations or locations of any rider."""
+    log.log(
+        logging.WARNING if result.errors else logging.INFO,
+        "poll finished",
+        extra={
+            "event": "poll",
+            "duration_ms": result.duration_ms,
+            "active_commutes": result.active_commutes,
+            "alerts_matched": result.matches,
+            "pushes_sent": result.sent,
+            "failed_routes": result.unavailable_routes,
+            "errors": result.errors,
+        },
+    )
 
 
 class Poller:
@@ -166,6 +216,7 @@ class Poller:
 
     async def run_once(self, now: datetime | None = None) -> PollResult:
         async with self._lock:  # never two polls at once in this process
+            started = clock.perf_counter()
             now = now or datetime.now(UTC)
             result = PollResult(at=now.isoformat())
             with self.sessions() as session:
@@ -180,13 +231,19 @@ class Poller:
                 routes = {leg.route for _, spec, _ in active for leg in spec.legs}
                 trips = await self.client.trips(routes)  # failed feeds are listed in trips.unavailable
                 if trips.unavailable:
+                    result.unavailable_routes = sorted(trips.unavailable)
                     result.errors.append(f"trip feeds unavailable for {sorted(trips.unavailable)}")
                 await asyncio.to_thread(
                     process, self.sessions, self.static, self.pusher, now, alerts, trips, result, self.mailer
                 )
+            result.duration_ms = round((clock.perf_counter() - started) * 1000)
             self.last = result
-            if result.sent or result.errors:
-                log.info("poll: %s", result)
+            try:
+                # Wall-clock time, not `now`: this records when the poll really finished.
+                await asyncio.to_thread(mark_polled, self.sessions, datetime.now(UTC))
+            except SQLAlchemyError:
+                log.exception("could not record the poll time")
+            log_poll(result)
             return result
 
     async def loop(self, every_seconds: int) -> None:

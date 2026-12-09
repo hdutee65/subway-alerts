@@ -37,4 +37,10 @@ class Settings:
     email_from: str = field(default_factory=lambda: os.getenv("EMAIL_FROM", ""))
     # Where the app lives, for the links in emails.
     app_url: str = field(default_factory=lambda: os.getenv("APP_URL", "https://hdutee65.github.io/subway-alerts/"))
+    # "json" (one JSON object per line, for log search on the host) or "text" (easier to read locally).
+    log_format: str = field(default_factory=lambda: os.getenv("LOG_FORMAT", "json").strip().lower())
     max_commutes_per_device: int = 10
+
+    def __post_init__(self) -> None:
+        if self.log_format not in ("json", "text"):
+            raise ValueError(f"LOG_FORMAT must be json or text, not {self.log_format!r}")
