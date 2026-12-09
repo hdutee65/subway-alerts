@@ -15,6 +15,7 @@ import { type LineStatus, type LiveTrain, type NearbyBus, type PlanOption, type 
 import { bullet, routeColor, routeName } from "../bullets";
 import { h } from "../dom";
 import { icon } from "../icons";
+import { haptic } from "../native";
 import { clockTime, directionLabel, severityClass } from "../format";
 import { localPlanner } from "../offline/data";
 import { distanceM } from "../offline/planner";
@@ -166,7 +167,11 @@ export function routeGeometry(option: PlanOption, origin: TripEnd, destination: 
         color,
         route: step.route ?? "",
         to: step.stops[step.stops.length - 1]?.name ?? "",
+        from: step.stops[0]?.name ?? "",
         toward: step.toward ?? "",
+        minutes: step.minutes,
+        stopCount: step.stops.length - 1,
+        mode: step.mode ?? "subway",
       },
       geometry: { type: "LineString", coordinates: coords },
     });
@@ -607,9 +612,9 @@ export function pathSampler(
 
 // High enough that the camera clears Midtown's towers (it sits several hundred meters back
 // from the puck), close enough on foot to read the street names.
-const WALK_ZOOM = 16.1;
-const RIDE_ZOOM = 14.9;
-const FLY_PITCH = 56;
+const WALK_ZOOM = 17.6; // street level: you can see the sidewalks
+const RIDE_ZOOM = 16.4; // close over the line, the blocks going by
+const FLY_PITCH = 64; // low over the rooftops
 const WALK_ICON =
   '<circle cx="13" cy="4" r="2"/><path d="M9.5 21l2-6 2.5 2.5V21M8 12l1.5-4.5 3.5-1 2.5 3 3 1.5M10.5 8.5L8 12l-2 1"/>';
 const PIN_ICON =
@@ -1326,6 +1331,8 @@ function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere
     // A live train has its own card (see openExploreMap); don't drop a pin under it.
     if (m.getLayer("trains") && m.queryRenderedFeatures(e.point, { layers: ["trains"] }).length) return;
     if (m.getLayer("buses-near-hit") && m.queryRenderedFeatures(e.point, { layers: ["buses-near-hit"] }).length) return;
+    // The trip's own line has its own card too (see openRouteMap).
+    if (m.getLayer("trip-hit") && m.queryRenderedFeatures(e.point, { layers: ["trip-hit"] }).length) return;
     const hit = m.queryRenderedFeatures(e.point, { layers: layers.filter((id) => m.getLayer(id)) })[0];
     pin?.remove();
     if (hit && hit.geometry.type === "Point") {
@@ -1394,6 +1401,7 @@ export async function openRouteMap(
   let overview = () => undefined as void;
   let flyThrough: (btn: HTMLButtonElement) => void = () => undefined;
   let resetFly: () => void = () => undefined;
+  let clearPick: () => void = () => undefined; // closes a tapped leg's card
   let resample: () => void = () => undefined;
   // Ask for the street paths of the walks right away, while the map loads.
   const streets = streetWalks(path, (a, b) => api.walk(a, b));
@@ -1519,11 +1527,12 @@ export async function openRouteMap(
       if (!m.getLayer("trip-ride-glow")) return;
       m.setPaintProperty("trip-ride-glow", "line-opacity", on ? 0.25 : dark ? 0.75 : 0.35);
       m.setPaintProperty("trip-ride-flow", "line-opacity", on ? 0 : 0.7);
-      // Buildings turn to frosted glass while flying, so the route and the puck are never
-      // hidden behind a tower; they firm up again when it lands.
+      // Flying low, the clean drawn city: crisp streets and 3D buildings (the free aerial
+      // photos are blurry this close). Buildings go a little see-through, so a tower never
+      // hides the route.
       if (m.getLayer("building-3d")) {
         m.setPaintProperty("building-3d", "fill-extrusion-opacity-transition", { duration: 600, delay: 0 });
-        m.setPaintProperty("building-3d", "fill-extrusion-opacity", on ? 0.45 : photoMapOn() ? 0.8 : 0.96);
+        m.setPaintProperty("building-3d", "fill-extrusion-opacity", on ? 0.82 : photoMapOn() ? 0.8 : 0.96);
       }
       if (!on) tailSource()?.setData({ type: "FeatureCollection", features: [] });
     };
@@ -1540,6 +1549,7 @@ export async function openRouteMap(
         return;
       }
       if (progress >= 1) progress = 0;
+      clearPick();
       const from = progress;
       btn.textContent = "❚❚ Pause";
       const kms = path.features.reduce((n, x) => {
@@ -1548,7 +1558,8 @@ export async function openRouteMap(
           n + c.slice(1).reduce((s, q, i) => s + Math.hypot(q[0] - (c[i]?.[0] ?? 0), q[1] - (c[i]?.[1] ?? 0)) * 100, 0)
         );
       }, 0);
-      const duration = Math.max(9000, Math.min(22000, kms * 1400));
+      // Up close, slower: about the same speed over the ground at any trip length.
+      const duration = Math.max(12000, Math.min(40000, kms * 2600));
       const ease = (k: number) => (k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2);
       const first = sample(ease(from));
       // Face down the line: from here toward a point a little way ahead.
@@ -1667,7 +1678,11 @@ export async function openRouteMap(
         source: "trip-lines",
         filter: ["==", ["get", "kind"], "walk"],
         layout: round,
-        paint: { "line-color": dark ? "#dbe4ee" : "#3d4650", "line-width": 4.5, "line-dasharray": [0.01, 2] },
+        paint: {
+          "line-color": dark ? "#dbe4ee" : "#3d4650",
+          "line-width": ["interpolate", ["exponential", 1.4], ["zoom"], 11, 3.5, 14, 4.5, 17, 8],
+          "line-dasharray": [0.01, 2],
+        },
       });
       // Each line glows in its own color: a wide blurred band under a crisp core.
       m.addLayer({
@@ -1689,7 +1704,10 @@ export async function openRouteMap(
         source: "trip-lines",
         filter: ride,
         layout: round,
-        paint: { "line-color": dark ? "#0b0f14" : "#ffffff", "line-width": 10 },
+        paint: {
+          "line-color": dark ? "#0b0f14" : "#ffffff",
+          "line-width": ["interpolate", ["exponential", 1.4], ["zoom"], 11, 7, 14, 11, 17, 20],
+        },
       });
       m.addLayer({
         id: "trip-ride",
@@ -1697,7 +1715,10 @@ export async function openRouteMap(
         source: "trip-lines",
         filter: ride,
         layout: round,
-        paint: { "line-color": ["get", "color"], "line-width": 6.5 },
+        paint: {
+          "line-color": ["get", "color"],
+          "line-width": ["interpolate", ["exponential", 1.4], ["zoom"], 11, 4, 14, 7, 17, 14],
+        },
       });
       m.addLayer({
         id: "trip-ride-flow",
@@ -1789,6 +1810,74 @@ export async function openRouteMap(
           "text-halo-width": 2,
         },
       });
+
+      // Tap the route: that leg lights up, the rest steps back, and a card says what it is.
+      // A wide invisible line on top makes it easy to hit with a thumb.
+      m.addLayer({
+        id: "trip-hit",
+        type: "line",
+        source: "trip-lines",
+        layout: round,
+        paint: { "line-color": "#000000", "line-width": 32, "line-opacity": 0 },
+      });
+      let legPop: InstanceType<MapLib["Popup"]> | null = null;
+      const unpick = () => {
+        const open = legPop;
+        legPop = null; // before remove(): its "close" event calls back here
+        open?.remove();
+        for (const id of ["trip-ride", "trip-ride-casing", "trip-walk"]) m.setPaintProperty(id, "line-opacity", 1);
+      };
+      clearPick = unpick;
+      m.on("click", "trip-hit", (e) => {
+        if (flying) return;
+        const f = e.features?.[0];
+        if (!f) return;
+        const p = f.properties as Record<string, string | number | undefined>;
+        const ride = p.kind === "ride";
+        unpick();
+        haptic();
+        // This leg at full strength, the others faded.
+        const same: FilterSpecification = ride
+          ? ["all", ["==", ["get", "route"], String(p.route)], ["==", ["get", "from"], String(p.from)]]
+          : ["==", ["get", "to"], String(p.to ?? "")];
+        const fade = ["case", same, 1, 0.3] as unknown as ExpressionSpecification;
+        for (const id of ["trip-ride", "trip-ride-casing", "trip-walk"]) m.setPaintProperty(id, "line-opacity", fade);
+        const stops = Number(p.stopCount ?? 0);
+        const mins = Number(p.minutes ?? 0);
+        const what = p.mode === "bus" ? "bus" : p.mode === "lirr" ? "train" : "train";
+        const card = ride
+          ? h(
+              "div",
+              { class: "leg-pop" },
+              h(
+                "div",
+                { class: "leg-pop-head" },
+                bullet(String(p.route ?? ""), "sm"),
+                h("strong", {}, `${String(p.from)} → ${String(p.to)}`),
+              ),
+              h(
+                "span",
+                {},
+                [
+                  `${stops} stop${stops === 1 ? "" : "s"} on the ${what}`,
+                  mins ? `${mins} min` : "",
+                  p.toward ? `toward ${String(p.toward)}` : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · "),
+              ),
+            )
+          : h("div", { class: "leg-pop" }, h("strong", {}, p.to ? `Walk to ${String(p.to)}` : "Walk"));
+        legPop = new maplibre.Popup({ closeButton: false, offset: 14, className: "place-pop", maxWidth: "280px" })
+          .setLngLat(e.lngLat)
+          .setDOMContent(card)
+          .addTo(m);
+        legPop.on("close", () => {
+          if (legPop) unpick();
+        });
+      });
+      m.on("mouseenter", "trip-hit", () => (m.getCanvas().style.cursor = "pointer"));
+      m.on("mouseleave", "trip-hit", () => (m.getCanvas().style.cursor = ""));
 
       // You (a pulsing dot) and where you're going (a pin).
       for (const f of geo.stops.features) {

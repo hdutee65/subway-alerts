@@ -6549,3 +6549,22 @@ body.go-open .plan-hero .hero-canvas {
 .go-actions .walk-there::after {
   content: none;
 }
+
+/* Tapped a leg of the trip on the map: what it is, in a small card. */
+.leg-pop {
+  display: grid;
+  gap: 4px;
+  font-size: 0.85rem;
+}
+.leg-pop-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.leg-pop-head strong {
+  font-size: 0.95rem;
+  line-height: 1.2;
+}
+.leg-pop > span {
+  opacity: 0.75;
+}

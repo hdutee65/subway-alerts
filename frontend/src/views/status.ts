@@ -205,6 +205,8 @@ const WALK_M = 1000; // stations this close count as "near you"
 const SUBWAY_FAR_M = 2500; // with none that close: the closest subway, if it's still this close
 const LIRR_FAR_M = 12000; // ...and the closest LIRR station, which people drive or get dropped at
 const NEARBY_MS = 5 * 60_000; // you don't walk far while the tab is open
+const PICKED_MS = 30 * 60_000;
+const APP_START = Date.now(); // this launch: anything saved before it is from another visit
 const NEAR_KEY = "subway-alerts:near"; // the lines near you last time (not where you were)
 const STATUS_KEY = "subway-alerts:status"; // the last answer, shown at once on the next visit
 
@@ -648,8 +650,23 @@ export async function renderStatus(root: HTMLElement, signal: AbortSignal): Prom
   };
 
   draw(); // at once: last time's status and lines, or a spinner on the very first visit
-  const stale = !nearbyCache || (!nearbyCache.picked && Date.now() - nearbyCache.at > NEARBY_MS);
+  // Your location, by itself: on every launch, and every few minutes after. A place you
+  // typed holds for this visit (or half an hour), then your location takes over again,
+  // unless location is off for the app (then the typed place is all we have).
+  const age = nearbyCache ? Date.now() - nearbyCache.at : Infinity;
+  const fromBefore = !!nearbyCache && nearbyCache.at < APP_START;
+  const stale = nearbyCache?.picked
+    ? (fromBefore || age > PICKED_MS) && !(await locationBlocked())
+    : fromBefore || age > NEARBY_MS;
   if (!showAll && stale) void findMe(); // in the background: the status doesn't wait for GPS
+  // Back to the app after a while (iPhone apps stay open in the background): look again.
+  const onBack = () => {
+    if (document.visibilityState !== "visible" || showAll || finding) return;
+    const old = !nearbyCache || Date.now() - nearbyCache.at > (nearbyCache.picked ? PICKED_MS : NEARBY_MS);
+    if (old) void findMe();
+  };
+  document.addEventListener("visibilitychange", onBack);
+  signal.addEventListener("abort", () => document.removeEventListener("visibilitychange", onBack));
   if (nearbyCache?.lirr.length) setRoutes((await localPlanner().catch(() => null))?.data.routes ?? {});
   await fetchStatus();
 }
