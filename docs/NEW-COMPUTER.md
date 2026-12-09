@@ -46,10 +46,9 @@ Then follow **Run it locally** in the README (API in one terminal, `npm run dev`
 ## 5. Pick up where you left off with Claude
 
 Claude's memory of past chats stays on the computer they happened on. What carries over is
-the repo itself: the code, this guide and the README. A `CLAUDE.md` file at the top of the repo
-(project rules and commands) would be read by Claude Code in every new session on any
-computer; ask Claude to create one if the repo doesn't have it yet. To start, open the folder
-in Claude Code and say what you want to work on.
+`CLAUDE.md` at the top of the repo: the project's rules and commands, which Claude Code reads
+by itself in every new session on any computer. To start, open the folder in Claude Code and
+say what you want to work on.
 
 ## Keeping two computers in step
 
