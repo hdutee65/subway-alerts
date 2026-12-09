@@ -14,9 +14,10 @@ import { compassHeading, openStreetView, streetViewReady } from "../streetview";
 import { type LineStatus, type LiveTrain, type NearbyBus, type PlanOption, type TripEnd, api } from "../api";
 import { bullet, routeColor, routeName } from "../bullets";
 import { h } from "../dom";
-import { icon } from "../icons";
+import { type IconName, icon } from "../icons";
 import { haptic } from "../native";
 import { clockTime, directionLabel, severityClass } from "../format";
+import { loadEntrances } from "../entrances";
 import { localPlanner } from "../offline/data";
 import { distanceM } from "../offline/planner";
 
@@ -93,8 +94,8 @@ function addNetwork(m: MapInstance, data: NetworkData, dark: boolean, before?: s
       layout: { "line-join": "round", "line-cap": "round" },
       paint: {
         "line-color": dark ? "#0b0f14" : "#ffffff",
-        "line-width": ["interpolate", ["linear"], ["zoom"], 10, 3, 13, 5, 16, 8],
-        "line-opacity": ["interpolate", ["linear"], ["zoom"], 10, 0.9, 16, 0.5],
+        "line-width": ["interpolate", ["linear"], ["zoom"], 10, 4.5, 12, 6, 14, 8, 16, 10],
+        "line-opacity": ["interpolate", ["linear"], ["zoom"], 10, 0.95, 16, 0.6],
       },
     },
     before,
@@ -107,12 +108,68 @@ function addNetwork(m: MapInstance, data: NetworkData, dark: boolean, before?: s
       layout: { "line-join": "round", "line-cap": "round" },
       paint: {
         "line-color": ["get", "color"],
-        "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1.6, 13, 3, 16, 4.5],
+        // Bold enough to read as a transit map, like the lines on a station's wall map.
+        "line-width": ["interpolate", ["linear"], ["zoom"], 10, 2.4, 12, 3.4, 14, 4.6, 16, 6],
         "line-opacity": ["interpolate", ["linear"], ["zoom"], 10, 0.95, 15, 0.8, 17, 0.55],
       },
     },
     before,
   );
+}
+
+/** Close up, where it matters which corner to cross to, every subway entrance: a green dot
+ * (green like the lamps on the real ones), blue for an elevator or ramp, and from closer
+ * still a word when it isn't plain stairs ("Elevator", "Exit only"). The data loads the
+ * first time the map is zoomed in that far. */
+const ENTRANCE_ZOOM = 15.5;
+function addEntrances(m: MapInstance, dark: boolean): void {
+  const load = () => {
+    if (m.getZoom() < ENTRANCE_ZOOM - 0.5 || m.getSource("entrances")) return;
+    m.off("zoomend", load);
+    loadEntrances()
+      .then((data) => {
+        if (m.getSource("entrances") || !m.getStyle()) return;
+        m.addSource("entrances", { type: "geojson", data: data as never });
+        m.addLayer({
+          id: "entrances",
+          type: "circle",
+          source: "entrances",
+          minzoom: ENTRANCE_ZOOM,
+          paint: {
+            "circle-color": ["case", ["==", ["get", "stepFree"], 1], "#2f6fde", "#00933c"],
+            "circle-radius": ["interpolate", ["linear"], ["zoom"], ENTRANCE_ZOOM, 3, 17, 5.5, 19, 8],
+            "circle-stroke-color": dark ? "#0b0f14" : "#ffffff",
+            "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], ENTRANCE_ZOOM, 1, 17, 2],
+            "circle-pitch-alignment": "map",
+            "circle-opacity": ["interpolate", ["linear"], ["zoom"], ENTRANCE_ZOOM, 0, ENTRANCE_ZOOM + 0.4, 1],
+            "circle-stroke-opacity": ["interpolate", ["linear"], ["zoom"], ENTRANCE_ZOOM, 0, ENTRANCE_ZOOM + 0.4, 1],
+          },
+        });
+        m.addLayer({
+          id: "entrance-labels",
+          type: "symbol",
+          source: "entrances",
+          minzoom: 17,
+          filter: ["!=", ["get", "label"], ""],
+          layout: {
+            "text-field": ["get", "label"],
+            "text-font": ["Noto Sans Regular"],
+            "text-size": 11,
+            "text-offset": [0, 1.1],
+            "text-anchor": "top",
+            "text-optional": true,
+          },
+          paint: {
+            "text-color": ["case", ["==", ["get", "stepFree"], 1], "#2f6fde", dark ? "#7fd39b" : "#00733a"],
+            "text-halo-color": dark ? "#0b0f14" : "#ffffff",
+            "text-halo-width": 1.4,
+          },
+        });
+      })
+      .catch(() => m.on("zoomend", load)); // try again on the next zoom
+  };
+  m.on("zoomend", load);
+  load();
 }
 
 const STYLE_LIGHT = "https://tiles.openfreemap.org/styles/positron";
@@ -798,10 +855,19 @@ interface PlaceControls {
   calm(on: boolean): void;
 }
 
+/** The icon on each filter chip on Explore. */
+const KIND_ICONS: Record<string, IconName> = {
+  Parks: "tree",
+  Sights: "star",
+  Sports: "ball",
+  Food: "food",
+  Stations: "train",
+};
+
 /** Kinds of places, for the filter chips on Explore. */
 export const PLACE_KINDS: Record<string, readonly string[]> = {
-  "🌳 Parks": ["park", "garden", "playground", "golf"],
-  "📍 Sights": [
+  Parks: ["park", "garden", "playground", "golf"],
+  Sights: [
     "attraction",
     "museum",
     "art_gallery",
@@ -813,9 +879,9 @@ export const PLACE_KINDS: Record<string, readonly string[]> = {
     "zoo",
     "aquarium",
   ],
-  "⚽ Sports": ["stadium", "sports", "pitch", "swimming_pool", "ice_rink", "golf"],
-  "🍔 Food": FOOD,
-  "🚉 Stations": ["railway", "ferry_terminal"],
+  Sports: ["stadium", "sports", "pitch", "swimming_pool", "ice_rink", "golf"],
+  Food: FOOD,
+  Stations: ["railway", "ferry_terminal"],
 };
 
 // Real photos of the ground, under the streets and labels: Esri World Imagery, free to use
@@ -888,8 +954,8 @@ function buildingColor(dark: boolean, photo: boolean): ExpressionSpecification {
       ? ["#3a2f2a", "#3d3a36", "#44474b", "#3f4a58", "#4a5c74"]
       : ["#9c7b68", "#a89f92", "#b8b6b1", "#9fb0c2", "#8fa6bf"]
     : dark
-      ? ["#26282e", "#2b2e36", "#313641", "#38404f", "#46536a"]
-      : ["#eef0f3", "#e9ebef", "#e2e6eb", "#d8dee6", "#cbd4df"];
+      ? ["#242b37", "#283143", "#2d3a50", "#35465f", "#425878"]
+      : ["#f7f8fa", "#f2f4f7", "#eaeef3", "#e0e6ee", "#d3dce8"];
   return [
     "interpolate",
     ["linear"],
@@ -1096,6 +1162,13 @@ export function paintBase(m: MapInstance, dark: boolean): void {
   // Names: dark ink with a clean halo; neighborhoods and towns softer than cities.
   for (const l of m.getStyle().layers) {
     if (l.type !== "symbol") continue;
+    // Highway shields and route codes ("I 278", "HH;NY 9A") are for drivers, and seaplane
+    // bases and heliports aren't where anyone takes the subway: here they're just clutter
+    // between the stations and the street names.
+    if (/shield|highway_name_motorway|road_ref|airport|aerodrome/.test(l.id)) {
+      lay(l.id, "visibility", "none");
+      continue;
+    }
     const water = /water/.test(l.id);
     const place = /^(label_|place_)/.test(l.id);
     const minorPlace = /(other|village|suburb)/.test(l.id);
@@ -1184,12 +1257,14 @@ function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere
     "fog-ground-blend": 0.35,
     "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 10, 1, 16, 0.4],
   });
-  // Late-afternoon sun from the southwest: warm on the lit walls, so the city has depth.
+  // Sun low in the southwest, so roofs are brightest, sunny walls a shade darker and shady
+  // walls darker again: that difference is what makes blocks read as buildings instead of
+  // cardboard. At night a cool moonlight, so dark buildings stay blue-grey, not brown.
   m.setLight({
     anchor: "map",
-    position: [1.4, 215, 40],
-    color: dark ? "#ffe2bf" : "#ffffff",
-    intensity: dark ? 0.45 : 0.3, // soft: walls a shade darker than roofs, not black
+    position: [1.3, 210, 35],
+    color: dark ? "#cfdcff" : "#ffffff",
+    intensity: dark ? 0.4 : 0.3, // any stronger and the shady walls go nearly black
   });
 
   // 3D buildings, rising as you zoom in. Taller ones catch more light.
@@ -1221,6 +1296,7 @@ function dressMap(m: MapInstance, maplibre: MapLib, dark: boolean, onGo?: GoHere
       firstLabel,
     );
   }
+  addEntrances(m, dark);
   // Rail lines step back a little: the trip and the subway lines are the stars.
   for (const layer of m.getStyle().layers) {
     if (layer.type !== "line" || !/^railway/.test(layer.id)) continue;
@@ -1706,7 +1782,7 @@ export async function openRouteMap(
         layout: round,
         paint: {
           "line-color": dark ? "#0b0f14" : "#ffffff",
-          "line-width": ["interpolate", ["exponential", 1.4], ["zoom"], 11, 7, 14, 11, 17, 20],
+          "line-width": ["interpolate", ["exponential", 1.4], ["zoom"], 11, 9, 14, 13, 17, 20],
         },
       });
       m.addLayer({
@@ -1717,7 +1793,7 @@ export async function openRouteMap(
         layout: round,
         paint: {
           "line-color": ["get", "color"],
-          "line-width": ["interpolate", ["exponential", 1.4], ["zoom"], 11, 4, 14, 7, 17, 14],
+          "line-width": ["interpolate", ["exponential", 1.4], ["zoom"], 11, 5.5, 14, 8, 17, 14],
         },
       });
       m.addLayer({
@@ -1726,7 +1802,7 @@ export async function openRouteMap(
         source: "trip-lines",
         filter: ride,
         layout: round,
-        paint: { "line-color": "#ffffff", "line-width": 2.5, "line-opacity": 0.7, "line-dasharray": FLOW[0] },
+        paint: { "line-color": "#ffffff", "line-width": 2, "line-opacity": 0.5, "line-dasharray": FLOW[0] },
       });
       // The fly-through's comet tail: a colored halo with a core fading to white at the puck.
       m.addSource("fly-tail", {
@@ -2141,6 +2217,7 @@ export async function openExploreMap(onGo: GoHere): Promise<void> {
     const b = h(
       "button",
       { type: "button", class: `chip glass${kinds ? "" : " chip-on"}`, "aria-pressed": String(!kinds) },
+      KIND_ICONS[label] ? icon(KIND_ICONS[label], 16) : null,
       label,
     );
     b.addEventListener("click", () => {
@@ -2156,7 +2233,7 @@ export async function openExploreMap(onGo: GoHere): Promise<void> {
   const top = h(
     "div",
     { class: "explore-top" },
-    h("div", { class: "explore-search glass" }, "🔎", search),
+    h("div", { class: "explore-search glass" }, icon("search", 18), search),
     results,
     chips,
   );
@@ -2400,8 +2477,10 @@ export function heroMap(box: HTMLElement, signal: AbortSignal, onOpen: () => voi
           if (!framed)
             m.easeTo({
               center: [p.lon, p.lat],
-              zoom: 16.6,
-              pitch: 55,
+              // Close enough to see your block, far enough to see the streets around it
+              // instead of a wall of towers.
+              zoom: 15.7,
+              pitch: 48,
               bearing: m.getBearing(),
               duration: first ? 1400 : 800,
             });
