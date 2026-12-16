@@ -321,6 +321,15 @@ class BusBoardOut(BaseModel):
     agency: str | None = None  # "MTA" or "NICE"
 
 
+class LiveBusOut(BaseModel):
+    """A bus on its way to a stop, where its own GPS says it is."""
+
+    lat: float
+    lon: float
+    minutes: int | None = None  # until it reaches the stop, when Bus Time predicts one
+    distance: str | None = None  # "2 stops away"
+
+
 class BusStopOut(BaseModel):
     code: str  # stop id in the planner ("BS308209", "NI4427")
     name: str

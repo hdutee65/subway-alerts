@@ -584,6 +584,47 @@ def test_departures_near_a_point_and_at_a_station(api: tuple[TestClient, FakePus
     assert client.get("/api/departures").status_code == 422
 
 
+def test_departures_near_a_spot_by_post_match(api: tuple[TestClient, FakePusher]) -> None:
+    client, _ = api
+    spot = {"lat": 40.7175, "lon": -73.9566}
+    near = client.post("/api/departures/near", json=spot).json()
+    assert [s["id"] for s in near["stations"]] == [
+        s["id"] for s in client.get("/api/departures", params=spot).json()["stations"]
+    ]
+    assert near["bus_stops"]
+    assert client.post("/api/departures/near", json={"lat": 51.5, "lon": -0.1}).status_code == 422
+
+
+def test_far_from_any_stop_the_closest_ones_show(api: tuple[TestClient, FakePusher]) -> None:
+    client, _ = api
+    # A New Hyde Park street with no stop within a 10-minute walk.
+    d = client.post("/api/departures/near", json={"lat": 40.7571, "lon": -73.6790}).json()
+    assert len(d["stations"]) == 1 and d["stations"][0]["walk_minutes"] > 10
+    assert d["bus_stops"] and all(s["walk_minutes"] > 5 for s in d["bus_stops"])
+
+
+def test_the_address_at_a_spot(tmp_path: Path) -> None:
+    client, _ = make_client(tmp_path)
+    # The recorded geocoder answers are for Barclays Center: there it's the address...
+    assert client.post("/api/places/at", json={"lat": 40.6826, "lon": -73.9754}).json()["name"] == "Barclays Center"
+    # ...but not for a spot miles away, which has no known address.
+    assert client.post("/api/places/at", json={"lat": 40.80, "lon": -73.95}).json() is None
+    down, _ = make_client(tmp_path, fail=True)
+    assert down.post("/api/places/at", json={"lat": 40.6826, "lon": -73.9754}).json() is None
+
+
+def test_live_buses_on_their_way_to_a_stop(tmp_path: Path) -> None:
+    client, _ = make_client(tmp_path, bus_time_key="test-bus-key")
+    near = client.post("/api/departures/near", json={"lat": 40.7175, "lon": -73.9566}).json()
+    stop = next(s["code"] for s in near["bus_stops"] if any(b["route"] == "B62" for b in s["boards"]))
+    [bus] = client.get("/api/buses/live", params={"stop": stop, "route": "B62"}).json()
+    assert (bus["lat"], bus["lon"]) == (40.7201, -73.9549) and bus["minutes"] in (2, 3)
+    assert client.get("/api/buses/live", params={"stop": stop, "route": "M1"}).json() == []
+    assert client.get("/api/buses/live", params={"stop": "NOPE", "route": "B62"}).status_code == 404
+    no_key, _ = make_client(tmp_path)
+    assert no_key.get("/api/buses/live", params={"stop": stop, "route": "B62"}).json() == []
+
+
 def test_trains_needs_a_subway_line(api: tuple[TestClient, FakePusher]) -> None:
     client, _ = api
     assert client.get("/api/trains", params={"routes": "L"}).json()["trains"] is not None

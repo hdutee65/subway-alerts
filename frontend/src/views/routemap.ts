@@ -20,6 +20,7 @@ import { clockTime, directionLabel, severityClass } from "../format";
 import { loadEntrances } from "../entrances";
 import { localPlanner } from "../offline/data";
 import { distanceM } from "../offline/planner";
+import { spotPicker } from "./spot";
 
 type Position = [number, number]; // [lon, lat], GeoJSON order
 
@@ -424,6 +425,7 @@ function showTrains(
     const from = new Map(shown.features.map((f) => [f.properties.id, f.geometry.coordinates as Position] as const));
     const start = performance.now();
     const frame = (now: number) => {
+      if (!overlay.isConnected) return; // the map was closed meanwhile
       const k = still ? 1 : Math.min(1, (now - start) / GLIDE_MS);
       const ease = 1 - (1 - k) ** 3;
       const at: Points = {
@@ -2152,11 +2154,13 @@ export async function openExploreMap(onGo: GoHere): Promise<void> {
   const canvas = h("div", { class: "route-map-canvas" });
   const status = h("p", { class: "route-map-status glass", role: "status" }, "Loading the map…");
   const closeBtn = h("button", { type: "button", class: "route-map-close glass", "aria-label": "Close map" }, "✕");
-  const hint = h(
-    "div",
-    { class: "map-card glass explore-card" },
-    h("strong", {}, "Explore"),
-    h("span", { class: "small" }, "Tap a place, or anywhere, to go there."),
+  const spot = spotPicker(
+    (place) => {
+      close();
+      onGo(place);
+    },
+    // A stop's name: show that stop on the map, with its own "Go here".
+    (stop) => controls?.showPlace({ name: stop.name, lat: stop.lat, lon: stop.lon }, "Stop"),
   );
   // Search and filters float at the top, in glass.
   let controls: PlaceControls | null = null;
@@ -2249,7 +2253,8 @@ export async function openExploreMap(onGo: GoHere): Promise<void> {
     status,
     closeBtn,
     top,
-    hint,
+    spot.pin,
+    spot.sheet,
   );
   document.body.append(overlay);
   closeBtn.focus();
@@ -2297,6 +2302,7 @@ export async function openExploreMap(onGo: GoHere): Promise<void> {
         close();
         onGo(place);
       });
+      spot.watch(m);
       // Open on the whole network, then glide down into Midtown at a gentle tilt.
       const dive = () =>
         m.flyTo({
@@ -2797,8 +2803,20 @@ export function walkStreetMap(
   return { update: moveMe };
 }
 
+/** A ride's boarding stop on the GO map. */
+export interface GoMark {
+  lat: number;
+  lon: number;
+  route: string;
+  text: string;
+}
+
 /** The live map at the top of GO: the trip, you, and what's next. */
 export interface GoMap {
+  /** Where each ride ahead starts, with its line and departure time. */
+  marks(list: GoMark[]): void;
+  /** Show the live buses coming to a stop (null: none). */
+  bus(want: { stop: string; route: string } | null): void;
   /** Where you are now. */
   me(p: { lat: number; lon: number }): void;
   /** What to show: a walk (follow you closely, the street route drawn to `target`), or a
@@ -2839,6 +2857,62 @@ export function goMap(box: HTMLElement, option: PlanOption, destination: TripEnd
   box.append(recenter);
   let goal: InstanceType<MapLib["Marker"]> | null = null;
   let lib: MapLib | null = null;
+  // Where you get on each ride, with its line and when it leaves.
+  let rideMarks: GoMark[] = [];
+  let markKey = "";
+  let markEls: InstanceType<MapLib["Marker"]>[] = [];
+  const drawMarks = () => {
+    if (!m || !lib) return;
+    for (const el of markEls) el.remove();
+    const maplibre = lib;
+    const map = m;
+    markEls = rideMarks
+      .filter(hasSpot)
+      .map((x) =>
+        new maplibre.Marker({
+          element: h("div", { class: "go-mark" }, bullet(x.route, "sm"), h("span", {}, x.text)),
+          anchor: "bottom",
+          offset: [0, -10],
+        })
+          .setLngLat([x.lon, x.lat])
+          .addTo(map),
+      );
+  };
+  // The buses on their way to your stop, where their own GPS says they are.
+  let busFor: { stop: string; route: string } | null = null;
+  let busEls: InstanceType<MapLib["Marker"]>[] = [];
+  const loadBuses = () => {
+    const want = busFor;
+    if (signal.aborted || document.visibilityState !== "visible") return;
+    if (!want) {
+      for (const el of busEls) el.remove();
+      busEls = [];
+      return;
+    }
+    api
+      .busesLive(want.stop, want.route, signal)
+      .then((buses) => {
+        if (!m || !lib || busFor !== want || signal.aborted) return;
+        const maplibre = lib;
+        const map = m;
+        for (const el of busEls) el.remove();
+        busEls = buses.map((b) =>
+          new maplibre.Marker({
+            element: h(
+              "div",
+              { class: "go-bus" },
+              bullet(want.route, "sm"),
+              b.distance ? h("small", {}, b.distance) : null,
+            ),
+          })
+            .setLngLat([b.lon, b.lat])
+            .addTo(map),
+        );
+      })
+      .catch(() => undefined); // they come back on the next try
+  };
+  const busTimer = window.setInterval(loadBuses, TRAINS_REFRESH_MS);
+  signal.addEventListener("abort", () => clearInterval(busTimer));
   // Where this walk ends, pinned with its name (like the walking guide).
   const pinGoal = () => {
     goal?.remove();
@@ -2945,7 +3019,9 @@ export function goMap(box: HTMLElement, option: PlanOption, destination: TripEnd
         touchedAt = Date.now();
         recenter.hidden = false;
       });
-    map.on("load", () => {
+    // As soon as the style is in, not once every tile is: the route and your dot come first,
+    // and the streets fill in under them.
+    map.once("style.load", () => {
       paintBase(map, dark);
       const layers = map.getStyle().layers;
       if (photoMapOn()) {
@@ -3025,6 +3101,9 @@ export function goMap(box: HTMLElement, option: PlanOption, destination: TripEnd
       camera(0);
       walkRoute();
       pinGoal();
+      followTrains(map, option, box, lessMotion());
+      drawMarks();
+      loadBuses();
     });
   })();
 
@@ -3048,6 +3127,18 @@ export function goMap(box: HTMLElement, option: PlanOption, destination: TripEnd
   signal.addEventListener("abort", () => window.removeEventListener("deviceorientation", onTurn, true));
 
   return {
+    marks(list) {
+      const key = JSON.stringify(list);
+      if (key === markKey) return;
+      markKey = key;
+      rideMarks = list;
+      drawMarks();
+    },
+    bus(want) {
+      if (want?.stop === busFor?.stop && want?.route === busFor?.route) return;
+      busFor = want;
+      loadBuses();
+    },
     me(p) {
       const first = !here;
       here = p;

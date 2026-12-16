@@ -29,6 +29,9 @@ log = logging.getLogger(__name__)
 
 GEOSEARCH_URL = "https://geosearch.planninglabs.nyc/v2/autocomplete"
 PHOTON_URL = "https://photon.komoot.io/api/"
+GEOSEARCH_AT_URL = "https://geosearch.planninglabs.nyc/v2/reverse"
+PHOTON_AT_URL = "https://photon.komoot.io/reverse"
+AT_MAX_M = 150  # an address further than this from the spot isn't its address
 # The planner's area: NYC and Long Island (same limits as /api/plan).
 BBOX = (-74.3, 40.4, -71.8, 41.2)  # west, south, east, north
 LIMIT = 6
@@ -151,3 +154,27 @@ class PlaceSearch:
             if len(self.cache) > CACHE_SIZE:
                 self.cache.popitem(last=False)
         return places
+
+    async def at(self, lat: float, lon: float) -> Place | None:
+        """The closest address to a spot picked on the map. Rounded to about 10 m first, so
+        the geocoders get no more detail than they need and small drags hit the cache."""
+        lat, lon = round(lat, 4), round(lon, 4)
+        key = f"@{lat},{lon}"
+        hit = self.cache.get(key)
+        if hit and time.monotonic() - hit[0] < CACHE_TTL_S:
+            self.cache.move_to_end(key)
+            return hit[1][0] if hit[1] else None
+        geo, photon = await asyncio.gather(
+            self._get(GEOSEARCH_AT_URL, {"point.lat": str(lat), "point.lon": str(lon), "size": "3"}),
+            self._get(PHOTON_AT_URL, {"lat": str(lat), "lon": str(lon), "limit": "3", "lang": "en"}),
+        )
+        near = sorted(
+            (distance_m(lat, lon, p.lat, p.lon), i, p)
+            for i, p in enumerate([*from_geosearch(geo), *from_photon(photon)])
+        )
+        found = [p for d, _, p in near if d <= AT_MAX_M][:1]
+        if geo or photon:  # don't cache an outage
+            self.cache[key] = (time.monotonic(), found)
+            if len(self.cache) > CACHE_SIZE:
+                self.cache.popitem(last=False)
+        return found[0] if found else None

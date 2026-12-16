@@ -6425,7 +6425,10 @@ body.go-open .plan-hero .hero-canvas {
   color: inherit;
   background: rgb(255 255 255 / 0.08);
   cursor: pointer;
-  transition: background 0.2s, color 0.2s, transform 0.15s;
+  transition:
+    background 0.2s,
+    color 0.2s,
+    transform 0.15s;
 }
 .hero-bell:active {
   transform: scale(0.92);
@@ -6643,4 +6646,505 @@ body.go-open .plan-hero .hero-canvas {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+/* Near you, and around any spot on the map (views/nearby.ts): one row per line, with a
+   solid edge in its color like the stripe along a station sign. */
+.near-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.near-line {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 12px 12px 18px;
+  border-radius: 18px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--c) 9%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--c) 28%, var(--border));
+}
+.near-line::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 7px;
+  background: var(--c);
+}
+.near-bus {
+  min-width: 44px;
+  padding: 7px 8px;
+  border-radius: 10px;
+  text-align: center;
+  font-weight: 800;
+  font-size: 1.02rem;
+  background: var(--c);
+  color: var(--ct);
+}
+.near-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.near-toward {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 1.04rem;
+  line-height: 1.2;
+  text-align: left;
+}
+button.near-toward {
+  cursor: pointer;
+}
+.near-toward svg {
+  flex: none;
+  padding: 2px;
+  box-sizing: content-box;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--c) 22%, transparent);
+}
+.near-stop {
+  max-width: 100%;
+  min-height: 26px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  opacity: 0.85;
+  font: inherit;
+  font-size: 0.88rem;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--c) 60%, transparent);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.near-notes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+.near-notes:empty {
+  display: none;
+}
+.near-alert {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-weight: 700;
+  color: var(--sev, var(--planned));
+}
+.near-time {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.near-next {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 2px;
+}
+.near-next strong {
+  font-size: 1.85rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+.near-next strong.near-word {
+  font-size: 1.2rem;
+  letter-spacing: 0;
+}
+.near-next strong.near-every {
+  color: var(--muted);
+}
+.near-time small {
+  margin-top: 4px;
+  font-size: 0.74rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.near-all {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 8px;
+  border: 0;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.sheet-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+/* Explore: the pin in the middle of the map, and the sheet about that spot. */
+.spot-pin {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+.spot-pin-head {
+  position: absolute;
+  left: -14px;
+  bottom: 8px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50% 50% 50% 0;
+  transform: rotate(-45deg);
+  background: var(--accent);
+  border: 3px solid #fff;
+  box-shadow: 0 4px 12px rgb(15 23 42 / 0.4);
+  transition: bottom 0.18s ease-out;
+}
+.spot-pin-foot {
+  position: absolute;
+  left: -5px;
+  top: -3px;
+  width: 10px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgb(15 23 42 / 0.45);
+}
+.spot-pin.is-moving .spot-pin-head {
+  bottom: 20px;
+}
+/* A tapped place has its own pin and card: don't put two marks on one spot. */
+.explore-map:has(.place-pop) .spot-pin {
+  opacity: 0;
+}
+.explore-card {
+  max-height: 44%;
+  padding: 14px;
+  gap: 10px;
+}
+.spot-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.spot-name {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.spot-title {
+  font-size: 1.1rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.spot-name small {
+  opacity: 0.75;
+}
+.spot-go {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 999px;
+}
+.spot-lines {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0 -4px;
+  padding: 0 4px;
+}
+.spot-lines:empty {
+  display: none;
+}
+
+/* GO: everything still ahead, as a timeline. */
+.go-next {
+  list-style: none;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.go-next li {
+  padding: 0;
+}
+.go-next li span {
+  display: inline;
+}
+.go-next .gt-gap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  padding: 4px 10px;
+  color: rgb(255 255 255 / 0.75);
+}
+.go-next .gt-gap span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.go-next .gt-ride {
+  padding: 16px;
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--c) 20%, #12161e);
+  border: 1px solid color-mix(in srgb, var(--c) 45%, transparent);
+}
+.gt-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.go-next .gt-toward {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 0;
+  flex-direction: column;
+}
+.gt-toward strong {
+  font-size: 1.1rem;
+}
+.gt-toward small {
+  opacity: 0.75;
+}
+.gt-point {
+  position: relative;
+  display: grid;
+  grid-template-columns: 74px 15px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+}
+.gt-point time {
+  text-align: right;
+  font-size: 0.88rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.go-next .gt-dot {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #fff;
+  border: 4px solid var(--c);
+}
+.go-next .gt-mid .gt-dot {
+  width: 9px;
+  height: 9px;
+  margin: 0 3px;
+  border-width: 2px;
+}
+.gt-mid {
+  opacity: 0.8;
+}
+.gt-name {
+  overflow-wrap: anywhere;
+}
+.gt-on .gt-name,
+.gt-off .gt-name {
+  font-weight: 700;
+}
+/* The line itself, from the stop you board to the one you leave at. */
+.gt-point:not(.gt-off)::after,
+.gt-more::after {
+  content: "";
+  position: absolute;
+  left: 89.5px;
+  top: 50%;
+  width: 4px;
+  height: 100%;
+  background: var(--c);
+}
+.gt-more {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 0 0 109px;
+  border: 0;
+  background: none;
+  color: rgb(255 255 255 / 0.8);
+  font: inherit;
+  font-size: 0.9rem;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.gt-more::after {
+  top: 0;
+}
+.gt-times {
+  display: flex;
+  gap: 8px;
+  margin: 12px -16px 0;
+  padding: 2px 16px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.gt-time {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-height: 52px;
+  padding: 8px 14px;
+  border-radius: 14px;
+  border: 1px solid rgb(255 255 255 / 0.2);
+  background: rgb(255 255 255 / 0.06);
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+.gt-time strong {
+  font-variant-numeric: tabular-nums;
+}
+.gt-time small {
+  opacity: 0.8;
+  font-size: 0.76rem;
+}
+.gt-time.is-picked {
+  background: #fff;
+  border-color: #fff;
+  color: #10151b;
+}
+.gt-time:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.gt-pay {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  margin-top: 8px;
+  color: #fff;
+  font-size: 0.9rem;
+}
+.go-next .gt-end {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 20px;
+  background: rgb(255 255 255 / 0.07);
+  border: 1px solid rgb(255 255 255 / 0.12);
+}
+.go-next .gt-end span {
+  display: flex;
+  align-items: flex-start;
+  gap: 0;
+  flex-direction: column;
+}
+.gt-end small {
+  opacity: 0.75;
+}
+
+/* GO: did it come when we said? */
+.go-ask {
+  margin-top: 16px;
+  padding: 14px;
+  border-radius: 16px;
+  background: rgb(255 255 255 / 0.08);
+}
+.go-ask-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.go-ask-skip {
+  min-height: 36px;
+  border: 0;
+  background: none;
+  color: rgb(255 255 255 / 0.75);
+  font: inherit;
+  cursor: pointer;
+}
+.go-ask-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 8px 0;
+}
+.go-ask-btn {
+  min-height: 46px;
+  border-radius: 12px;
+  border: 1px solid rgb(255 255 255 / 0.22);
+  background: rgb(255 255 255 / 0.08);
+  color: #fff;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.go-ask small {
+  opacity: 0.7;
+}
+
+/* GO map: where each ride starts, and the buses on their way. */
+.go-mark,
+.go-bus {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px 3px 4px;
+  border-radius: 999px;
+  background: #fff;
+  color: #10151b;
+  font-size: 0.8rem;
+  font-weight: 800;
+  white-space: nowrap;
+  box-shadow: 0 3px 10px rgb(15 23 42 / 0.3);
+}
+.go-bus {
+  outline: 3px solid rgb(34 197 94 / 0.55);
+}
+.go-bus small {
+  font-weight: 600;
+}
+
+/* The trip you're on, riding along on every screen: what to do, and when you get there. */
+.go-pill-main {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.go-pill-text {
+  max-width: 100%;
+  font-size: 1.02rem;
+}
+.go-pill-track {
+  height: 6px;
 }

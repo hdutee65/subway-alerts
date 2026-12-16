@@ -1,6 +1,5 @@
 import {
   ApiError,
-  type DepartureStation,
   type PlanOption,
   type PlanResponse,
   type PlanStep,
@@ -23,7 +22,8 @@ import { loading, problem } from "./common";
 import { compassPoint, distanceLabel, walkGuide } from "./compass";
 import { type RecentTrip, type SavedPlace, addRecent, addTrip, savedPlaces, setFavorite } from "../saved-places";
 import { matchStations, suggestions } from "./suggest";
-import { busBoards, liveBoards, liveIcon, stationBoard, stationBoards } from "./departures";
+import { liveIcon, stationBoard, walkThere } from "./departures";
+import { type LineWay, nearList } from "./nearby";
 import { departureChoices, startGo } from "./go";
 import { openTimeSheet } from "./timesheet";
 import { EARLY_S, cancelReminder, currentReminder, remindToLeave } from "../remind";
@@ -823,7 +823,10 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
       close();
       compact(false);
       input.value = label;
-      (input === from ? fromSuggest : toSuggest).setPlace(null);
+      // A bus stop isn't in the station list: use its spot.
+      (input === from ? fromSuggest : toSuggest).setPlace(
+        labelOf.has(stop.id) ? null : { name: stop.name, detail: "", lat: stop.lat, lon: stop.lon },
+      );
       if (input === from) here = null;
       haptic();
       window.scrollTo({ top: 0, behavior: "smooth" });
@@ -834,7 +837,12 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
     const sheet = h(
       "div",
       { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": stop.name },
-      h("strong", { class: "sheet-title" }, stop.name),
+      h(
+        "div",
+        { class: "sheet-top" },
+        h("strong", { class: "sheet-title" }, stop.name),
+        walkThere(stop.name, stop.lat, stop.lon, null),
+      ),
       lines.length
         ? h(
             "div",
@@ -904,7 +912,7 @@ function nearMe(explore: () => void): HTMLElement {
     box.replaceChildren(head(), h("p", { class: "muted small" }, "Finding you…"));
     locate()
       .then((here) => {
-        const pick = (s: DepartureStation) =>
+        const pick = (s: LineWay["stop"]) =>
           box.dispatchEvent(
             new CustomEvent("stop-pick", {
               bubbles: true,
@@ -913,16 +921,11 @@ function nearMe(explore: () => void): HTMLElement {
           );
         box.replaceChildren(
           head(),
-          liveBoards(
-            (signal) => api.departures(here, signal),
-            (data, fetchedAt) => {
-              const trains = data.stations.map((s) => stationBoards(s, fetchedAt, pick));
-              const buses = busBoards(data.bus_stops ?? [], fetchedAt);
-              if (!trains.length && !buses)
-                return [h("p", { class: "muted small" }, "No stations within a 10-minute walk. Plan a trip above.")];
-              return [...trains, ...(buses ? [buses] : [])];
-            },
-          ),
+          nearList({
+            load: (signal) => api.departures(here, signal),
+            pick,
+            empty: "No stations or bus stops around here. Plan a trip above.",
+          }),
         );
       })
       .catch((err: Error) => {

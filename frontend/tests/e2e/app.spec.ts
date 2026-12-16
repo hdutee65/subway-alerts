@@ -327,6 +327,9 @@ test("GO mode walks you through the trip", async ({ page }) => {
   await go.getByRole("button", { name: "I'm on the train" }).click();
   await expect(go.getByRole("heading", { name: /stops? to go|next stop/ })).toBeVisible();
   await expect(go.getByRole("list", { name: "Stops on this train" })).toContainText("Bedford Av");
+  await go.getByRole("group", { name: "Did it come when we said?" }).getByRole("button", { name: "On time" }).click();
+  await expect(go.getByText("Did it come when we said?")).toBeHidden();
+  await expect(go.getByRole("list", { name: "Next steps" })).toContainText("Arrive about");
   await go.getByRole("button", { name: "I got off" }).click();
   await expect(go.getByRole("heading", { name: /Walk to/ })).toBeVisible();
   await go.getByRole("button", { name: "End trip" }).click();
@@ -343,11 +346,13 @@ test("shows the next trains near you and at any stop you tap", async ({ page, co
   await expect(near.getByRole("heading", { name: "Trains & buses near you" })).toBeVisible();
   await expect(near.getByText("8 Av")).toBeVisible();
   await expect(near.getByText("Now")).toBeVisible();
-  await expect(near.getByRole("heading", { name: "Buses", exact: true })).toBeVisible();
   await expect(near.getByLabel("B62 bus")).toBeVisible();
   await expect(near.getByText("Downtown Brooklyn")).toBeVisible();
-  await expect(near.getByText("Live · every 10 min")).toBeVisible();
-  await near.getByRole("button", { name: "Bedford Av" }).click();
+  // One row per line: tapping the direction shows the trains going the other way.
+  await near.getByRole("button", { name: /^L to 8 Av/ }).click();
+  await expect(near.getByText("Canarsie-Rockaway Pkwy")).toBeVisible();
+  await expect(near.getByText("8 Av")).toBeHidden();
+  await near.getByRole("button", { name: "Bedford Av", exact: true }).click();
   const sheet = page.getByRole("dialog", { name: "Bedford Av" });
   await expect(sheet.getByText("Canarsie-Rockaway Pkwy")).toBeVisible();
   await sheet.getByRole("button", { name: "Start here" }).click();

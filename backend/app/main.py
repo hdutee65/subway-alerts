@@ -36,7 +36,7 @@ from app.logs import configure_logging
 from app.matching import NYC, STATUS_LABELS, alert_hits_segment, line_status, watch_window
 from app.models import Commute, DailyVisits, Device, EmailAddress, Notification, PushSubscription, aware
 from app.mta.alerts import Alert, Severity
-from app.mta.bustime import BusTime
+from app.mta.bustime import BusTime, BusTimeError
 from app.mta.client import MtaClient
 from app.mta.elevators import Elevators
 from app.mta.static import Direction, Segment, SegmentError, StaticData, load_buses, load_lirr, load_static
@@ -65,6 +65,9 @@ LIVE_WINDOW_S = 5 * 60  # a trip leaving within this counts as "now" (live train
 MAX_AHEAD_S = 7 * 24 * 3600  # how far ahead a trip can be planned
 DEPARTURES_RADIUS_M = 800  # stations within this walk show up under "near me"
 DEPARTURES_MAX_STATIONS = 4
+# Nothing within that walk (much of Nassau): the closest station and bus stops instead.
+FAR_STATION_M = 6000
+FAR_BUS_M = 2000
 BUS_RADIUS_M = 400  # bus stops are everywhere: only the ones a few minutes away
 BUS_MAX_STOPS = 6
 MTA_BUS_PREFIX = "BS"  # MTA bus stop ids in the planner; without it, Bus Time's stop code
@@ -327,6 +330,13 @@ def create_app(
         response.headers["Cache-Control"] = "public, max-age=3600"
         return [schemas.PlaceOut(name=p.name, detail=p.detail, lat=p.lat, lon=p.lon) for p in found]
 
+    @app.post("/api/places/at", response_model=schemas.PlaceOut | None)
+    async def place_at(body: schemas.NearbyIn) -> schemas.PlaceOut | None:
+        """The address at a spot picked on the map ("76 Nottingham Road"), or null when
+        neither geocoder knows one. A POST so the spot stays out of our URLs and logs."""
+        found = await places.at(body.lat, body.lon)
+        return schemas.PlaceOut(**vars(found)) if found else None
+
     @app.post("/api/buses/nearby", response_model=list[schemas.NearbyBusOut])
     def buses_nearby(body: schemas.NearbyIn) -> list[schemas.NearbyBusOut]:
         """Bus routes with a stop within walking distance, with their lines to draw. A POST
@@ -572,6 +582,7 @@ def create_app(
         and the LIRR come from live arrivals; the LIRR falls back to its timetable."""
         now = int(datetime.now(NYC).timestamp())
         walks: dict[str, int | None] = {}
+        far = False  # nothing close by: look further
         if station and station in planner.bus_stops:
             # A bus stop (tapped on a trip): its own buses, no train boards.
             response.headers["Cache-Control"] = "no-store"
@@ -592,6 +603,14 @@ def create_app(
                 for sid, s in net.stations.items()
                 if sid not in planner.bus_stops and distance_m(lat, lon, s["lat"], s["lon"]) <= DEPARTURES_RADIUS_M
             )
+            if not near:
+                closest = min(
+                    (distance_m(lat, lon, s["lat"], s["lon"]), sid)
+                    for sid, s in net.stations.items()
+                    if sid not in planner.bus_stops
+                )
+                far = True
+                near = [closest] if closest[0] <= FAR_STATION_M else []
             walks = {sid: max(1, round(walk_seconds(d) / 60)) for d, sid in near[:DEPARTURES_MAX_STATIONS]}
         else:
             raise HTTPException(422, "Pick a station or share your location")
@@ -632,11 +651,17 @@ def create_app(
                     id=sid, name=info["name"], lat=info["lat"], lon=info["lon"], walk_minutes=walk, boards=boards
                 )
             )
-        bus_stops = await bus_boards(lat, lon) if lat is not None and lon is not None and not station else []
+        bus_stops = await bus_boards(lat, lon, far) if lat is not None and lon is not None and not station else []
         response.headers["Cache-Control"] = "no-store"
         return schemas.DeparturesOut(
             generated_at=now, stations=out, bus_stops=bus_stops, buses_enabled=bus_time is not None
         )
+
+    @app.post("/api/departures/near", response_model=schemas.DeparturesOut)
+    async def departures_near(body: schemas.NearbyIn, client: MtaDep, response: Response) -> schemas.DeparturesOut:
+        """The same boards around a point: you, or a spot picked on the map. A POST so the
+        point stays out of URLs and logs. Nothing is stored."""
+        return await departures(client, response, None, body.lat, body.lon)
 
     def toward_of(route: str, direction: Direction, terminal: str | None) -> str | None:
         """Where the train or bus is headed: a bus's headsign, a train's last stop."""
@@ -662,12 +687,15 @@ def create_app(
                     out.setdefault((stop, a.route), []).append(a.minutes)
         return out
 
-    async def bus_boards(lat: float, lon: float) -> list[schemas.BusStopOut]:
+    async def bus_boards(lat: float, lon: float, far: bool = False) -> list[schemas.BusStopOut]:
         """The bus stops around a point, from the schedule (MTA and NICE): the closest stop
         of each route and direction, with when the next buses come. Live from MTA Bus Time
         when there's a key; otherwise the timetable (NICE) or how often they run."""
         nearest: dict[tuple[str, Direction], tuple[float, str]] = {}
-        for sid, d in planner.nearby_bus_stops(lat, lon, BUS_RADIUS_M).items():
+        around = planner.nearby_bus_stops(lat, lon, BUS_RADIUS_M)
+        if far and not around:
+            around = planner.nearby_bus_stops(lat, lon, FAR_BUS_M)
+        for sid, d in around.items():
             for key in planner.serves[sid]:
                 if (key not in nearest or d < nearest[key][0]) and has_next_stop(sid, *key):
                     nearest[key] = (d, sid)
@@ -736,6 +764,30 @@ def create_app(
         east = (b["lon"] - a["lon"]) * math.cos(math.radians(a["lat"]))
         bearing = math.degrees(math.atan2(east, b["lat"] - a["lat"])) % 360
         return COMPASS[round(bearing / 45) % 8]
+
+    @app.get("/api/buses/live", response_model=list[schemas.LiveBusOut])
+    async def buses_live(
+        response: Response,
+        stop: Annotated[str, Query(max_length=10)],
+        route: Annotated[str, Query(max_length=10)],
+    ) -> list[schemas.LiveBusOut]:
+        """Where the next buses of a route are, on their way to a stop. MTA only: NICE
+        doesn't publish its buses' positions, so those come back empty."""
+        response.headers["Cache-Control"] = "no-store"
+        if stop not in planner.bus_stops:
+            raise HTTPException(404, "Unknown bus stop")
+        if bus_time is None or not stop.startswith(MTA_BUS_PREFIX):
+            return []
+        try:
+            coming = await bus_time.arrivals(stop.removeprefix(MTA_BUS_PREFIX))
+        except BusTimeError as exc:
+            log.warning("live buses: %s", exc)
+            return []
+        return [
+            schemas.LiveBusOut(lat=b.lat, lon=b.lon, minutes=b.minutes, distance=b.distance)
+            for b in coming
+            if bus_key(b.route) == bus_key(route) and b.lat is not None and b.lon is not None
+        ][:3]
 
     @app.get("/api/trains", response_model=schemas.TrainsOut)
     async def trains(

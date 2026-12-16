@@ -195,6 +195,14 @@ export interface LiveTrain {
   at_station: boolean;
 }
 
+/** A bus on its way to a stop, from its own GPS. */
+export interface LiveBus {
+  lat: number;
+  lon: number;
+  minutes: number | null;
+  distance: string | null; // "2 stops away"
+}
+
 /** A station entrance (MTA open data), nearest to where the walk starts or ends. */
 export interface Entrance {
   lat: number;
@@ -385,14 +393,22 @@ export const api = {
     }
     return request<PlanResponse>(`/api/plan?${params.toString()}`, { signal });
   },
-  /** Next trains at a station (and its complex), or at the stations near a point. */
-  departures: (at: string | { lat: number; lon: number }, signal?: AbortSignal) => {
-    const params =
-      typeof at === "string"
-        ? new URLSearchParams({ station: at })
-        : new URLSearchParams({ lat: at.lat.toFixed(5), lon: at.lon.toFixed(5) });
-    return request<DeparturesResponse>(`/api/departures?${params.toString()}`, { signal });
-  },
+  /** Next trains at a station (and its complex), or around a point (a POST, so where you are
+   * stays out of URLs). */
+  departures: (at: string | { lat: number; lon: number }, signal?: AbortSignal) =>
+    typeof at === "string"
+      ? request<DeparturesResponse>(`/api/departures?${new URLSearchParams({ station: at }).toString()}`, { signal })
+      : request<DeparturesResponse>("/api/departures/near", {
+          method: "POST",
+          ...json({ lat: Number(at.lat.toFixed(5)), lon: Number(at.lon.toFixed(5)) }),
+          signal,
+        }),
+  /** The address at a spot on the map, or null when nobody knows one. */
+  placeAt: (at: { lat: number; lon: number }, signal?: AbortSignal) =>
+    request<Place | null>("/api/places/at", { method: "POST", ...json({ lat: at.lat, lon: at.lon }), signal }),
+  /** Where a route's next buses are, on their way to a stop (MTA only). */
+  busesLive: (stop: string, route: string, signal?: AbortSignal) =>
+    request<LiveBus[]>(`/api/buses/live?${new URLSearchParams({ stop, route }).toString()}`, { signal }),
   /** Where each train on these subway lines is now. */
   trains: (routes: string[], signal?: AbortSignal) =>
     request<{ generated_at: number; trains: LiveTrain[] }>(

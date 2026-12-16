@@ -3,7 +3,7 @@
 // opens when you tap a stop. Boards refresh every 30 s while they're on screen, and the
 // minutes count down in between from the time of the last answer.
 
-import { type Board, type BusBoard, type BusStop, type DepartureStation, type DeparturesResponse, api } from "../api";
+import { type Board, type BusBoard, type BusStop, type DeparturesResponse, api } from "../api";
 import { bullet, routeColor } from "../bullets";
 import { h } from "../dom";
 
@@ -85,41 +85,15 @@ function boardRow(board: Board, fetchedAt: number): HTMLElement {
   return row;
 }
 
-export function stationBoards(
-  station: DepartureStation,
-  fetchedAt: number,
-  onPick?: (s: DepartureStation) => void,
-): HTMLElement {
-  const title = onPick
-    ? h("button", { type: "button", class: "board-station", onclick: () => onPick(station) }, station.name)
-    : h("strong", { class: "board-station" }, station.name);
-  return h(
-    "section",
-    { class: "boards" },
-    h(
-      "header",
-      { class: "boards-head" },
-      title,
-      walkThere(station.name, station.lat, station.lon, station.walk_minutes),
-    ),
-    station.boards.length
-      ? h(
-          "ul",
-          { class: "board-list" },
-          station.boards.map((b) => boardRow(b, fetchedAt)),
-        )
-      : h("p", { class: "muted small" }, "No trains due right now."),
-  );
-}
-
 /**
  * A live board that keeps itself fresh. `load` fetches; `draw` renders an answer into the
- * returned element. Stops refreshing once the element leaves the page.
+ * returned element; `redraw` draws the same answer again (something was tapped). Stops
+ * refreshing once the element leaves the page.
  */
 export function liveBoards(
   load: (signal: AbortSignal) => Promise<DeparturesResponse>,
   draw: (data: DeparturesResponse, fetchedAt: number) => HTMLElement[],
-): HTMLElement {
+): { el: HTMLElement; redraw: () => void } {
   const box = h(
     "div",
     { class: "live-boards", "aria-live": "polite" },
@@ -128,7 +102,9 @@ export function liveBoards(
   let data: DeparturesResponse | null = null;
   let fetchedAt = 0;
   let ctrl: AbortController | null = null;
-  const render = () => data && box.replaceChildren(...draw(data, fetchedAt));
+  const render = () => {
+    if (data) box.replaceChildren(...draw(data, fetchedAt));
+  };
   const refresh = async () => {
     ctrl?.abort();
     ctrl = new AbortController();
@@ -155,7 +131,7 @@ export function liveBoards(
     else render();
   }, TICK_MS);
   void refresh();
-  return box;
+  return { el: box, redraw: render };
 }
 
 /** The board for one station, for the stop sheet. */
@@ -178,7 +154,7 @@ export function stationBoard(stationId: string): HTMLElement {
           : h("p", { class: "muted small" }, "No trains due right now."),
       ];
     },
-  );
+  ).el;
 }
 
 const HEADINGS: Record<string, string> = {

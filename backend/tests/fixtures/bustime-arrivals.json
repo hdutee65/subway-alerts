@@ -12,6 +12,10 @@
         "PublishedLineName": [
          "B62"
         ],
+        "VehicleLocation": {
+         "Longitude": -73.9549,
+         "Latitude": 40.7201
+        },
         "DestinationName": [
          "LONG IS CITY QUEENS PLAZA"
         ],

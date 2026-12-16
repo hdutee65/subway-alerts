@@ -38,6 +38,8 @@ class BusArrival:
     destination: str
     minutes: int | None  # until it arrives, when Bus Time predicts a time
     distance: str | None  # "2 stops away", "approaching", "at stop"
+    lat: float | None = None  # where the bus is now, from its own GPS
+    lon: float | None = None
 
 
 def _text(value: Any) -> str:
@@ -52,6 +54,8 @@ def parse_arrivals(payload: dict[str, Any], now: int) -> list[BusArrival]:
     deliveries = (payload.get("Siri") or {}).get("ServiceDelivery", {}).get("StopMonitoringDelivery") or []
     visits = deliveries[0].get("MonitoredStopVisit", []) if deliveries else []
     out: list[BusArrival] = []
+    lat: float | None
+    lon: float | None
     for visit in visits:
         journey = visit.get("MonitoredVehicleJourney") or {}
         call = journey.get("MonitoredCall") or {}
@@ -70,9 +74,19 @@ def parse_arrivals(payload: dict[str, Any], now: int) -> list[BusArrival]:
         route = _text(journey.get("PublishedLineName")) or _text(journey.get("LineRef")).split("_")[-1]
         if not route or (minutes is None and not distance):
             continue
+        spot = journey.get("VehicleLocation") or {}
+        try:
+            lat, lon = float(spot["Latitude"]), float(spot["Longitude"])
+        except (KeyError, TypeError, ValueError):
+            lat = lon = None
         out.append(
             BusArrival(
-                route=route, destination=_text(journey.get("DestinationName")), minutes=minutes, distance=distance
+                route=route,
+                destination=_text(journey.get("DestinationName")),
+                minutes=minutes,
+                distance=distance,
+                lat=lat,
+                lon=lon,
             )
         )
     out.sort(key=lambda a: (a.minutes is None, a.minutes or 0))

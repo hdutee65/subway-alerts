@@ -12,7 +12,7 @@
 
 import { type RideAlert, cancelReminder, cancelRideAlerts, scheduleRideAlerts } from "../remind";
 import { isNativeApp } from "../push";
-import type { PlanOption, PlanResponse, PlanStep, PlanStop, TripEnd } from "../api";
+import { type PlanOption, type PlanResponse, type PlanStep, type PlanStop, type TripEnd, api } from "../api";
 import { carTip } from "../boarding";
 import { bullet, isLirr, routeColor, routeLabel } from "../bullets";
 import { h } from "../dom";
@@ -23,10 +23,14 @@ import { watchLocation } from "../locate";
 import { liveIcon, walkThere } from "./departures";
 import { goMap } from "./routemap";
 import { icon } from "../icons";
+import { type CameWhen, rememberRide } from "../ontime";
+import { type LegTimes, projectLegs, timeline, timesFor } from "./gotimeline";
 
 const NEAR_M = 150; // this close to a station counts as being at it
 const TICK_MS = 5000;
 const LEAVE_TRAIN_S = 60; // after the last stop, move on to the next step this much later
+const TIMES_MS = 30_000; // how often to ask for live departures of the rides ahead
+const SAME_TRAIN_S = 240; // a live time this close to the one you wait for is that same train
 const BOARD_GRACE_S = 120; // a train due "now" still has to be boarded: wait this long for a tap
 
 export interface GoLeg {
@@ -125,14 +129,17 @@ export function goEta(legs: GoLeg[], state: GoState, view: GoView, now: number):
   const last = legs[legs.length - 1];
   if (!last) return now;
   if (view.phase === "arrived") return now;
+  return last.end + goDelay(state, view, now);
+}
+
+/** Seconds the step you're on is running behind its plan (negative: ahead). */
+export function goDelay(state: GoState, view: GoView, now: number): number {
   const leg = view.leg;
-  const delay =
-    view.phase === "walk"
-      ? Math.max(0, now - leg.end)
-      : view.phase === "wait"
-        ? Math.max(state.waitUntil, now - BOARD_GRACE_S) - leg.start
-        : (state.boardedAt ?? state.waitUntil) - leg.start;
-  return last.end + delay;
+  return view.phase === "walk"
+    ? Math.max(0, now - leg.end)
+    : view.phase === "wait"
+      ? Math.max(state.waitUntil, now - BOARD_GRACE_S) - leg.start
+      : (state.boardedAt ?? state.waitUntil) - leg.start;
 }
 
 /** One piece of the progress bar, in planned seconds. */
@@ -185,7 +192,14 @@ export function departureChoices(
   chosen: number,
   now: number,
 ): { at: number; missed: boolean; picked: boolean }[] {
-  const times = [...new Set(step.next_trains)].sort((a, b) => a - b).map((m) => generatedAt + m * 60);
+  return choicesFrom(planTimes(step, generatedAt), chosen, now);
+}
+
+/** The departures the plan itself knew about, in unix seconds. */
+const planTimes = (step: PlanStep, generatedAt: number) =>
+  [...new Set(step.next_trains)].sort((a, b) => a - b).map((m) => generatedAt + m * 60);
+
+function choicesFrom(times: number[], chosen: number, now: number): ReturnType<typeof departureChoices> {
   if (!times.length) return [];
   const closest = times.reduce((best, t) => (Math.abs(t - chosen) < Math.abs(best - chosen) ? t : best));
   return times.slice(0, 5).map((at) => ({ at, missed: at < now - 30, picked: at === closest }));
@@ -249,6 +263,14 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
   const state: GoState = { leg: 0, boardedAt: null, waitUntil: legs[0]?.start ?? now() };
   let near: string | undefined;
   const alerted = new Set<string>();
+  // Departures of each ride still ahead: the plan's, then live ones as they come in.
+  const times = new Map<number, LegTimes>();
+  legs.forEach((leg, i) => {
+    if (leg.kind === "ride" && leg.step.next_trains.length)
+      times.set(i, { at: planTimes(leg.step, plan.generated_at), live: leg.step.live });
+  });
+  const picks = new Map<number, number>(); // rides you chose a departure for yourself
+  const openStops = new Set<number>();
 
   // The top: when you'll get there, and a bar of the whole trip with you on it.
   const etaTime = h("strong", { class: "go-eta-time" });
@@ -273,10 +295,12 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
   const picker = h("div", { class: "go-picker", role: "group", "aria-label": "Pick your train" });
   const progress = h("ol", { class: "go-stops", "aria-label": "Stops on this train" });
   const action = h("button", { type: "button", class: "btn btn-primary go-action" });
+  const ask = h("div", { class: "go-ask", hidden: true });
+  const nextHead = h("h3", { class: "go-subhead" }, "Coming up");
   const upcoming = h("ol", { class: "go-next", "aria-label": "Next steps" });
   const tipBox = h("p", { class: "go-tip" });
   const actions = h("div", { class: "go-actions" }, action);
-  const card = h("section", { class: "go-card" }, instruction, detail, tipBox, picker, progress, actions);
+  const card = h("section", { class: "go-card" }, instruction, detail, tipBox, picker, ask, progress, actions);
   const end = h("button", { type: "button", class: "go-icon go-end", "aria-label": "End trip" }, "✕");
   const minimize = h("button", { type: "button", class: "go-icon", "aria-label": "Minimize trip" }, "⌄");
   // Let someone know when you'll be there: text only, never your location.
@@ -321,7 +345,7 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
     ),
     mapBox,
     card,
-    h("h3", { class: "go-subhead" }, "Then"),
+    nextHead,
     upcoming,
     h("p", { class: "muted small go-note" }, "Keep the app open: it buzzes one stop before yours."),
   );
@@ -355,9 +379,18 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
     state.boardedAt = null;
     near = undefined;
     const next = legs[state.leg];
-    if (next) state.waitUntil = Math.max(next.start, now());
+    if (next) {
+      const t = now();
+      const picked = picks.get(state.leg);
+      // The one you picked, else the first that hasn't left yet, else the plan's.
+      state.waitUntil =
+        picked !== undefined && picked > t
+          ? picked
+          : (times.get(state.leg)?.at.find((at) => at >= t) ?? Math.max(next.start, t));
+    }
     haptic();
     draw();
+    void refreshTimes();
   };
 
   // Re-plan the locked-phone alerts whenever the ride's timing changes.
@@ -414,7 +447,10 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
     action.hidden = false;
 
     // Arrival, and how it compares to the plan.
-    const eta = goEta(legs, state, view, t);
+    // This step's end, then every ride after it on the next departure you can make.
+    const stepEnd = view.leg.end + goDelay(state, view, t);
+    const spans = view.phase === "arrived" ? [] : projectLegs(legs, state.leg, stepEnd, times, picks);
+    const eta = view.phase === "arrived" ? t : (spans[spans.length - 1]?.end ?? stepEnd);
     const late = Math.round((eta - (legs[legs.length - 1]?.end ?? eta)) / 60); // vs. the plan GO started with
     etaTime.textContent = clockTime(eta);
     shareText =
@@ -429,7 +465,11 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
     const pos = goPosition(legs, view, state, t);
     puck.style.left = `${(pos * 100).toFixed(2)}%`;
     pillFill.style.width = `${(pos * 100).toFixed(2)}%`;
-    pillEta.textContent = view.phase === "arrived" ? "Arrived" : `Arrive ${clockTime(eta)}`;
+    pillEta.textContent =
+      view.phase === "arrived"
+        ? plan.to_name
+        : `Arrive ${clockTime(eta)} · ${left ? `${minutesLabel(left)} left` : "almost there"}`;
+    drawAsk(view.phase === "ride" && view.stopsLeft > 0);
 
     if (view.phase !== "walk") {
       panel.classList.remove("go-walking");
@@ -493,10 +533,11 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
         pillText.replaceChildren(bullet(step.route ?? "", "sm"), due ? ` in ${minutesLabel(due)}` : " leaving now");
         detail.textContent = `${step.toward ? `Toward ${step.toward} · ` : ""}${stops.length - 1} stops to ${alight?.name ?? ""}`;
         // Missed it, or want a later one? Pick the train; the arrival time follows.
-        const choices = departureChoices(step, plan.generated_at, state.waitUntil, t);
+        const known = times.get(state.leg);
+        const choices = choicesFrom(known?.at ?? [], state.waitUntil, t);
         if (choices.length > 1) {
           picker.hidden = false;
-          if (step.live) picker.append(h("span", { class: "go-picker-live", title: "Live times" }, liveIcon()));
+          if (known?.live) picker.append(h("span", { class: "go-picker-live", title: "Live times" }, liveIcon()));
           for (const c of choices) {
             const mins = Math.round((c.at - t) / 60);
             picker.append(
@@ -509,6 +550,7 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
                   disabled: c.missed,
                   onclick: () => {
                     state.waitUntil = c.at;
+                    picks.set(state.leg, c.at);
                     haptic();
                     draw();
                   },
@@ -541,7 +583,7 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
         instruction.append(one ? "Your stop is next: get off at the next stop" : `${view.stopsLeft} stops to go`);
         pillText.replaceChildren(
           bullet(step.route ?? "", "sm"),
-          one ? " Your stop is next" : ` ${view.stopsLeft} stops to ${alight?.name ?? ""}`,
+          one ? " Your stop is next" : ` Get off in ${view.stopsLeft} stops · ${alight?.name ?? ""}`,
         );
         detail.textContent = one
           ? (alight?.name ?? "")
@@ -582,25 +624,121 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
       }
     }
 
-    upcoming.replaceChildren(
-      ...legs
-        .slice(state.leg + 1)
-        .map((leg) =>
-          h(
-            "li",
-            {},
-            leg.kind === "ride"
-              ? h("span", {}, bullet(leg.step.route ?? "", "sm"), ` to ${leg.target?.name ?? ""}`)
-              : h(
-                  "span",
-                  {},
-                  icon("walk", 14),
-                  ` ${leg.step.minutes ? minutesLabel(leg.step.minutes) : ""} to ${leg.target?.name ?? plan.to_name}`,
-                ),
-          ),
-        ),
+    // Only redrawn when something in it changed: a redraw every few seconds would close what
+    // you're reading and lose a tap halfway.
+    const sign = JSON.stringify([state.leg, view.phase, spans, [...times], [...openStops], Math.floor(t / 60)]);
+    if (sign !== drawnTimeline) {
+      drawnTimeline = sign;
+      const scrolled = [...upcoming.querySelectorAll(".gt-times")].map((el) => el.scrollLeft);
+      upcoming.replaceChildren(
+        ...(view.phase === "arrived"
+          ? []
+          : timeline({
+              legs,
+              current: state.leg,
+              currentEnd: stepEnd,
+              spans,
+              times,
+              to: plan.to_name,
+              now: t,
+              open: openStops,
+              pick: (i, at) => {
+                picks.set(i, at);
+                draw();
+              },
+              toggle: draw,
+            })),
+      );
+      upcoming.querySelectorAll(".gt-times").forEach((el, i) => (el.scrollLeft = scrolled[i] ?? 0));
+      nextHead.hidden = view.phase === "arrived";
+    }
+    const marks = legs.flatMap((leg, i) => {
+      const board = leg.step.stops[0];
+      if (leg.kind !== "ride" || i < state.leg || !board) return [];
+      const at = i === state.leg ? (state.boardedAt ?? state.waitUntil) : spans[i - state.leg - 1]?.start;
+      return at === undefined
+        ? []
+        : [{ lat: board.lat, lon: board.lon, route: leg.step.route ?? "", text: clockTime(at) }];
+    });
+    const ride = legs.slice(state.leg).find((leg) => leg.kind === "ride") ?? null;
+    const aboard = view.phase === "ride";
+    try {
+      liveMap.marks(marks);
+      // Waiting, the buses coming to your stop; aboard, the ones coming to where you get off.
+      const stop = aboard ? ride?.step.stops[ride.step.stops.length - 1] : ride?.step.stops[0];
+      liveMap.bus(ride?.step.mode === "bus" && stop ? { stop: stop.id, route: ride.step.route ?? "" } : null);
+    } catch {
+      /* keep guiding */
+    }
+  };
+  let drawnTimeline = "";
+
+  // After you board: did it come when we said? Your answers stay on this phone (ontime.ts).
+  const answered = new Set<number>();
+  const drawAsk = (riding: boolean) => {
+    const route = legs[state.leg]?.step.route;
+    const show = riding && !!route && state.boardedAt !== null && !answered.has(state.leg);
+    if (ask.hidden === !show) return;
+    ask.hidden = !show;
+    if (!show || !route) return;
+    const leg = state.leg;
+    const done = (came: CameWhen | null) => {
+      answered.add(leg);
+      if (came) rememberRide(route, came);
+      haptic();
+      draw();
+    };
+    const answer = (text: string, came: CameWhen) =>
+      h("button", { type: "button", class: "go-ask-btn", onclick: () => done(came) }, text);
+    ask.replaceChildren(
+      h(
+        "div",
+        { class: "go-ask-head" },
+        h("strong", {}, "Did it come when we said?"),
+        h("button", { type: "button", class: "go-ask-skip", onclick: () => done(null) }, "Skip"),
+      ),
+      h(
+        "div",
+        { class: "go-ask-row", role: "group", "aria-label": "Did it come when we said?" },
+        answer("Earlier", "early"),
+        answer("On time", "ok"),
+        answer("Later", "late"),
+      ),
+      h("small", {}, "Only you see this. It stays on your phone."),
     );
   };
+
+  // Live departures for the next two rides, every 30 s while you look.
+  let asking = false;
+  const refreshTimes = async () => {
+    if (asking || document.visibilityState !== "visible") return;
+    asking = true;
+    const ahead = legs
+      .map((leg, i) => ({ leg, i }))
+      .filter(({ leg, i }) => leg.kind === "ride" && i >= state.leg && !(i === state.leg && state.boardedAt !== null))
+      .slice(0, 2);
+    await Promise.all(
+      ahead.map(async ({ leg, i }) => {
+        const id = leg.step.stops[0]?.id;
+        if (!id) return;
+        const found = await api
+          .departures(id, life.signal)
+          .then((d) => timesFor(leg.step, d))
+          .catch(() => null); // no signal: the plan's times stand
+        if (!found) return;
+        times.set(i, found);
+        if (i !== state.leg || state.boardedAt !== null) return;
+        // The train you're waiting for, at its latest live time.
+        const same = found.at.reduce((best, at) =>
+          Math.abs(at - state.waitUntil) < Math.abs(best - state.waitUntil) ? at : best,
+        );
+        if (Math.abs(same - state.waitUntil) <= SAME_TRAIN_S) state.waitUntil = same;
+      }),
+    );
+    asking = false;
+    if (!life.signal.aborted) draw();
+  };
+  const timesTimer = setInterval(() => void refreshTimes(), TIMES_MS);
 
   const notifyOnce = (key: string, title: string, body: string) => {
     if (alerted.has(key)) return;
@@ -642,6 +780,7 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
 
   function close() {
     clearInterval(timer);
+    clearInterval(timesTimer);
     void cancelRideAlerts();
     stopWatch();
     life.abort();
@@ -667,4 +806,5 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
   document.body.append(panel, pill);
   setMinimized(false);
   draw();
+  void refreshTimes();
 }
