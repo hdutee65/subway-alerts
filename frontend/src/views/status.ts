@@ -473,7 +473,8 @@ export async function renderStatus(root: HTMLElement, signal: AbortSignal): Prom
             class: "chip",
             onclick: () => void useSpot(spot, true).then(() => (draw(), fetchStatus())),
           },
-          "🏠 Home",
+          icon("home", 16),
+          "Home",
         ),
       );
     }
@@ -596,7 +597,9 @@ export async function renderStatus(root: HTMLElement, signal: AbortSignal): Prom
         h("p", { class: "muted small" }, `${where} · ${updated}`),
       ),
       scope,
-      !showAll && note ? h("div", { class: "status-note", role: "status" }, h("p", {}, "📍 ", note), picker()) : null,
+      !showAll && note
+        ? h("div", { class: "status-note", role: "status" }, h("p", {}, icon("pin", 16), note), picker())
+        : null,
       failed && data
         ? h("p", { class: "status-note" }, "Showing the last update: can't reach the server right now.")
         : null,

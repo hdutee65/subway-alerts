@@ -28,7 +28,9 @@ function legEditor(data: StationsResponse, leg: Leg, onRemove: (() => void) | nu
   const fillStations = () => {
     const ids = data.route_stations[routeSelect.value] ?? [];
     // Sort by name so riders can find their stop; the server works out the order.
-    const sorted = [...ids].sort((a, b) => (data.stations[a]?.name ?? a).localeCompare(data.stations[b]?.name ?? b, "en", { numeric: true }));
+    const sorted = [...ids].sort((a, b) =>
+      (data.stations[a]?.name ?? a).localeCompare(data.stations[b]?.name ?? b, "en", { numeric: true }),
+    );
     for (const [select, current] of [
       [origin, leg.origin],
       [destination, leg.destination],
@@ -59,7 +61,9 @@ function legEditor(data: StationsResponse, leg: Leg, onRemove: (() => void) | nu
     h("label", {}, "Line", routeSelect),
     h("label", {}, "Get on at", origin),
     h("label", {}, "Get off at", destination),
-    onRemove ? h("button", { type: "button", class: "btn btn-ghost small", onclick: onRemove }, "Remove this train") : null,
+    onRemove
+      ? h("button", { type: "button", class: "btn btn-ghost small", onclick: onRemove }, "Remove this train")
+      : null,
   );
 }
 
@@ -114,7 +118,11 @@ export function openEditor(existing: Commute | null, onSaved: () => void, draft?
       "select",
       {},
       [0, 10, 15, 30, 45, 60].map((m) =>
-        h("option", { value: m, selected: m === (existing?.lead_minutes ?? 15) }, m ? `${m} min before` : "At start time"),
+        h(
+          "option",
+          { value: m, selected: m === (existing?.lead_minutes ?? 15) },
+          m ? `${m} min before` : "At start time",
+        ),
       ),
     );
     const gaps = h("input", { type: "checkbox", checked: existing?.gap_alerts ?? true });
@@ -159,7 +167,7 @@ export function openEditor(existing: Commute | null, onSaved: () => void, draft?
 
     const dayChips = h(
       "div",
-      { class: "chips", role: "group", "aria-label": "Days" },
+      { class: "chips day-chips", role: "group", "aria-label": "Days" },
       DAY_LABELS.map((label, d) => {
         const chip = h(
           "button",
@@ -188,12 +196,7 @@ export function openEditor(existing: Commute | null, onSaved: () => void, draft?
       h("div", { class: "field" }, h("span", { class: "field-label" }, "Days"), dayChips),
       h("div", { class: "row" }, h("label", {}, "From", start), h("label", {}, "To", end)),
       h("label", {}, "Start alerting", lead),
-      h(
-        "label",
-        { class: "check" },
-        gaps,
-        h("span", {}, "Also alert me about unusually long waits for my train"),
-      ),
+      h("label", { class: "check" }, gaps, h("span", {}, "Also alert me about unusually long waits for my train")),
       error,
       h(
         "div",

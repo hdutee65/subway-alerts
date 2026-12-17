@@ -2538,6 +2538,9 @@ export interface HeroMap {
   card(el: HTMLElement | null): void;
 }
 
+/** How long the plan map turns when it opens. */
+const HERO_TURN_MS = 8000;
+
 export function heroMap(box: HTMLElement, signal: AbortSignal, onOpen: () => void): HeroMap {
   const still = lessMotion();
   box.addEventListener("click", onOpen);
@@ -2760,12 +2763,16 @@ export function heroMap(box: HTMLElement, signal: AbortSignal, onOpen: () => voi
       box.classList.add("hero-ready");
       lib = maplibre;
       ready({ m, maplibre });
-      // A slow turn, like a camera circling: about a full circle every four minutes.
+      // A slow turn to open with, easing to a stop. It ends there: every degree redraws the
+      // whole 3D city, so turning for as long as the page is open would drain the battery.
       if (still) return;
-      let last = performance.now();
+      const began = performance.now();
+      let last = began;
       const spin = (now: number) => {
-        if (!document.hidden && spinning && !m.isMoving() && !document.body.classList.contains("go-open"))
-          m.setBearing(m.getBearing() + (now - last) * 0.0015);
+        const left = 1 - (now - began) / HERO_TURN_MS;
+        if (left <= 0 || !spinning || framed) return;
+        if (!document.hidden && !m.isMoving() && !document.body.classList.contains("go-open"))
+          m.setBearing(m.getBearing() + (now - last) * 0.003 * left);
         last = now;
         frame = requestAnimationFrame(spin);
       };

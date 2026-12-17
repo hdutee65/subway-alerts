@@ -10,6 +10,7 @@
 import type { PlanOption, PlanStep } from "./api";
 import { bullet } from "./bullets";
 import { h } from "./dom";
+import { icon } from "./icons";
 
 export type CarSpot = "front" | "back";
 
@@ -75,14 +76,14 @@ export function boardingTip(option: PlanOption, index: number): BoardingTip | nu
   return { spot: ahead > 0 ? "front" : "back", route };
 }
 
-/** "🚃 Ride near the front: the A is right there when you get off." (see boarding.ts) */
+/** "Ride near the front: the A is right there when you get off." (see boarding.ts) */
 export function carTip(option: PlanOption, index: number): HTMLElement | null {
   const tip = boardingTip(option, index);
   if (!tip) return null;
   return h(
     "span",
     { class: "car-tip", title: "Worked out from where the platforms and exits are; a tip, not a promise" },
-    h("span", { class: "car-tip-icon", "aria-hidden": "true" }, "🚃"),
+    h("span", { class: "car-tip-icon", "aria-hidden": "true" }, icon("train", 20)),
     h("strong", {}, `Ride near the ${tip.spot}`),
     tip.route
       ? h("span", { class: "car-tip-why" }, "Closest to the ", bullet(tip.route, "sm"), " transfer")

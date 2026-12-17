@@ -10,6 +10,7 @@ import {
   severityClass,
   splitBullets,
   stationLabels,
+  stationParts,
 } from "../../src/format";
 
 describe("describeDays", () => {
@@ -97,5 +98,13 @@ describe("station entrances", () => {
     expect(entranceText({ lat: 0, lon: 0, kind: "elevator", side: null }, true)).toBe(
       "Leave by the elevator (step-free).",
     );
+  });
+});
+
+describe("stationParts", () => {
+  it("takes a search label apart into the station and its lines", () => {
+    expect(stationParts("125 St (A B C D)")).toEqual({ name: "125 St", routes: ["A", "B", "C", "D"] });
+    expect(stationParts("86 St (R) · R44")).toEqual({ name: "86 St", routes: ["R"] });
+    expect(stationParts("Somewhere")).toEqual({ name: "Somewhere", routes: [] });
   });
 });

@@ -1,7 +1,7 @@
 // Our own little New York, drawn: a skyline under the sky as it is outside right now (from
 // the sun's real position), with an elevated train running through it. The train is the
 // message: it runs when service is good, crawls when there are delays and stands at a red
-// signal when a line is suspended.
+// signal when a line is suspended. At the end of a trip it pulls in and stops for you.
 
 import { h } from "../dom";
 
@@ -21,7 +21,7 @@ export function skyAt(date: Date): Sky {
   return turn < 0 ? "dawn" : "dusk";
 }
 
-export type Service = "running" | "slow" | "stopped";
+export type Service = "running" | "slow" | "stopped" | "arrived";
 
 const W = 400;
 const H = 130;

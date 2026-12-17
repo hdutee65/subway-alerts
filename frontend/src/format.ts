@@ -55,6 +55,12 @@ export function stationLabels(
   return byLabel;
 }
 
+/** A search label back in parts, to draw its lines as bullets: "125 St (A B C D)". */
+export function stationParts(label: string): { name: string; routes: string[] } {
+  const found = /^(.*) \(([^()]+)\)(?: · \w+)?$/.exec(label);
+  return found ? { name: found[1] ?? label, routes: (found[2] ?? "").split(" ") } : { name: label, routes: [] };
+}
+
 export function minutesLabel(minutes: number): string {
   return minutes <= 0 ? "now" : `${minutes} min`;
 }

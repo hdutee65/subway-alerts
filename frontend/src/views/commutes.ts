@@ -175,7 +175,7 @@ function commuteCard(c: Commute, refresh: () => void, last: NotificationOut | un
           {},
           bullet(leg.route, "sm"),
           h("span", {}, ` ${leg.origin_name} → ${leg.destination_name} `),
-          h("span", { class: "muted small nowrap" }, `· ${leg.stops} stops`),
+          h("span", { class: "muted small nowrap" }, `${leg.stops} stop${leg.stops === 1 ? "" : "s"}`),
         ),
       ),
     ),

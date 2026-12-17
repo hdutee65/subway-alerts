@@ -3,11 +3,16 @@
 // letters to search for. Picking a place remembers its coordinates for the trip search.
 
 import { type Place, api } from "../api";
+import { bullet } from "../bullets";
 import { h } from "../dom";
+import { stationParts } from "../format";
+import { icon } from "../icons";
 
 const MAX_STATIONS = 5;
 const MIN_PLACE_QUERY = 3;
 const DEBOUNCE_MS = 300;
+/** Labels say what riders call a line; its bullet needs the route behind the name. */
+const ROUTE_OF: Record<string, string> = { SIR: "SI", LIRR: "LI0" };
 
 export interface Suggestions {
   box: HTMLElement;
@@ -48,7 +53,7 @@ export function suggestions(input: HTMLInputElement, labels: string[], onPick: (
     close();
     onPick();
   };
-  const option = (icon: string, title: string, detail: string, pick: () => void) =>
+  const option = (glyph: "train" | "pin", title: string, detail: string, routes: string[], pick: () => void) =>
     h(
       "li",
       { role: "option" },
@@ -61,8 +66,15 @@ export function suggestions(input: HTMLInputElement, labels: string[], onPick: (
           onpointerdown: (e: Event) => e.preventDefault(),
           onclick: pick,
         },
-        h("span", { class: "suggest-icon", "aria-hidden": "true" }, icon),
+        h("span", { class: "suggest-icon", "aria-hidden": "true" }, icon(glyph, 18)),
         h("span", { class: "suggest-text" }, h("strong", {}, title), detail ? h("small", {}, detail) : null),
+        routes.length
+          ? h(
+              "span",
+              { class: "suggest-lines" },
+              routes.map((r) => bullet(ROUTE_OF[r] ?? r, "sm")),
+            )
+          : null,
       ),
     );
 
@@ -70,8 +82,11 @@ export function suggestions(input: HTMLInputElement, labels: string[], onPick: (
     const text = input.value.trim();
     const stations = matchStations(labels, text);
     list.replaceChildren(
-      ...stations.map((label) => option("🚇", label, "", () => choose(label, null))),
-      ...places.map((p) => option("📍", p.name, p.detail, () => choose(p.name, p))),
+      ...stations.map((label) => {
+        const { name, routes } = stationParts(label);
+        return option("train", name, "", routes, () => choose(label, null));
+      }),
+      ...places.map((p) => option("pin", p.name, p.detail, [], () => choose(p.name, p))),
     );
     const open = list.children.length > 0 && document.activeElement === input;
     list.hidden = !open;

@@ -179,7 +179,7 @@ test("starts from your location and points the way to the station", async ({ pag
   await page.getByRole("button", { name: "Start from my location" }).click();
   await openFirstRoute(page);
 
-  await expect(page.getByLabel("From", { exact: true })).toHaveValue("📍 My location");
+  await expect(page.getByLabel("From", { exact: true })).toHaveValue("My location");
   await expect(page.getByText(/You're near Bedford Av/)).toBeVisible();
   const guide = page.locator(".compass-guide");
   await expect(guide).toContainText(/Head (north|south|east|west)/);
@@ -411,7 +411,11 @@ test("suggests stations as you type", async ({ page }) => {
   await mockApi(page);
   await page.goto("./#plan");
   await page.getByLabel("To", { exact: true }).fill("bedford");
-  await expect(page.getByRole("option").first()).toContainText("Bedford Av (L)");
+  const first = page.getByRole("option").first();
+  await expect(first).toContainText("Bedford Av");
+  await expect(first.getByRole("img", { name: "L train" })).toBeVisible(); // its line, as a bullet
+  await first.getByRole("button").click();
+  await expect(page.getByLabel("To", { exact: true })).toHaveValue("Bedford Av (L)");
 });
 
 test.describe("with the service worker", () => {

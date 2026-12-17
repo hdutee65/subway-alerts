@@ -26,6 +26,7 @@ import { goMap } from "./routemap";
 import { icon } from "../icons";
 import { type CameWhen, rememberRide } from "../ontime";
 import { type LegTimes, projectLegs, timeline, timesFor } from "./gotimeline";
+import { skyline } from "./skyline";
 
 const NEAR_M = 150; // this close to a station counts as being at it
 const TICK_MS = 5000;
@@ -505,6 +506,7 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
     tipBox.replaceChildren(...(tip ? [tip] : []));
     tipBox.hidden = !tip;
     card.classList.remove("go-soon", "go-now", "go-done");
+    if (view.phase !== "arrived") card.querySelector(".skyline")?.remove();
     action.hidden = false;
 
     // Arrival, and how it compares to the plan.
@@ -543,7 +545,12 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
     }
     if (view.phase === "arrived") {
       card.classList.add("go-done");
-      instruction.textContent = "You've arrived 🎉";
+      // Drawn once: this runs every second, and the train should pull in only the first time.
+      if (!card.querySelector(".skyline")) {
+        const last = [...legs].reverse().find((l) => l.kind === "ride");
+        card.prepend(skyline("arrived", last?.step.route ? routeColor(last.step.route) : "#93abff"));
+      }
+      instruction.textContent = "You've arrived";
       detail.textContent = `${plan.to_name} · ${clockTime(t)}`;
       pillText.textContent = "You've arrived";
       action.textContent = "Done";

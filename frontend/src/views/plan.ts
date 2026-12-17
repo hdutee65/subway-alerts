@@ -38,7 +38,7 @@ import { rideCard } from "./ride";
 import { icon } from "../icons";
 
 const LAST_TRIP = "subway-alerts:last-trip";
-const MY_LOCATION = "📍 My location";
+const MY_LOCATION = "My location";
 const API_TIMEOUT_MS = 8000;
 const LONG_WALK_MIN = 30; // a walk this long to or from a typed place gets a note
 
@@ -960,7 +960,7 @@ function nearMe(explore: () => void): HTMLElement {
   return box;
 }
 
-/** "Save Barclays Center as 🏠 Home / 💼 Work" under a search, or which one it is already. */
+/** "Save Barclays Center as Home / Work" under a search, or which one it is already. */
 function favoriteBar(place: SavedPlace, changed: () => void): HTMLElement {
   const bar = h("div", { class: "fav-bar" });
   const draw = () => {
@@ -1741,7 +1741,7 @@ function tripMap(plan: PlanResponse, option: PlanOption, origin: TripEnd, destin
         h(
           "span",
           { class: "tm-instruction" },
-          isEnd ? "You've arrived 🎉" : "Get off here",
+          isEnd ? "You've arrived" : "Get off here",
           hops > 1 ? h("span", { class: "muted small" }, ` · stop ${hops} after boarding`) : null,
         ),
       ),
@@ -1759,7 +1759,7 @@ function tripMap(plan: PlanResponse, option: PlanOption, origin: TripEnd, destin
         "tm-stop tm-destination tm-place",
         option.arrive_at,
         sign(plan.to_name, true),
-        h("span", { class: "tm-instruction" }, "You've arrived 🎉"),
+        h("span", { class: "tm-instruction" }, "You've arrived"),
       ),
     );
   }

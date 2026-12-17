@@ -1922,7 +1922,7 @@ dialog.sheet::backdrop {
   background:
     radial-gradient(90% 50% at 100% 0%, color-mix(in srgb, var(--line, #4d9bff) 45%, transparent), transparent 70%),
     radial-gradient(80% 40% at 0% 35%, color-mix(in srgb, var(--line, #4d9bff) 22%, transparent), transparent 70%),
-    #090b10;
+    #0d1122;
   transition: background 0.6s;
 }
 .go[hidden] {
@@ -2240,7 +2240,7 @@ dialog.sheet::backdrop {
   height: 15px;
   border-radius: 50%;
   border: 3px solid var(--line, var(--accent));
-  background: #090b10;
+  background: #0d1122;
   flex: none;
 }
 .go-stops li.past .go-dot {
@@ -7458,4 +7458,91 @@ button.near-toward {
 }
 .elevators:not([open]) {
   padding-block: 10px;
+}
+
+/* Search: the station on the left, its lines as bullets on the right, never cut off. */
+.suggest-icon {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.suggest-text {
+  flex: 1;
+}
+.suggest-lines {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 3px;
+  max-width: 112px;
+}
+.car-tip-icon {
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+}
+.status-note .ico {
+  margin-right: 6px;
+  vertical-align: -3px;
+}
+/* The commute form: a week on one row, and menus with our own arrow. */
+.day-chips {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 5px;
+}
+.day-chips .chip {
+  min-width: 0;
+  min-height: 44px;
+  padding: 0;
+  justify-content: center;
+  text-align: center;
+  font-size: 0.82rem;
+}
+.editor select {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 36px;
+  text-overflow: ellipsis;
+  background: var(--bg)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238089ad' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
+    no-repeat right 12px center / 16px;
+}
+/* The end of a trip: your train pulls in and stops over the city. */
+.is-arrived .sky-train {
+  animation: sky-pull-in 2.6s cubic-bezier(0.12, 0.7, 0.2, 1) both;
+}
+@keyframes sky-pull-in {
+  from {
+    transform: translateX(-125px);
+  }
+  to {
+    transform: translateX(150px);
+  }
+}
+.go-card > .skyline {
+  height: 170px;
+  margin: -20px -20px 18px;
+  border-radius: 21px 21px 0 0;
+}
+.go-card.go-done {
+  overflow: hidden;
+  border-color: rgb(255 255 255 / 0.16);
+  background: rgb(255 255 255 / 0.07);
+  box-shadow: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .is-arrived .sky-train {
+    animation: none;
+    transform: translateX(150px);
+  }
+}
+.suggest-text strong {
+  white-space: normal;
+  line-height: 1.25;
+}
+/* The buzz is for the ride; once you're there it has nothing left to say. */
+.go-done ~ .go-note {
+  display: none;
 }
