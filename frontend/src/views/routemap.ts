@@ -972,7 +972,7 @@ function buildingColor(dark: boolean, photo: boolean): ExpressionSpecification {
       ? ["#3a2f2a", "#3d3a36", "#44474b", "#3f4a58", "#4a5c74"]
       : ["#9c7b68", "#a89f92", "#b8b6b1", "#9fb0c2", "#8fa6bf"]
     : dark
-      ? ["#242b37", "#283143", "#2d3a50", "#35465f", "#425878"]
+      ? ["#202848", "#252e55", "#2c3763", "#364373", "#455388"]
       : ["#f7f8fa", "#f2f4f7", "#eaeef3", "#e0e6ee", "#d3dce8"];
   return [
     "interpolate",
@@ -1098,24 +1098,25 @@ const PALETTE = {
     halo: "#ffffff",
     waterLabel: "#3f7fb0",
   },
+  // The night city of the fly-through, on every dark map.
   dark: {
-    land: "#1b2029",
-    residential: "#1e2430",
-    water: "#0e2840",
-    building: "#262c38",
-    buildingEdge: "#2d3442",
-    minor: "#364053",
-    minorEdge: "#1b2029",
-    major: "#4a5570",
-    majorEdge: "#232936",
-    motorway: "#4a5162",
-    motorwayEdge: "#2a303b",
-    rail: "#3a4150",
-    path: "#2a313e",
-    label: "#d3d9e2",
-    labelSoft: "#9aa4b3",
-    halo: "#141920",
-    waterLabel: "#7fb2dc",
+    land: "#12172b",
+    residential: "#151b33",
+    water: "#0c2f5c",
+    building: "#1c2344",
+    buildingEdge: "#262f58",
+    minor: "#2c3763",
+    minorEdge: "#12172b",
+    major: "#4c5685",
+    majorEdge: "#1a2140",
+    motorway: "#8d6b55",
+    motorwayEdge: "#33283a",
+    rail: "#38426f",
+    path: "#212a50",
+    label: "#d3daf3",
+    labelSoft: "#a3add0",
+    halo: "#0d1124",
+    waterLabel: "#7fb2ea",
   },
 };
 
@@ -2694,7 +2695,8 @@ export function heroMap(box: HTMLElement, signal: AbortSignal, onOpen: () => voi
               [Math.max(...lons), Math.max(...lats)],
             ],
             {
-              padding: { top: 80, bottom: 235, left: 40, right: 40 },
+              // Room at the sides for the arrival time, which is centered over the end.
+              padding: { top: 110, bottom: 235, left: 70, right: 70 },
               pitch: 40,
               bearing: 0,
               duration: 1400,

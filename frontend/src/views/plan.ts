@@ -29,7 +29,7 @@ import { openTimeSheet } from "./timesheet";
 import { EARLY_S, cancelReminder, currentReminder, remindToLeave } from "../remind";
 import { isNativeApp } from "../push";
 import { fareLabel, tripFare } from "../fare";
-import { applyPrefs, customized, openPrefsSheet } from "./tripprefs";
+import { applyPrefs, customized, loadPrefs, openPrefsSheet } from "./tripprefs";
 import { type GoHere, heroMap, openExploreMap, openRouteMap } from "./routemap";
 import { walkMap } from "./walkmap";
 import { openEditor, stations } from "./editor";
@@ -1155,7 +1155,7 @@ function planView(
       h(
         "span",
         { class: "route-meta" },
-        h("span", {}, `${clockTime(leave)} → ${clockTime(option.arrive_at)}`),
+        h("strong", {}, `${clockTime(leave)} → ${clockTime(option.arrive_at)}`),
         h("span", {}, optionMeta(option)),
       ),
     );
@@ -1245,7 +1245,7 @@ function planView(
           h(
             "span",
             { class: "muted" },
-            hidden ? ` · ${hidden} left out by your choices` : cards.length > 1 ? " · tap one for the steps" : "",
+            hidden ? ` · ${hidden} left out by your choices` : cards.length > 1 ? " · tap for steps" : "",
           ),
         ),
         tune,
@@ -1369,12 +1369,13 @@ function elevatorNote(option: PlanOption): HTMLElement | null {
     .flatMap((s) => s.elevators ?? [])
     .filter((o) => !seen.has(o.station_name + o.serving) && seen.add(o.station_name + o.serving));
   if (!outages.length) return null;
+  // One line for everyone; opened out from the start if you asked for step-free trips.
   return h(
-    "div",
-    { class: "banner sev-planned elevators", role: "note" },
+    "details",
+    { class: "banner sev-planned elevators", open: loadPrefs().stepFree || undefined },
     h(
-      "strong",
-      {},
+      "summary",
+      { class: "elevators-head" },
       icon("access", 16),
       ` ${outages.length === 1 ? "An elevator is" : `${outages.length} elevators are`} out on this trip`,
     ),

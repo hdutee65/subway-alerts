@@ -1,16 +1,19 @@
 :root {
-  --bg: #f4f5f7;
+  --bg: #f3f3f8;
   --surface: #ffffff;
-  --text: #15191e;
-  --muted: #5b6672;
-  --border: #dde1e6;
-  --accent: #0062cf;
+  --text: #171b33;
+  --muted: #5a6182;
+  --border: #dcdeea;
+  --accent: #3a4fc4;
   --accent-text: #ffffff;
   --good: #1f8a4c;
   --planned: #b77900;
   --delays: #d4570f;
   --suspended: #c8102e;
   --radius: 14px;
+  /* The one color for "do it" buttons: the sky over the city at dusk. */
+  --dusk: linear-gradient(115deg, #ffc46b, #ff9a6b 60%, #f5807a);
+  --dusk-ink: #2b1020;
   --nav-h: 64px;
   color-scheme: light dark;
   font-family:
@@ -27,13 +30,13 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #101418;
-    --surface: #1a2027;
-    --text: #eef1f4;
-    --muted: #9aa5b1;
-    --border: #2b333c;
-    --accent: #4d9bff;
-    --accent-text: #08111c;
+    --bg: #0d1122;
+    --surface: #171e3a;
+    --text: #eef1fb;
+    --muted: #a3add0;
+    --border: #2a3360;
+    --accent: #93abff;
+    --accent-text: #0d1122;
     --good: #45c47c;
     --planned: #f0b43c;
     --delays: #ff8a4c;
@@ -41,13 +44,13 @@
   }
 }
 :root[data-theme="dark"] {
-  --bg: #101418;
-  --surface: #1a2027;
-  --text: #eef1f4;
-  --muted: #9aa5b1;
-  --border: #2b333c;
-  --accent: #4d9bff;
-  --accent-text: #08111c;
+  --bg: #0d1122;
+  --surface: #171e3a;
+  --text: #eef1fb;
+  --muted: #a3add0;
+  --border: #2a3360;
+  --accent: #93abff;
+  --accent-text: #0d1122;
   --good: #45c47c;
   --planned: #f0b43c;
   --delays: #ff8a4c;
@@ -829,7 +832,7 @@ dialog.sheet::backdrop {
   color: #fff;
   background:
     radial-gradient(120% 140% at 100% 0%, color-mix(in srgb, var(--to) 55%, transparent), transparent 60%),
-    radial-gradient(120% 140% at 0% 100%, color-mix(in srgb, var(--from) 45%, transparent), transparent 55%), #0b0d10;
+    radial-gradient(120% 140% at 0% 100%, color-mix(in srgb, var(--from) 45%, transparent), transparent 55%), #12172b;
 }
 .trip-hero::after {
   content: "";
@@ -1791,14 +1794,11 @@ dialog.sheet::backdrop {
   min-height: 36px;
 }
 .map-card .map-fly {
-  border-color: #2f80ff;
-  color: #2f80ff;
+  border-color: transparent;
+  background: var(--dusk) border-box;
+  color: var(--dusk-ink);
   opacity: 1;
-  font-weight: 700;
-}
-.route-map-dark .map-card .map-fly {
-  color: #7fb2ff;
-  border-color: #7fb2ff;
+  font-weight: 800;
 }
 /* The puck riding the route in a fly-through, glowing in the color of the line it's on. */
 .map-puck {
@@ -2292,7 +2292,7 @@ dialog.sheet::backdrop {
   cursor: pointer;
   background:
     radial-gradient(120% 200% at 100% 0%, color-mix(in srgb, var(--line, #4d9bff) 45%, transparent), transparent 60%),
-    #0e1117;
+    #12172b;
   box-shadow: 0 14px 34px rgb(0 0 0 / 0.35);
   animation: fade-up 0.3s ease-out;
 }
@@ -2632,9 +2632,9 @@ button.board-station {
   z-index: 1;
 }
 .explore-chips .chip.chip-on {
-  background: #2f80ff;
-  color: #fff;
-  border-color: #2f80ff;
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: var(--accent);
 }
 /* With search at the top, the map's credits move down a little more. */
 .route-map .explore-top ~ .maplibregl-ctrl-top-left {
@@ -2864,12 +2864,12 @@ button.board-station {
   cursor: pointer;
   background:
     radial-gradient(120% 160% at 100% 0%, color-mix(in srgb, var(--to) 38%, transparent), transparent 60%),
-    radial-gradient(120% 160% at 0% 100%, color-mix(in srgb, var(--from) 30%, transparent), transparent 55%), #0e1117;
+    radial-gradient(120% 160% at 0% 100%, color-mix(in srgb, var(--from) 30%, transparent), transparent 55%), #12172b;
 }
 .route.is-open .route-head {
   background:
     radial-gradient(120% 160% at 100% 0%, color-mix(in srgb, var(--to) 60%, transparent), transparent 60%),
-    radial-gradient(120% 160% at 0% 100%, color-mix(in srgb, var(--from) 50%, transparent), transparent 55%), #0b0d10;
+    radial-gradient(120% 160% at 0% 100%, color-mix(in srgb, var(--from) 50%, transparent), transparent 55%), #12172b;
 }
 .route.is-open .route-head::after {
   content: "";
@@ -2950,7 +2950,7 @@ button.board-station {
 }
 .bar-walk-icon {
   font-size: 12px;
-  background: #0e1117;
+  background: #12172b;
   border-radius: 50%;
   padding: 0 1px;
   line-height: 1;
@@ -4289,11 +4289,11 @@ nav a[aria-current="page"] .nav-icon svg {
   color: #f0a020;
 }
 .theme-dark .theme-swatch {
-  background: #101418;
+  background: #0d1122;
   color: #c9d4ff;
 }
 .theme-system .theme-swatch {
-  background: linear-gradient(135deg, #f4f5f7 50%, #101418 50%);
+  background: linear-gradient(135deg, #f4f5f7 50%, #0d1122 50%);
   color: #7b8794;
 }
 
@@ -5524,10 +5524,10 @@ body.plan-mapped .plan-form.card::after {
   overflow: hidden;
   font-size: 1.15rem;
   letter-spacing: 0.02em;
-  background: linear-gradient(120deg, #2f80ff, #7b5cff, #c04ae0, #2f80ff) 0 0 / 300% 100%;
-  animation: go-flow 6s linear infinite;
+  color: var(--dusk-ink);
+  background: var(--dusk);
   box-shadow:
-    0 10px 26px -6px rgb(123 92 255 / 0.6),
+    0 10px 24px -8px rgb(240 120 90 / 0.65),
     inset 0 1px 0 rgb(255 255 255 / 0.35);
 }
 /* a glint that crosses every few seconds */
@@ -5974,7 +5974,7 @@ body.plan-mapped .plan-form.card::after {
   gap: 12px;
   padding: 12px 12px 12px 16px;
   border-radius: 20px;
-  background: rgb(12 16 22 / 0.78);
+  background: rgb(16 21 46 / 0.86);
   backdrop-filter: blur(14px) saturate(1.3);
   -webkit-backdrop-filter: blur(14px) saturate(1.3);
   border: 1px solid rgb(255 255 255 / 0.12);
@@ -6015,11 +6015,9 @@ body.plan-mapped .plan-form.card::after {
   font-size: 1.05rem;
   font-weight: 800;
   letter-spacing: 0.02em;
-  color: #04210f;
-  background: radial-gradient(circle at 35% 30%, #7dffb5, #3ddc84 55%, #1fae5f);
-  box-shadow:
-    0 6px 20px rgb(61 220 132 / 0.45),
-    inset 0 -3px 0 rgb(0 0 0 / 0.15);
+  color: var(--dusk-ink);
+  background: var(--dusk);
+  box-shadow: 0 6px 20px rgb(240 120 90 / 0.4);
   cursor: pointer;
   animation: go-pulse 2.2s ease-out infinite;
 }
@@ -6029,15 +6027,15 @@ body.plan-mapped .plan-form.card::after {
 @keyframes go-pulse {
   0% {
     box-shadow:
-      0 6px 20px rgb(61 220 132 / 0.45),
-      0 0 0 0 rgb(61 220 132 / 0.5),
+      0 6px 20px rgb(255 160 110 / 0.45),
+      0 0 0 0 rgb(255 160 110 / 0.5),
       inset 0 -3px 0 rgb(0 0 0 / 0.15);
   }
   70%,
   100% {
     box-shadow:
-      0 6px 20px rgb(61 220 132 / 0.45),
-      0 0 0 14px rgb(61 220 132 / 0),
+      0 6px 20px rgb(255 160 110 / 0.45),
+      0 0 0 14px rgb(255 160 110 / 0),
       inset 0 -3px 0 rgb(0 0 0 / 0.15);
   }
 }
@@ -7228,10 +7226,6 @@ button.near-toward {
   border-color: rgb(255 255 255 / 0.14);
   color: #fff;
 }
-.is-night .map-card .map-fly {
-  color: #9cc3ff;
-  border-color: #9cc3ff;
-}
 .map-puck.is-hidden {
   visibility: hidden; /* MapLibre sets a marker's opacity itself */
 }
@@ -7288,4 +7282,174 @@ button.near-toward {
 .go-motion[data-kind="riding"] .go-motion-dot {
   background: #34d399;
   box-shadow: 0 0 0 4px rgb(52 211 153 / 0.22);
+}
+
+/* ===== The city look ===================================================================== */
+.btn-primary {
+  border-color: transparent;
+  background: var(--dusk) border-box;
+  color: var(--dusk-ink);
+  font-weight: 700;
+}
+.btn-primary:disabled {
+  filter: grayscale(0.6);
+}
+.bullet-bus {
+  gap: 4px;
+}
+.skyline {
+  --sky: linear-gradient(#0f1636, #2a2558 62%, #6b3f6e);
+  --far: #1d2450;
+  --near: #131838;
+  --lit: #ffd48a;
+  position: relative;
+  overflow: hidden;
+  height: 132px;
+  background: var(--sky);
+}
+.skyline svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.sky-dusk {
+  --sky: linear-gradient(#2b2a68, #8a4a82 52%, #f0956a);
+  --far: #5a3a72;
+  --near: #262350;
+}
+.sky-dawn {
+  --sky: linear-gradient(#3d4c94, #b97ba0 55%, #ffc9a0);
+  --far: #80639a;
+  --near: #39386e;
+}
+.sky-day {
+  --sky: linear-gradient(#2f5fb8, #6f9ee0 60%, #bcd8f5);
+  --far: #86a6da;
+  --near: #3f5796;
+  --lit: #9db7e6;
+}
+.sky-far {
+  fill: var(--far);
+}
+.sky-near {
+  fill: var(--near);
+}
+.sky-lit {
+  fill: var(--lit);
+}
+.sky-orb {
+  fill: #f4efdc;
+  opacity: 0.9;
+}
+.sky-day .sky-orb {
+  fill: #ffe9a8;
+}
+.sky-stars {
+  stroke: #fff;
+  stroke-width: 1.4;
+  opacity: 0.7;
+}
+.sky-day .sky-stars,
+.sky-dawn .sky-stars {
+  display: none;
+}
+.sky-posts {
+  stroke: #0a0d1f;
+  stroke-width: 2.5;
+}
+.sky-track {
+  stroke: #0a0d1f;
+  stroke-width: 3.5;
+}
+.sky-car {
+  fill: var(--train);
+  stroke: rgb(255 255 255 / 0.35);
+  stroke-width: 0.6;
+}
+.sky-pane {
+  fill: #fff0c9;
+}
+.sky-signal path {
+  stroke: #0a0d1f;
+  stroke-width: 2;
+}
+.sky-signal circle {
+  fill: #45c47c;
+}
+.is-slow .sky-signal circle {
+  fill: #ffc23d;
+}
+.is-stopped .sky-signal circle {
+  fill: #ff4d5e;
+}
+.sky-train {
+  animation: sky-ride 11s linear infinite;
+}
+.is-slow .sky-train {
+  animation-duration: 42s;
+}
+.is-stopped .sky-train {
+  animation: none;
+  transform: translateX(180px);
+}
+@keyframes sky-ride {
+  from {
+    transform: translateX(-125px);
+  }
+  to {
+    transform: translateX(430px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sky-train {
+    animation: none;
+    transform: translateX(150px);
+  }
+}
+/* On Status the scene is the top of the card, with the headline in its sky. */
+.status-hero > .skyline {
+  height: 168px;
+  margin: -16px -16px 14px;
+}
+.status-hero-top {
+  position: absolute;
+  inset: 14px 16px auto;
+  z-index: 1;
+  color: #fff;
+  text-shadow: 0 1px 10px rgb(10 12 40 / 0.55);
+}
+.commute-empty > .skyline {
+  margin: -16px -16px 18px;
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+/* Trip cards: times on their own line, never broken in two; the strip never cuts a name. */
+.route-meta {
+  flex-direction: column;
+  gap: 2px;
+}
+.route-meta strong {
+  color: #fff;
+  font-size: 0.95rem;
+}
+.route-when {
+  gap: 8px;
+}
+.trip-bar > .bar-ride {
+  min-width: max-content;
+  padding: 0 4px;
+}
+.trip-bar > .bar-ride .bullet {
+  box-shadow: none;
+}
+.trip-bar > .bar-wait {
+  min-width: 4px;
+}
+.routes-intro p {
+  white-space: nowrap;
+}
+.elevators-head {
+  font-weight: 700;
+}
+.elevators:not([open]) {
+  padding-block: 10px;
 }

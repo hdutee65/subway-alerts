@@ -25,6 +25,7 @@ const PATHS = {
   star: '<path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>',
   ball: '<circle cx="12" cy="12" r="8.5"/><path d="m12 7.5 3.5 2.6-1.3 4.1H9.8l-1.3-4.1z"/><path d="M12 3.5v4M15.5 10.1l4-1.3M14.2 14.2l2.4 3.4M9.8 14.2l-2.4 3.4M8.5 10.1l-4-1.3"/>',
   food: '<path d="M7 3.5v7a2 2 0 0 0 2 2v8M11 3.5v7a2 2 0 0 1-2 2M9 3.5v5"/><path d="M17 20.5v-17c-2 1-3.5 3.5-3.5 7 0 1.5 1 2.5 3.5 2.5"/>',
+  bus: '<rect x="4" y="4.5" width="16" height="13" rx="2.5"/><path d="M4 11.5h16M7.5 20v-2.5M16.5 20v-2.5"/><circle cx="8" cy="14.5" r=".6" fill="currentColor"/><circle cx="16" cy="14.5" r=".6" fill="currentColor"/>',
   train:
     '<rect x="5.5" y="3.5" width="13" height="13" rx="3"/><path d="M5.5 10.5h13M9 20.5l1.5-4M15 20.5l-1.5-4"/><circle cx="9" cy="13.5" r=".6" fill="currentColor"/><circle cx="15" cy="13.5" r=".6" fill="currentColor"/>',
 } as const;

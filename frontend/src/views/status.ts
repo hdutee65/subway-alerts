@@ -7,7 +7,9 @@ import {
   storageGet,
   storageSet,
 } from "../api";
-import { bullet, isBus, isLirr, richText, routeName, setRoutes } from "../bullets";
+import { bullet, isBus, isLirr, richText, routeColor, routeName, setRoutes } from "../bullets";
+import { icon } from "../icons";
+import { skyline } from "./skyline";
 import { clear, h } from "../dom";
 import { agoLabel, severityClass } from "../format";
 import { type Point, locate, locationBlocked } from "../locate";
@@ -165,6 +167,10 @@ function overview(lines: LineStatus[], scope = "every line"): HTMLElement {
   return h(
     "section",
     { class: `status-hero sev-${mood}` },
+    skyline(
+      suspendedN ? "stopped" : delaysN ? "slow" : "running",
+      routeColor((lines.find((l) => l.severity === (suspendedN ? 3 : delaysN ? 2 : 0)) ?? lines[0])?.route ?? "A"),
+    ),
     h(
       "div",
       { class: "status-hero-top" },
@@ -523,7 +529,10 @@ export async function renderStatus(root: HTMLElement, signal: AbortSignal): Prom
               h(
                 "span",
                 { class: "status-more-bullets", "aria-hidden": "true" },
-                rest.flat().slice(0, 8).map((l) => bullet(l.route, "sm")),
+                rest
+                  .flat()
+                  .slice(0, 8)
+                  .map((l) => bullet(l.route, "sm")),
               ),
               `${rest.flat().length} more with planned work`,
             )
@@ -551,7 +560,7 @@ export async function renderStatus(root: HTMLElement, signal: AbortSignal): Prom
             void findMe(); // look again, even with an answer: you may have moved
           },
         },
-        finding ? h("span", { class: "spinner spinner-sm", "aria-hidden": "true" }) : "📍",
+        finding ? h("span", { class: "spinner spinner-sm", "aria-hidden": "true" }) : icon("pin", 16),
         " Near me",
       ),
       h(

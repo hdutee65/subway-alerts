@@ -1,3 +1,4 @@
+import { icon } from "./icons";
 import type { RouteInfo } from "./api";
 import { h } from "./dom";
 import { splitBullets } from "./format";
@@ -71,7 +72,7 @@ export function bullet(route: string, size: "sm" | "md" | "lg" = "md"): HTMLSpan
       "aria-label": `${label} ${bus ? "bus" : "train"}`,
       role: "img",
     },
-    bus ? ["🚌", " ", label] : label,
+    bus ? [icon("bus", size === "sm" ? 12 : 15), label] : label,
   );
   el.style.setProperty("--bullet-bg", bg);
   el.style.setProperty("--bullet-fg", fg);

@@ -1,5 +1,6 @@
 import { type Commute, type CommuteIn, type NotificationOut, api, hasDevice } from "../api";
-import { bullet } from "../bullets";
+import { bullet, routeColor } from "../bullets";
+import { skyline } from "./skyline";
 import { clear, h, toast } from "../dom";
 import { agoLabel, describeDays, directionLabel, formatWindow, minutesLabel, severityClass } from "../format";
 import { pushState } from "../push";
@@ -271,13 +272,7 @@ function emptyState(): HTMLElement {
   return h(
     "div",
     { class: "empty card commute-empty" },
-    h(
-      "div",
-      { class: "commute-empty-art", "aria-hidden": "true" },
-      bullet("F", "lg"),
-      h("span", { class: "commute-empty-track" }),
-      "🔔",
-    ),
+    skyline("running", routeColor("F")),
     h("p", { class: "commute-empty-title" }, "No commutes yet."),
     h(
       "ol",
