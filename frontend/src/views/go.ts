@@ -26,6 +26,7 @@ import { goMap } from "./routemap";
 import { icon } from "../icons";
 import { type CameWhen, rememberRide } from "../ontime";
 import { type LegTimes, projectLegs, timeline, timesFor } from "./gotimeline";
+import { distanceLabel } from "./compass";
 import { skyline } from "./skyline";
 
 const NEAR_M = 150; // this close to a station counts as being at it
@@ -567,12 +568,7 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
       // How far and how long from where you are right now, at the pace you're walking; the
       // planned minutes until GPS has you.
       const meters = walkM;
-      const away =
-        meters === null
-          ? "—"
-          : meters >= 1000
-            ? `${(meters / 1000).toFixed(1)} km`
-            : `${Math.max(10, Math.round(meters / 10) * 10)} m`;
+      const away = meters === null ? "—" : distanceLabel(meters);
       const mins = meters === null ? step.minutes : walkMinutes(meters, motion());
       const stat = (value: string, label: string) =>
         h("span", { class: "go-stat" }, h("strong", {}, value), h("small", {}, label));

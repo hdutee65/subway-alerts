@@ -173,7 +173,7 @@ export function nearList({ load, pick, plan, empty, max = 8 }: NearListOptions):
           "span",
           { class: "near-notes" },
           w.walk ? h("span", {}, `${w.walk} min walk`) : null,
-          reach !== null && w.walk >= 3 ? h("span", { class: "near-reach" }, `you can make the ${reach} min`) : null,
+          reach !== null && w.walk >= 3 ? h("span", { class: "near-reach" }, `catch the ${clock(reach)}`) : null,
           isLirr(line.route) && w.toward !== routeName(line.route) ? h("span", {}, routeName(line.route)) : null,
           !w.live && times.length ? h("span", {}, "timetable") : null,
           bad && bad.severity > 0

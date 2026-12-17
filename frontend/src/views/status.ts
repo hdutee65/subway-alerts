@@ -38,6 +38,9 @@ const GROUPS = [
   ["SI"],
 ];
 
+const LIVE_MIN = 10; // minutes: older than this isn't "live"
+const ageWords = (min: number) => (min < 60 ? `${Math.round(min)} min` : `${Math.round(min / 60)} h`);
+
 const SEV_LABEL = ["Good service", "Planned work", "Delays", "Suspended"];
 
 type Open = (lines: LineStatus[], from: HTMLElement) => void;
@@ -143,7 +146,7 @@ function lirrRow(line: LineStatus, onOpen: Open): HTMLElement {
 }
 
 /** The whole system at a glance: one bar split by how many lines are in each state. */
-function overview(lines: LineStatus[], scope: string, show: (severity: number) => void): HTMLElement {
+function overview(lines: LineStatus[], scope: string, old: number, show: (severity: number) => void): HTMLElement {
   const counts = [0, 1, 2, 3].map((sev) => lines.filter((l) => Math.max(0, Math.min(3, l.severity)) === sev).length);
   const [, plannedN = 0, delaysN = 0, suspendedN = 0] = counts;
   const bad = delaysN + suspendedN;
@@ -164,7 +167,10 @@ function overview(lines: LineStatus[], scope: string, show: (severity: number) =
       "div",
       { class: "status-hero-top" },
       h("p", { class: "status-hero-title" }, title),
-      h("span", { class: "live-badge", title: "Live from the MTA" }, "Live"),
+      // "Live" only while it is: the MTA's feed sometimes stops updating for a while.
+      old <= LIVE_MIN
+        ? h("span", { class: "live-badge", title: "Live from the MTA" }, "Live")
+        : h("span", { class: "live-badge is-old", title: "The MTA hasn't updated this since" }, `${ageWords(old)} old`),
     ),
     h(
       "div",
@@ -662,7 +668,12 @@ export async function renderStatus(root: HTMLElement, signal: AbortSignal): Prom
       failed && data
         ? h("p", { class: "status-note" }, "Showing the last update: can't reach the server right now.")
         : null,
-      overview(lines, near ? "every line near you" : "every line", showCount),
+      overview(
+        lines,
+        near ? "every line near you" : "every line",
+        (Date.now() / 1000 - data.feed_timestamp) / 60,
+        showCount,
+      ),
       rideCard(signal),
       trouble.length
         ? section(

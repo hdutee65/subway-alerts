@@ -44,7 +44,7 @@ export function setRoutes(r: Record<string, RouteInfo>): void {
 export const isLirr = (route: string): boolean => /^LI\d+$/.test(route);
 
 /** Buses go by their name: "B62", "Bx12", "M15-SBS", "SIM1", NICE's "n6" (build_buses.py). */
-export const isBus = (route: string): boolean => /^(B|BX|BM|M|Q|QM|S|SIM|X|N)\d/i.test(route);
+export const isBus = (route: string): boolean => /^(B|BX|BM|BXM|M|Q|QM|S|SIM|X|N)\d/i.test(route);
 
 export function routeColor(route: string): string {
   return routes[route]?.color ?? FALLBACK[route] ?? (isLirr(route) ? "#4D5357" : isBus(route) ? "#0039A6" : "#7C858C");

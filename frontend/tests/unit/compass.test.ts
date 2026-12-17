@@ -20,9 +20,9 @@ describe("walking guide text", () => {
   });
 
   it("rounds distances", () => {
-    expect(distanceLabel(3)).toBe("10 m");
-    expect(distanceLabel(234)).toBe("230 m");
-    expect(distanceLabel(1530)).toBe("1.5 km");
+    expect(distanceLabel(3)).toBe("50 ft");
+    expect(distanceLabel(234)).toBe("750 ft");
+    expect(distanceLabel(1530)).toBe("1.0 mi");
   });
 
   it("says whether you'll make the train", () => {

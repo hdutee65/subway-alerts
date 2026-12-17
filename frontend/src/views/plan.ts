@@ -1508,7 +1508,9 @@ function tripCard(plan: PlanResponse, option: PlanOption, origin: TripEnd, desti
 
 /** A bar for the trip, one piece per part, sized by how long it takes. */
 function tripBar(option: PlanOption): HTMLElement {
-  const bar = h("span", { class: "trip-bar", "aria-hidden": "true" });
+  // Three rides or more: drop the small stuff so every line's name still fits.
+  const busy = option.steps.filter((s) => s.kind === "ride").length >= 3;
+  const bar = h("span", { class: `trip-bar${busy ? " is-busy" : ""}`, "aria-hidden": "true" });
   for (const step of option.steps) {
     if (step.kind === "walk") {
       if (step.minutes)
@@ -1749,7 +1751,7 @@ function tripMap(plan: PlanResponse, option: PlanOption, origin: TripEnd, destin
       const at = Number(li.dataset.at);
       li.classList.toggle("tm-passed", at - now < -30);
       const eta = li.querySelector(".tm-eta");
-      if (eta) eta.textContent = untilLabel(at, now);
+      if (eta) eta.textContent = untilLabel(at, now).replace(/(\d) h (\d+) min/, "$1h $2m"); // a narrow column
     }
     for (const card of map.querySelectorAll<HTMLElement>(".tm-next-card")) {
       const at = Number(card.dataset.next);
@@ -1806,7 +1808,15 @@ function walkBox(
   if (live && target?.lat) {
     // The first train leaves after the walk plus the wait; the guide says if you're on pace.
     const catchAt = plan.generated_at + (step.minutes + (next?.wait_minutes ?? 0)) * 60;
-    box.append(walkGuide(target, live, { catchAt, route: next?.route ?? "", toward: next?.toward ?? null }));
+    box.append(
+      walkGuide(target, live, {
+        catchAt,
+        route: next?.route ?? "",
+        toward: next?.toward ?? null,
+        bus: next?.mode === "bus",
+        walkS: step.minutes * 60,
+      }),
+    );
     return box;
   }
 
@@ -1945,7 +1955,11 @@ function upcoming(
           onclick: () => stepSheet(step, choices, c.at, live, walk),
         },
         h("strong", {}, nextLabel(c.at, now)),
-        h("small", {}, c.picked ? "yours" : clockTime(c.at)),
+        h(
+          "small",
+          {},
+          c.picked ? "yours" : c.at - now >= 3600 ? untilLabel(c.at, now).replace(/^in | min$/g, "") : clockTime(c.at),
+        ),
       ),
     ),
   );

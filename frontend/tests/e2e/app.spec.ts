@@ -205,7 +205,7 @@ test("starts from your location and points the way to the station", async ({ pag
   await expect(page.getByText(/You're near Bedford Av/)).toBeVisible();
   const guide = page.locator(".compass-guide");
   await expect(guide).toContainText(/Head (north|south|east|west)/);
-  await expect(guide).toContainText(/\d+ m · about \d+ min · there by/);
+  await expect(guide).toContainText(/\d+ (ft|mi) · about \d+ min · there by/);
   await expect(guide).toContainText(/Train at .* (to spare|keep moving|next one)/);
   await expect(page.getByText(/Walk to Bedford Av · \d+ min/)).toBeVisible();
   // Every stop shows a countdown.

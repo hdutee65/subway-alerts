@@ -8,7 +8,6 @@ const H = 220;
 const CX = W / 2;
 const CY = H / 2;
 const R = 92; // pixels from the center to the edge of the drawn area
-const RING_STEPS = [25, 50, 100, 200, 300, 500, 1000, 2000];
 const MAX_LABELS = 6; // more than this and the names pile on top of each other
 let uid = 0; // gradient ids must be unique on the page
 
@@ -39,9 +38,16 @@ export function project(
   return [x, y];
 }
 
+const FT = 3.28084; // feet in a meter
+const FT_STEPS = [250, 500, 1000, 1320, 2640, 5280]; // feet, then a quarter, half and whole mile
+const stepLabel = (m: number): string => {
+  const ft = Math.round(m * FT);
+  return ft <= 1000 ? `${ft} ft` : `${ft / 5280} mi`;
+};
+
 /** The ring spacing that fits about two or three rings inside `radiusM`. */
 export function ringStep(radiusM: number): number {
-  return RING_STEPS.find((s) => radiusM / s <= 3) ?? 2000;
+  return (FT_STEPS.find((ft) => radiusM * FT < ft * 3.5) ?? 10560) / FT;
 }
 
 export interface WalkMap {
@@ -142,7 +148,7 @@ export function walkMap(target: Place, start: { lat: number; lon: number }, othe
     "g",
     { class: "wm-scale", transform: `translate(14 ${H - 14})` },
     el("line", { x1: 0, y1: 0, x2: step * px, y2: 0 }),
-    el("text", { x: step * px + 6, y: 4 }, step >= 1000 ? `${step / 1000} km` : `${step} m`),
+    el("text", { x: step * px + 6, y: 4 }, stepLabel(step)),
   );
   svg.append(
     defs,

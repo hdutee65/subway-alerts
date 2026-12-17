@@ -8,7 +8,7 @@ import { bullet } from "../bullets";
 import { h } from "../dom";
 import { clockTime } from "../format";
 import { localPlanner } from "../offline/data";
-import { bearing, distanceM, walkSeconds } from "../offline/planner";
+import { DETOUR, bearing, distanceM, walkSeconds } from "../offline/planner";
 import { walkStreetMap } from "./routemap";
 import { type Place, walkMap } from "./walkmap";
 import { watchLocation } from "../locate";
@@ -22,9 +22,11 @@ const POINTS = ["north", "northeast", "east", "southeast", "south", "southwest",
 export const compassPoint = (deg: number): string =>
   POINTS[Math.round((((deg % 360) + 360) % 360) / 45) % 8] ?? "north";
 
+/** How far, the way New York says it: feet for a few blocks, then miles. */
 export function distanceLabel(meters: number): string {
-  if (meters < 1000) return `${Math.max(10, Math.round(meters / 10) * 10)} m`;
-  return `${(meters / 1000).toFixed(1)} km`;
+  const feet = meters * 3.28084;
+  if (feet < 1000) return `${Math.max(50, Math.round(feet / 50) * 50)} ft`;
+  return `${(feet / 5280).toFixed(1)} mi`;
 }
 
 /** Which way to turn, given where you face and where the station is (both degrees from north). */
@@ -52,12 +54,18 @@ export interface GuideTrip {
   catchAt: number; // unix seconds the planned train leaves the station
   route: string;
   toward: string | null;
+  bus: boolean;
+  walkS: number; // how long the plan says this walk takes
 }
 
 export function walkGuide(station: { name: string } & Point, start: Point, trip?: GuideTrip): HTMLElement {
   let here = start;
   let heading: number | null = null;
   const startM = Math.max(1, distanceM(start.lat, start.lon, station.lat, station.lon));
+
+  // The plan timed this walk along real streets to the right entrance; this guide only has
+  // the straight line. Scale to the plan, so the two never disagree about making the train.
+  const fit = trip ? Math.min(2.5, Math.max(0.5, trip.walkS / Math.max(30, walkSeconds(startM)))) : 1;
 
   const map = walkMap(station, start, [], true);
   const title = h("strong", { class: "cg-title" });
@@ -101,7 +109,9 @@ export function walkGuide(station: { name: string } & Point, start: Point, trip?
     h(
       "p",
       { class: "muted small cg-note" },
-      "The pin marks the middle of the station; entrances can be on any corner.",
+      trip?.bus
+        ? "The pin marks the bus stop. Check the sign for your bus and direction."
+        : "The pin marks the middle of the station; entrances can be on any corner.",
     ),
   );
 
@@ -115,7 +125,7 @@ export function walkGuide(station: { name: string } & Point, start: Point, trip?
     const meters = distanceM(here.lat, here.lon, station.lat, station.lon);
     const toward = bearing(here.lat, here.lon, station.lat, station.lon);
     const arrived = meters < 40;
-    const walkS = walkSeconds(meters);
+    const walkS = walkSeconds(meters) * fit;
     const now = Date.now() / 1000;
     box.classList.toggle("cg-arrived", arrived);
     // With a compass the map turns so "up" is where you face; without one, up is north.
@@ -124,14 +134,16 @@ export function walkGuide(station: { name: string } & Point, start: Point, trip?
     title.textContent = arrived ? `You're at ${station.name}` : ""; // the chip above already names the station
     turn.textContent = arrived ? "" : heading === null ? `Head ${compassPoint(toward)}` : turnHint(heading, toward);
     detail.textContent = arrived
-      ? "Look for the entrance and head down to the platform."
-      : `${distanceLabel(meters)} · about ${Math.max(1, Math.round(walkS / 60))} min · there by ${clockTime(now + walkS)}`;
+      ? trip?.bus
+        ? "Wait by the bus stop sign."
+        : "Look for the station entrance."
+      : `${distanceLabel(meters * DETOUR)} · about ${Math.max(1, Math.round(walkS / 60))} min · there by ${clockTime(now + walkS)}`;
     const pct = Math.round(Math.min(1, Math.max(0, 1 - meters / startM)) * 100);
     bar.style.width = `${arrived ? 100 : pct}%`;
     progress.setAttribute("aria-valuenow", String(arrived ? 100 : pct));
     if (trip) {
       const p = paceLabel(trip.catchAt - (now + walkS));
-      pace.textContent = `Train at ${clockTime(trip.catchAt)} · ${p.text}`;
+      pace.textContent = `${trip.bus ? "Bus" : "Train"} at ${clockTime(trip.catchAt)} · ${p.text}`;
       pace.dataset.tone = p.tone;
     }
   };

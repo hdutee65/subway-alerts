@@ -1,3 +1,4 @@
+import { isBus } from "../../src/bullets";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -111,5 +112,13 @@ describe("lines near a point (from the station list)", () => {
     const near = linesNear(net, 41.1, -73.0); // out in Long Island Sound
     expect(near?.place).toBeTruthy();
     expect(near!.subway.size + near!.lirr.length).toBeGreaterThan(0);
+  });
+});
+
+describe("bus names", () => {
+  it("knows the Bronx express buses are buses", () => {
+    expect(isBus("BxM2")).toBe(true);
+    expect(isBus("Bx12")).toBe(true);
+    expect(isBus("B")).toBe(false); // the B train
   });
 });

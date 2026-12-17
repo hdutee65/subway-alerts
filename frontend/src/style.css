@@ -7833,3 +7833,43 @@ button.board-times {
   font: inherit;
   cursor: pointer;
 }
+
+/* ===== Long trips and long names ========================================================= */
+.hero-go-text {
+  grid-template-columns: minmax(0, 1fr);
+  overflow: hidden;
+}
+.trip-bar.is-busy {
+  gap: 2px;
+}
+.trip-bar.is-busy .ico-bus,
+.trip-bar.is-busy .bar-walk-icon,
+.trip-bar.is-busy .bar-wait {
+  display: none;
+}
+.trip-bar.is-busy > .bar-walk {
+  min-width: 8px !important;
+}
+.trip-bar.is-busy > .bar-ride {
+  padding: 0 1px;
+}
+.tm-sign {
+  display: inline-block;
+  border-radius: 16px;
+  line-height: 1.25;
+}
+.tm-eta {
+  font-size: 0.7rem;
+  letter-spacing: -0.02em;
+}
+.line-rail .line-chip-ok {
+  position: static;
+  flex: none;
+}
+.live-badge.is-old {
+  color: var(--muted);
+  background: var(--surface);
+}
+.live-badge.is-old::before {
+  animation: none;
+}
