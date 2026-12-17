@@ -11,7 +11,7 @@ import {
   type LineStatus,
 } from "../api";
 import { carTip } from "../boarding";
-import { type Point, locate, locationAllowed } from "../locate";
+import { type Point, locate, locationAllowed, watchLocation } from "../locate";
 import { bullet, isLirr, routeColor, routeLabel, routeName, setRoutes } from "../bullets";
 import { clear, h, toast } from "../dom";
 import { clockTime, entranceText, minutesLabel, stationLabels } from "../format";
@@ -899,6 +899,8 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
   }
 }
 
+const MOVED_M = 200; // about two blocks
+
 /**
  * "Trains near me": departure boards for the stations within a short walk. Opens by itself
  * when location is already allowed; otherwise it waits for a tap, so the app never asks
@@ -908,10 +910,22 @@ function nearMe(explore: () => void): HTMLElement {
   const box = h("section", { class: "card near-me" });
   const exploreBtn = () => h("button", { type: "button", class: "chip", onclick: explore }, icon("map", 16), "Explore");
   const head = () => h("div", { class: "near-head" }, h("h2", {}, "Trains & buses near you"), exploreBtn());
+  // On the move, the list moves with you: a new one each time you're a couple of blocks on.
+  let stopFollowing: (() => void) | null = null;
+  const follow = (from: { lat: number; lon: number }, show: (at: { lat: number; lon: number }) => void) => {
+    let shown = from;
+    stopFollowing?.();
+    stopFollowing = watchLocation((p) => {
+      if (!box.isConnected) return stopFollowing?.();
+      if ((p.accuracy ?? 0) > MOVED_M || distanceM(p.lat, p.lon, shown.lat, shown.lon) < MOVED_M) return;
+      shown = p;
+      show(p);
+    });
+  };
   const open = () => {
     box.replaceChildren(head(), h("p", { class: "muted small" }, "Finding you…"));
     locate()
-      .then((here) => {
+      .then((found) => {
         const pick = (s: LineWay["stop"]) =>
           box.dispatchEvent(
             new CustomEvent("stop-pick", {
@@ -919,14 +933,17 @@ function nearMe(explore: () => void): HTMLElement {
               detail: { id: s.id, name: s.name, lat: s.lat, lon: s.lon, offset_s: 0 },
             }),
           );
-        box.replaceChildren(
-          head(),
-          nearList({
-            load: (signal) => api.departures(here, signal),
-            pick,
-            empty: "No stations or bus stops around here. Plan a trip above.",
-          }),
-        );
+        const show = (here: { lat: number; lon: number }) =>
+          box.replaceChildren(
+            head(),
+            nearList({
+              load: (signal) => api.departures(here, signal),
+              pick,
+              empty: "No stations or bus stops around here. Plan a trip above.",
+            }),
+          );
+        show(found);
+        follow(found, show);
       })
       .catch((err: Error) => {
         box.replaceChildren(head(), h("p", { class: "muted small" }, err.message), button());
@@ -1023,7 +1040,7 @@ function goCard(plan: PlanResponse, option: PlanOption, go: () => void): HTMLEle
           go();
         },
       },
-      "GO",
+      "Start",
     ),
   );
 }

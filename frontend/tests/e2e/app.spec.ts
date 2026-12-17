@@ -327,8 +327,8 @@ test("GO mode walks you through the trip", async ({ page }) => {
   await go.getByRole("button", { name: "I'm on the train" }).click();
   await expect(go.getByRole("heading", { name: /stops? to go|next stop/ })).toBeVisible();
   await expect(go.getByRole("list", { name: "Stops on this train" })).toContainText("Bedford Av");
-  await go.getByRole("group", { name: "Did it come when we said?" }).getByRole("button", { name: "On time" }).click();
-  await expect(go.getByText("Did it come when we said?")).toBeHidden();
+  await go.getByRole("group", { name: "Was it on time?" }).getByRole("button", { name: "On time" }).click();
+  await expect(go.getByText("Was it on time?")).toBeHidden();
   await expect(go.getByRole("list", { name: "Next steps" })).toContainText("Arrive about");
   await go.getByRole("button", { name: "I got off" }).click();
   await expect(go.getByRole("heading", { name: /Walk to/ })).toBeVisible();

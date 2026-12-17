@@ -19,7 +19,8 @@ import { h } from "../dom";
 import { clockTime, entranceText, minutesLabel } from "../format";
 import { haptic } from "../native";
 import { distanceM } from "../offline/planner";
-import { watchLocation } from "../locate";
+import { type LiveFix, watchLocation } from "../locate";
+import { type Motion, type MotionFix, addFix, hasBoarded, hasLeft, motionOf, mph, walkMinutes } from "../motion";
 import { liveIcon, walkThere } from "./departures";
 import { goMap } from "./routemap";
 import { icon } from "../icons";
@@ -31,6 +32,7 @@ const TICK_MS = 5000;
 const LEAVE_TRAIN_S = 60; // after the last stop, move on to the next step this much later
 const TIMES_MS = 30_000; // how often to ask for live departures of the rides ahead
 const SAME_TRAIN_S = 240; // a live time this close to the one you wait for is that same train
+const FAR_WALK_M = 5000; // further off than this, you planned it from somewhere else
 const BOARD_GRACE_S = 120; // a train due "now" still has to be boarded: wait this long for a tap
 
 export interface GoLeg {
@@ -249,6 +251,10 @@ const lineName = (step: PlanStep) =>
       ? `${step.agency === "NICE" ? "NICE " : ""}${step.route ?? ""} bus`
       : `${routeLabel(step.route ?? "")} train`;
 
+/** Our mark for a trip under way: a little train in the line's color. Its windows run while
+ * you're moving. */
+const trainMark = () => h("span", { class: "go-train", "aria-hidden": "true" }, h("i", {}), h("i", {}), h("i", {}));
+
 /** Open GO for one trip option. `onMap` opens the trip on the map. */
 export function startGo(plan: PlanResponse, option: PlanOption, destination: TripEnd, onMap?: () => void): void {
   const legs = goLegs(plan, option, destination);
@@ -290,6 +296,14 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
   }
   bar.append(puck);
 
+  // What the phone says you're doing: walking, standing still, riding.
+  const motionText = h("span", {});
+  const motionChip = h(
+    "p",
+    { class: "go-motion", hidden: true },
+    h("span", { class: "go-motion-dot", "aria-hidden": "true" }),
+    motionText,
+  );
   const instruction = h("h2", { class: "go-title", "aria-live": "polite" });
   const detail = h("p", { class: "go-detail" });
   const picker = h("div", { class: "go-picker", role: "group", "aria-label": "Pick your train" });
@@ -300,7 +314,18 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
   const upcoming = h("ol", { class: "go-next", "aria-label": "Next steps" });
   const tipBox = h("p", { class: "go-tip" });
   const actions = h("div", { class: "go-actions" }, action);
-  const card = h("section", { class: "go-card" }, instruction, detail, tipBox, picker, ask, progress, actions);
+  const card = h(
+    "section",
+    { class: "go-card" },
+    motionChip,
+    instruction,
+    detail,
+    tipBox,
+    picker,
+    ask,
+    progress,
+    actions,
+  );
   const end = h("button", { type: "button", class: "go-icon go-end", "aria-label": "End trip" }, "✕");
   const minimize = h("button", { type: "button", class: "go-icon", "aria-label": "Minimize trip" }, "⌄");
   // Let someone know when you'll be there: text only, never your location.
@@ -323,7 +348,9 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
   const mapBox = h("div", { class: "go-map", "aria-hidden": "true" });
   const liveMap = goMap(mapBox, option, destination, life.signal);
   let mapLeg = -1;
-  let here: { lat: number; lon: number } | null = null;
+  let here: LiveFix | null = null;
+  let track: MotionFix[] = [];
+  const motion = (): Motion => motionOf(track, Date.now());
   let shownStop = -1; // the stop the list last scrolled to (reset for each train)
   const panel = h(
     "div",
@@ -331,7 +358,7 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
     h(
       "header",
       { class: "go-head" },
-      h("span", { class: "go-badge" }, "GO"),
+      trainMark(),
       h("span", { class: "go-to" }, plan.to_name),
       h("span", { class: "go-tools" }, share, mapBtn, minimize, end),
     ),
@@ -357,7 +384,7 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
   const pill = h(
     "button",
     { type: "button", class: "go-pill", "aria-label": "Open trip in progress", hidden: true },
-    h("span", { class: "go-badge" }, "GO"),
+    trainMark(),
     h("span", { class: "go-pill-main" }, pillText, pillEta),
     h("span", { class: "go-pill-track", "aria-hidden": "true" }, pillFill),
   );
@@ -412,10 +439,44 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
     void scheduleRideAlerts(alerts);
   };
 
+  const drawMotion = (view: GoView) => {
+    const { kind, mps } = motion();
+    const text =
+      view.phase === "arrived"
+        ? ""
+        : kind === "riding"
+          ? `Moving · ${mph(mps)}`
+          : kind === "walking"
+            ? view.phase === "ride"
+              ? "Moving slowly"
+              : "You're walking"
+            : kind === "still"
+              ? view.phase === "ride"
+                ? "Stopped"
+                : "Standing still"
+              : view.phase === "ride"
+                ? "No fresh GPS: counting stops by the clock"
+                : "";
+    const going = kind === "walking" || kind === "riding";
+    panel.classList.toggle("is-moving", going);
+    pill.classList.toggle("is-moving", going);
+    motionChip.hidden = !text;
+    motionChip.dataset.kind = kind;
+    if (motionText.textContent !== text) motionText.textContent = text;
+  };
+
+  /** Meters left on this walk from where you really are, or null when that isn't known. */
+  const walkLeft = (leg: GoLeg): number | null => {
+    const goal = leg.target ?? (typeof destination === "string" ? null : destination);
+    // Streets aren't straight: x1.3.
+    return here && goal ? distanceM(here.lat, here.lon, goal.lat, goal.lon) * 1.3 : null;
+  };
+
   const draw = () => {
     const t = now();
     planRideAlerts();
     const view = goView(legs, state, t, near);
+    drawMotion(view);
     const step = view.leg.step;
     if (mapLeg !== state.leg) {
       mapLeg = state.leg;
@@ -448,7 +509,12 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
 
     // Arrival, and how it compares to the plan.
     // This step's end, then every ride after it on the next departure you can make.
-    const stepEnd = view.leg.end + goDelay(state, view, t);
+    // On a walk, from where you are now at your own pace: stand still and the arrival slips.
+    const walkM = view.phase === "walk" ? walkLeft(view.leg) : null;
+    const stepEnd =
+      walkM !== null && walkM < FAR_WALK_M
+        ? t + walkMinutes(walkM, motion()) * 60
+        : view.leg.end + goDelay(state, view, t);
     const spans = view.phase === "arrived" ? [] : projectLegs(legs, state.leg, stepEnd, times, picks);
     const eta = view.phase === "arrived" ? t : (spans[spans.length - 1]?.end ?? stepEnd);
     const late = Math.round((eta - (legs[legs.length - 1]?.end ?? eta)) / 60); // vs. the plan GO started with
@@ -491,16 +557,16 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
       pillText.replaceChildren(icon("walk", 14), ` Walk to ${to}`);
       // How far, from where you are now when GPS has you; else the planned minutes.
       const goal = view.leg.target ?? (typeof destination === "string" ? null : destination);
-      // How far and how long from where you are right now (streets aren't straight: x1.3,
-      // at an easy 80 m a minute); the planned minutes until GPS has you.
-      const meters = here && goal ? distanceM(here.lat, here.lon, goal.lat, goal.lon) * 1.3 : null;
+      // How far and how long from where you are right now, at the pace you're walking; the
+      // planned minutes until GPS has you.
+      const meters = walkM;
       const away =
         meters === null
           ? "—"
           : meters >= 1000
             ? `${(meters / 1000).toFixed(1)} km`
             : `${Math.max(10, Math.round(meters / 10) * 10)} m`;
-      const mins = meters === null ? step.minutes : Math.max(1, Math.round(meters / 80));
+      const mins = meters === null ? step.minutes : walkMinutes(meters, motion());
       const stat = (value: string, label: string) =>
         h("span", { class: "go-stat" }, h("strong", {}, value), h("small", {}, label));
       detail.replaceChildren(
@@ -522,7 +588,7 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
       action.onclick = advance;
       // Turn-by-turn in the phone's own maps, next to the main button.
       actions.replaceChildren(...(goal && mins >= 5 ? [directionsTo(to, goal)] : []), action);
-      if (near && view.leg.target && near === view.leg.target.id && !last) advance();
+      if (near && view.leg.target && near === view.leg.target.id && !last) return advance(); // which draws the next step itself
     } else {
       const stops = step.stops;
       const alight = stops[stops.length - 1];
@@ -577,7 +643,7 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
         notifyOnce(`${state.leg}:here`, `Get off now: ${alight?.name ?? ""}`, "This is your stop.");
         // Move on by itself shortly after, in case the phone is in a pocket.
         const boarded = state.boardedAt ?? state.waitUntil;
-        if (t > boarded + rideSeconds(step) + LEAVE_TRAIN_S + 30) advance();
+        if (t > boarded + rideSeconds(step) + LEAVE_TRAIN_S + 30) return advance();
       } else {
         const one = view.stopsLeft === 1;
         instruction.append(one ? "Your stop is next: get off at the next stop" : `${view.stopsLeft} stops to go`);
@@ -694,12 +760,12 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
       h(
         "div",
         { class: "go-ask-head" },
-        h("strong", {}, "Did it come when we said?"),
+        h("strong", {}, "Was it on time?"),
         h("button", { type: "button", class: "go-ask-skip", onclick: () => done(null) }, "Skip"),
       ),
       h(
         "div",
-        { class: "go-ask-row", role: "group", "aria-label": "Did it come when we said?" },
+        { class: "go-ask-row", role: "group", "aria-label": "Was it on time?" },
         answer("Earlier", "early"),
         answer("On time", "ok"),
         answer("Later", "late"),
@@ -760,14 +826,28 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
   document.addEventListener("visibilitychange", onVisible);
   const stopWatch = watchLocation((p) => {
     const firstFix = !here;
+    const before = motion().kind;
     here = p;
-    if (firstFix) draw(); // now the walk can say how far
+    track = addFix(track, { ...p, t: Date.now() });
+    const move = motion();
+    if (firstFix || move.kind !== before) draw(); // now the walk can say how far
     try {
-      liveMap.me(p);
+      liveMap.me(p, move, goView(legs, state, now(), near).phase === "ride");
     } catch {
       /* keep guiding */
     }
     const leg = legs[state.leg];
+    const phase = goView(legs, state, now(), near);
+    // You got on without tapping: say so ourselves, from when you left the stop.
+    if (leg?.kind === "ride" && phase.phase === "wait" && hasBoarded(leg.step.stops, p, move)) {
+      const gone = distanceM(p.lat, p.lon, leg.step.stops[0]?.lat ?? p.lat, leg.step.stops[0]?.lon ?? p.lon);
+      state.boardedAt = now() - Math.round(gone / move.mps);
+      haptic();
+      draw();
+    }
+    // And off again: on foot, away from your stop.
+    if (leg?.kind === "ride" && phase.phase === "ride" && phase.stopsLeft === 0 && leg.target)
+      if (hasLeft(leg.target, p, move)) return advance();
     const stop = leg ? nearStop(leg, p.lat, p.lon) : null;
     if (stop && stop.id !== near) {
       near = stop.id || undefined;

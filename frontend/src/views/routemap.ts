@@ -9,6 +9,7 @@
 
 import { isDark } from "../theme";
 import type { ExpressionSpecification, FilterSpecification } from "maplibre-gl";
+import { type Motion, alongLine } from "../motion";
 import { locate, locationAllowed, watchLocation } from "../locate";
 import { compassHeading, openStreetView, streetViewReady } from "../streetview";
 import { type LineStatus, type LiveTrain, type NearbyBus, type PlanOption, type TripEnd, api } from "../api";
@@ -20,7 +21,11 @@ import { clockTime, directionLabel, severityClass } from "../format";
 import { loadEntrances } from "../entrances";
 import { localPlanner } from "../offline/data";
 import { distanceM } from "../offline/planner";
+import { FLY_PITCH, flightPlan, safeZoom, stopShares } from "./flight";
+import { cityLayer } from "./citylayer";
+import { nightCity } from "./nightcity";
 import { spotPicker } from "./spot";
+import { CAR_GAP_M, type Car, vehicleLayer } from "./vehicle";
 
 type Position = [number, number]; // [lon, lat], GeoJSON order
 
@@ -578,7 +583,7 @@ const apart = (a?: Position, b?: Position) => (a && b ? distanceM(a[1], a[0], b[
  * from stop to stop. Walks stay straight. The fly-through follows this curve too, so the
  * camera glides round bends instead of snapping at each station.
  */
-export function smoothLines(lines: RouteGeometry["lines"], steps = 8): RouteGeometry["lines"] {
+export function smoothLines(lines: RouteGeometry["lines"], steps = 12): RouteGeometry["lines"] {
   const curve = (c: Position[]): Position[] => {
     if (c.length < 3) return c;
     const out: Position[] = [c[0] as Position];
@@ -587,16 +592,24 @@ export function smoothLines(lines: RouteGeometry["lines"], steps = 8): RouteGeom
       const p1 = c[i] as Position;
       const p2 = c[i + 1] as Position;
       const p3 = (c[i + 2] ?? c[i + 1]) as Position;
+      // Spaced by distance (centripetal): with stops unevenly apart, a plain curve pinches
+      // into a corner at the closer ones.
+      const gap = (a: Position, b: Position) => Math.sqrt(Math.hypot(b[0] - a[0], (b[1] - a[1]) * 1.32));
+      const [g0, g1, g2] = [gap(p0, p1), gap(p1, p2) || 1e-9, gap(p2, p3)];
+      const way = (j: 0 | 1, a: Position, b: Position, d: Position, before: number, after: number) =>
+        before && after
+          ? g1 * ((b[j] - a[j]) / before - (d[j] - a[j]) / (before + after) + (d[j] - b[j]) / after)
+          : p2[j] - p1[j];
       for (let k = 1; k <= steps; k++) {
         const t = k / steps;
         const t2 = t * t;
         const t3 = t2 * t;
-        const at = (j: 0 | 1) =>
-          0.5 *
-          (2 * p1[j] +
-            (p2[j] - p0[j]) * t +
-            (2 * p0[j] - 5 * p1[j] + 4 * p2[j] - p3[j]) * t2 +
-            (3 * p1[j] - p0[j] - 3 * p2[j] + p3[j]) * t3);
+        const at = (j: 0 | 1) => {
+          const m1 = way(j, p0, p1, p2, g0, g1);
+          const m2 = way(j, p1, p2, p3, g1, g2);
+          const d = p2[j] - p1[j];
+          return k === steps ? p2[j] : p1[j] + m1 * t + (3 * d - 2 * m1 - m2) * t2 + (m1 + m2 - 2 * d) * t3;
+        };
         out.push([at(0), at(1)]);
       }
     }
@@ -669,11 +682,17 @@ export function pathSampler(
   };
 }
 
-// High enough that the camera clears Midtown's towers (it sits several hundred meters back
-// from the puck), close enough on foot to read the street names.
-const WALK_ZOOM = 17.6; // street level: you can see the sidewalks
-const RIDE_ZOOM = 16.4; // close over the line, the blocks going by
-const FLY_PITCH = 64; // low over the rooftops
+// As close as the fly-through goes; safeZoom() pulls back from here to clear the rooftops.
+const WALK_ZOOM = 17;
+const RIDE_ZOOM = 16.3;
+const TRAIN_CARS = 4;
+const GO_TRAIN_SIZE = 1.5;
+const GLIDE_DOT_MS = 900; // about the time between two location fixes
+const OVERVIEW_MS = 2200;
+const LEAD_M = 130; // the camera looks this far ahead of the train, so it sits low in the view
+const LOOK_AHEAD_M = 420; // and turns toward the line this far ahead
+const TAIL_M = 700; // light left on the track behind
+const RIDE_WIDTH = ["interpolate", ["exponential", 1.4], ["zoom"], 11, 5.5, 14, 8, 17, 14] as ExpressionSpecification;
 const WALK_ICON =
   '<circle cx="13" cy="4" r="2"/><path d="M9.5 21l2-6 2.5 2.5V21M8 12l1.5-4.5 3.5-1 2.5 3 3 1.5M10.5 8.5L8 12l-2 1"/>';
 const PIN_ICON =
@@ -685,9 +704,6 @@ function hudIcon(paths: string): HTMLElement {
   box.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
   return box;
 }
-
-const TAIL = 0.045; // share of the trip the comet tail stretches behind the puck
-const LOOK_AHEAD = 0.04; // share of the trip the camera looks ahead to choose its heading
 
 /** Compass heading from one point to another, degrees clockwise from north. */
 export function headingBetween(a: Position, b: Position): number {
@@ -1507,7 +1523,9 @@ export async function openRouteMap(
   closeBtn.focus();
 
   let map: { remove(): void } | null = null;
+  let stopCity: () => void = () => undefined;
   const close = () => {
+    stopCity();
     map?.remove();
     overlay.remove();
     document.removeEventListener("keydown", onKey);
@@ -1527,7 +1545,7 @@ export async function openRouteMap(
       center: [(w + e) / 2, (s + n) / 2],
       zoom: still ? 13 : 10.5,
       attributionControl: false, // added at the top, so it doesn't cover the trip card
-      maxPitch: 70,
+      maxPitch: 78, // the fly-through looks out to the horizon
     });
     map = m;
     // Room for the glass card at the bottom and the close button at the top.
@@ -1538,25 +1556,58 @@ export async function openRouteMap(
       const cam = m.cameraForBounds(geo.bounds, { padding, maxZoom: 16, bearing: -17 });
       if (!cam) return;
       const zoom = Math.min(16, (cam.zoom ?? 12) + 0.4);
-      m.flyTo({ ...cam, zoom, pitch: 52, duration: still ? 0 : 2200, essential: true });
+      m.flyTo({ ...cam, zoom, pitch: 52, duration: still ? 0 : OVERVIEW_MS, essential: true });
     };
-    // Fly-through: the camera rides along the trip, low and tilted, turning with the line,
-    // with a glowing puck where "you" are. Dragging the map, or the button, stops it.
+    // Fly-through: a little train runs the trip over the city at night, with the camera
+    // behind and above it. The camera never goes through a building: see flight.ts.
     let sample = pathSampler(path);
-    resample = () => (sample = pathSampler(path));
+    let plan = flightPlan(path);
+    const stopNames = option.steps
+      .filter((x) => x.kind === "ride" && x.stops.length >= 2)
+      .map((x) => x.stops.map((y) => y.name));
+    let stops = stopShares(path, stopNames);
+    const night = nightCity(m);
+    // The route as a point every 15 m or so: what the buildings keep clear of.
+    const trail = (): Position[] => {
+      const n = Math.max(2, Math.min(4000, Math.ceil(plan.meters / 15)));
+      return Array.from({ length: n + 1 }, (_, i) => sample(i / n).at);
+    };
+    const city = cityLayer("fly-city", trail());
+    stopCity = () => city.stop();
+    const vehicle = vehicleLayer("fly-vehicle");
+    resample = () => {
+      sample = pathSampler(path);
+      plan = flightPlan(path);
+      stops = stopShares(path, stopNames);
+      city.route(trail());
+    };
     let flying = 0; // animation frame, 0 when not flying
-    let places: PlaceControls | null = null; // set once the map has loaded
     const puckEl = h("div", { class: "map-puck", "aria-hidden": "true" });
     const puck = new maplibre.Marker({ element: puckEl });
-    let progress = 0; // how far the last fly-through got (0..1), so a pause can resume
+    // The sign of the next stop, standing over it.
+    const signEl = h("div", { class: "fly-sign", "aria-hidden": "true" });
+    const sign = new maplibre.Marker({ element: signEl, anchor: "bottom", offset: [0, -6] });
+    let signed = "";
+    let progress = 0; // how far the last fly-through got (0..1 of its time), so a pause can resume
     const land = (btn: HTMLButtonElement | null) => {
       if (flying) cancelAnimationFrame(flying);
       flying = 0;
-      places?.calm(false);
       if (progress <= 0 || progress >= 1) {
-        puck.remove(); // paused: the puck marks where you stopped
-        fx(false);
+        puck.remove(); // paused: everything stays where it stopped
+        hud.hidden = true;
+        sign.remove();
+        signed = "";
+        vehicle.place([], "", false);
+        // Day comes back once the camera has climbed: up close, the map would flash blank
+        // while it loads its daytime buildings.
+        setTimeout(
+          () => {
+            if (overlay.isConnected && !flying && (progress <= 0 || progress >= 1)) fx(false);
+          },
+          still ? 0 : OVERVIEW_MS,
+        );
       }
+      overlay.classList.remove("is-flying");
       puckEl.classList.remove("arrived");
       if (btn) btn.textContent = progress > 0 && progress < 1 ? "▶ Resume" : "▶ Fly through";
     };
@@ -1564,8 +1615,8 @@ export async function openRouteMap(
     const pause = () => {
       if (flying) land(flyBtn);
     };
-    // While flying: a banner saying what you're doing on this leg, with the trip's progress,
-    // and a white-hot comet tail behind the puck. The rest of the route dims so the tail pops.
+    // While flying: a banner saying what you're doing on this leg, the next stop, and how far
+    // along the trip you are.
     const hudLeg = h("div", { class: "fly-hud-leg" });
     const hudBar = h("div", { class: "fly-hud-bar" });
     const hud = h(
@@ -1574,23 +1625,20 @@ export async function openRouteMap(
       hudLeg,
       h("div", { class: "fly-hud-track" }, hudBar),
     );
-    overlay.append(hud);
+    overlay.append(h("div", { class: "fly-shade", "aria-hidden": "true" }), hud);
     let shownLeg = -1;
+    let hudNote: HTMLElement | null = null;
     const showLeg = (leg: number) => {
       if (leg === shownLeg) return;
       shownLeg = leg;
       const p = path.features[leg]?.properties ?? {};
       const to = String(p.to ?? "");
+      hudNote = p.kind === "ride" ? h("small", {}) : null;
       hudLeg.replaceChildren(
         ...(p.kind === "ride"
           ? [
               bullet(String(p.route ?? ""), "md"),
-              h(
-                "span",
-                {},
-                h("strong", {}, to ? `Riding to ${to}` : "Riding"),
-                p.toward ? h("small", {}, `toward ${String(p.toward)}`) : "",
-              ),
+              h("span", {}, h("strong", {}, to ? `Riding to ${to}` : "Riding"), hudNote),
             ]
           : [hudIcon(WALK_ICON), h("span", {}, h("strong", {}, to ? `Walking to ${to}` : "Walking"))]),
       );
@@ -1598,27 +1646,69 @@ export async function openRouteMap(
       void hudLeg.offsetWidth; // restart the slide-in
       hudLeg.classList.add("is-new");
     };
+    const showStop = (leg: number, f: number, color: string) => {
+      const left = stops.filter((x) => x.leg === leg && x.at > f + 1e-6);
+      const next = left[0];
+      if (hudNote) {
+        const note = !next ? "Get off here" : left.length === 1 ? "Your stop is next" : `${left.length} stops to go`;
+        if (hudNote.textContent !== note) hudNote.textContent = note;
+      }
+      const key = next ? `${leg}:${next.name}` : "";
+      if (key === signed) return;
+      signed = key;
+      if (!next) return void sign.remove();
+      signEl.style.setProperty("--c", color);
+      signEl.replaceChildren(h("span", { class: "fly-sign-name" }, next.name));
+      sign.setLngLat(next.point).addTo(m);
+    };
     const tailSource = () => m.getSource("fly-tail") as { setData(d: object): void } | undefined;
     const fx = (on: boolean) => {
       hud.hidden = !on;
       shownLeg = -1;
-      if (!m.getLayer("trip-ride-glow")) return;
-      m.setPaintProperty("trip-ride-glow", "line-opacity", on ? 0.25 : dark ? 0.75 : 0.35);
-      m.setPaintProperty("trip-ride-flow", "line-opacity", on ? 0 : 0.7);
-      // Flying low, the clean drawn city: crisp streets and 3D buildings (the free aerial
-      // photos are blurry this close). Buildings go a little see-through, so a tower never
-      // hides the route.
-      if (m.getLayer("building-3d")) {
-        m.setPaintProperty("building-3d", "fill-extrusion-opacity-transition", { duration: 600, delay: 0 });
-        m.setPaintProperty("building-3d", "fill-extrusion-opacity", on ? 0.82 : photoMapOn() ? 0.8 : 0.96);
+      signed = "";
+      overlay.classList.toggle("is-night", on);
+      if (!on) {
+        sign.remove();
+        vehicle.place([], "", false);
       }
+      if (!m.getLayer("trip-ride-glow")) return;
+      city.show(on);
+      if (on) night.fall();
+      else night.lift();
+      // The line becomes a thin lit track; the train is the thing to look at.
+      m.setPaintProperty("trip-ride-glow", "line-opacity", on ? 0.55 : dark ? 0.75 : 0.35);
+      m.setPaintProperty("trip-ride-flow", "line-opacity", on ? 0 : 0.7);
+      m.setPaintProperty("trip-ride-casing", "line-opacity", on ? 0 : 1);
+      m.setPaintProperty("trip-ride", "line-width", on ? 5 : RIDE_WIDTH);
+      m.setPaintProperty("trip-walk", "line-color", on || dark ? "#dbe4ee" : "#3d4650");
+      for (const id of ["trip-stop-names", "trip-via"]) m.setLayoutProperty(id, "visibility", on ? "none" : "visible");
       if (!on) tailSource()?.setData({ type: "FeatureCollection", features: [] });
     };
-    let zoomNow = 15.6;
     let flyBtn: HTMLButtonElement | null = null;
     resetFly = () => {
       progress = 0;
       land(flyBtn);
+    };
+    /** Zoom for this kind of leg, pulled back as far as it takes to clear every roof. */
+    const flyZoom = (ride: boolean) =>
+      safeZoom(ride ? RIDE_ZOOM : WALK_ZOOM, FLY_PITCH, (s + n) / 2, m.getContainer().clientHeight);
+    /** The cars behind the front one, each where the line was: they bend round the curves. */
+    const carsAt = (f: number, leg: { from: number }, bus: boolean): Car[] => {
+      const count = bus ? 1 : TRAIN_CARS;
+      const meters = (x: number) => x / plan.meters;
+      return Array.from({ length: count }, (_, i) => {
+        const middle = f - meters(CAR_GAP_M * (i + 0.5));
+        if (middle - meters(10) > leg.from) {
+          const back = sample(middle - meters(10)).at;
+          const front = sample(Math.min(1, middle + meters(10))).at;
+          return { at: sample(middle).at, heading: headingBetween(back, front) };
+        }
+        // Still in the station: lined up straight behind the first bit of track.
+        const a = sample(leg.from + meters(1)).at;
+        const b = sample(leg.from + meters(30)).at;
+        const k = (middle - leg.from) / meters(29);
+        return { at: [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k], heading: headingBetween(a, b) };
+      });
     };
     flyThrough = (btn) => {
       flyBtn = btn;
@@ -1629,27 +1719,24 @@ export async function openRouteMap(
       if (progress >= 1) progress = 0;
       clearPick();
       const from = progress;
+      const { duration } = plan;
       btn.textContent = "❚❚ Pause";
-      const kms = path.features.reduce((n, x) => {
-        const c = x.geometry.type === "LineString" ? x.geometry.coordinates : [];
-        return (
-          n + c.slice(1).reduce((s, q, i) => s + Math.hypot(q[0] - (c[i]?.[0] ?? 0), q[1] - (c[i]?.[1] ?? 0)) * 100, 0)
-        );
-      }, 0);
-      // Up close, slower: about the same speed over the ground at any trip length.
-      const duration = Math.max(12000, Math.min(40000, kms * 2600));
-      const ease = (k: number) => (k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2);
-      const first = sample(ease(from));
+      const ahead = LOOK_AHEAD_M / plan.meters;
+      const lead = LEAD_M / plan.meters;
+      const legAt = (f: number) => plan.legs[sample(f).leg];
+      const start = plan.at(from * duration);
+      const first = sample(start);
+      let looked = 0;
       // Face down the line: from here toward a point a little way ahead.
-      let heading = headingBetween(first.at, sample(Math.min(1, ease(from) + LOOK_AHEAD)).at);
-      let cam: Position = first.at;
+      let heading = headingBetween(first.at, sample(Math.min(1, start + ahead)).at);
+      let zoomNow = flyZoom(!!legAt(start)?.ride);
+      let cam: Position = sample(Math.min(1, start + lead)).at;
       puck.setLngLat(first.at).addTo(m);
-      places?.calm(true);
       fx(true);
+      overlay.classList.add("is-flying");
       showLeg(first.leg);
-      const settle = still ? 0 : from > 0 ? 700 : 1400;
-      zoomNow = path.features[first.leg]?.properties.kind === "walk" ? WALK_ZOOM : RIDE_ZOOM;
-      m.easeTo({ center: first.at, zoom: zoomNow, pitch: FLY_PITCH, bearing: heading, duration: settle });
+      const settle = still ? 0 : from > 0 ? 700 : 2400;
+      m.easeTo({ center: cam, zoom: zoomNow, pitch: FLY_PITCH, bearing: heading, duration: settle, essential: true });
       // Start the clock as if we'd already flown `from` of the way.
       const begin = performance.now() + settle - from * duration;
       let lastT = begin;
@@ -1657,49 +1744,70 @@ export async function openRouteMap(
         if (!overlay.isConnected) return;
         const k = Math.max(from, Math.min(1, (now - begin) / duration));
         progress = k;
-        // Ease in and out so it starts and stops gently.
-        const f = ease(k);
+        const f = plan.at(k * duration);
+        if (now - looked > 250) {
+          looked = now;
+          city.look(sample(plan.at(k * duration + 2500)).at); // where you'll be in a moment
+        }
         const here = sample(f);
+        const leg = legAt(f);
+        const ride = !!leg?.ride;
+        const bus = path.features[here.leg]?.properties.mode === "bus";
         puckEl.style.setProperty("--puck", here.color);
+        puckEl.classList.toggle("is-hidden", ride); // on a ride, the train is you
         puck.setLngLat(here.at);
+        vehicle.place(ride && leg ? carsAt(f, leg, bus) : [], here.color, bus);
         showLeg(here.leg);
+        showStop(here.leg, f, here.color);
         hudBar.style.width = `${(f * 100).toFixed(1)}%`;
         hudBar.style.background = here.color;
-        const comet = tail(path, f - TAIL, f);
+        const comet = tail(path, f - TAIL_M / plan.meters, f);
         comet.properties.color = here.color;
         tailSource()?.setData(comet);
         if (now >= begin + from * duration) {
           // Smoothing by elapsed time, not per frame, so it glides the same at 30 or 120 fps.
-          // The camera trails the puck a touch and turns toward where the line is going,
-          // like a driver looking down the road, instead of snapping to each bend.
-          const dt = Math.min(64, now - lastT);
+          // The camera looks a little ahead of the train and turns toward where the line is
+          // going, like a driver looking down the road, instead of snapping to each bend.
+          const dt = Math.max(0, Math.min(64, now - lastT));
           lastT = now;
-          const follow = 1 - Math.exp(-dt / 260);
-          const turn = 1 - Math.exp(-dt / 700);
-          cam = [cam[0] + (here.at[0] - cam[0]) * follow, cam[1] + (here.at[1] - cam[1]) * follow];
-          const ahead = sample(Math.min(1, f + LOOK_AHEAD)).at;
-          if (ahead[0] !== here.at[0] || ahead[1] !== here.at[1]) {
-            heading = turnToward(heading, headingBetween(here.at, ahead), turn);
-          }
-          // Swoop low and close on foot, pull back a little on a train to see it go.
-          const kindNow = path.features[here.leg]?.properties.kind;
-          zoomNow += ((kindNow === "walk" ? WALK_ZOOM : RIDE_ZOOM) - zoomNow) * (1 - Math.exp(-dt / 900));
-          m.jumpTo({ center: cam, bearing: heading, zoom: zoomNow });
+          const follow = 1 - Math.exp(-dt / 320);
+          const turn = 1 - Math.exp(-dt / 1100);
+          const aim = sample(Math.min(1, f + lead)).at;
+          cam = [cam[0] + (aim[0] - cam[0]) * follow, cam[1] + (aim[1] - cam[1]) * follow];
+          // Not past the end of this leg: braking into a station, keep facing the platform
+          // instead of swinging round to the walk that comes next.
+          const limit = ride && leg ? leg.to : 1;
+          const far = limit - f > 60 / plan.meters ? sample(Math.min(limit, f + ahead)).at : here.at;
+          if (far[0] !== here.at[0] || far[1] !== here.at[1])
+            heading = turnToward(heading, headingBetween(here.at, far), turn);
+          zoomNow += (flyZoom(ride) - zoomNow) * (1 - Math.exp(-dt / 1200));
+          // A slow sway to either side, so the skyline slides past instead of standing still.
+          const sway = still ? 0 : Math.sin((k * duration) / 4200) * 9 * Math.min(1, (k * duration) / 4000);
+          m.jumpTo({ center: cam, bearing: heading + sway, zoom: zoomNow, pitch: FLY_PITCH });
         }
         if (k < 1) flying = requestAnimationFrame(frame);
         else {
-          // Arrived: a burst at the destination, then rise back to the whole trip.
+          // Arrived: a burst at the destination, a slow turn around it, then rise back to the
+          // whole trip.
           flying = 0;
+          puckEl.classList.remove("is-hidden");
           puckEl.classList.add("arrived");
           hudLeg.replaceChildren(hudIcon(PIN_ICON), h("strong", {}, "You're there"));
-          setTimeout(
-            () => {
-              if (!overlay.isConnected || flying) return;
-              land(btn);
-              overview();
-            },
-            still ? 0 : 1600,
-          );
+          const stay = still ? 0 : 3200;
+          if (stay)
+            m.easeTo({
+              center: here.at,
+              bearing: m.getBearing() + 55,
+              pitch: FLY_PITCH,
+              duration: stay,
+              easing: (x) => x * (2 - x),
+              essential: true,
+            });
+          setTimeout(() => {
+            if (!overlay.isConnected || flying) return;
+            land(btn);
+            overview();
+          }, stay);
         }
       };
       flying = requestAnimationFrame(frame);
@@ -1739,7 +1847,7 @@ export async function openRouteMap(
       status.hidden = true;
       // The credits start folded to an (i), like other map apps.
       overlay.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
-      places = dressMap(m, maplibre, dark, (place) => {
+      dressMap(m, maplibre, dark, (place) => {
         close();
         onGo?.(place);
       });
@@ -1750,6 +1858,10 @@ export async function openRouteMap(
       m.addSource("trip-stops", { type: "geojson", data: geo.stops });
       const ride: FilterSpecification = ["==", ["get", "kind"], "ride"];
       const round = { "line-cap": "round", "line-join": "round" } as const;
+      // Under the route and the names: neither is ever hidden by a building.
+      const order = m.getStyle().layers;
+      m.addLayer(city, order[order.findIndex((l) => l.id === "building-3d") + 1]?.id);
+      city.look(sample(0).at); // ready by the time you press Fly through
       m.addLayer({
         id: "trip-walk",
         type: "line",
@@ -1793,10 +1905,7 @@ export async function openRouteMap(
         source: "trip-lines",
         filter: ride,
         layout: round,
-        paint: {
-          "line-color": ["get", "color"],
-          "line-width": ["interpolate", ["exponential", 1.4], ["zoom"], 11, 5.5, 14, 8, 17, 14],
-        },
+        paint: { "line-color": ["get", "color"], "line-width": RIDE_WIDTH },
       });
       m.addLayer({
         id: "trip-ride-flow",
@@ -1817,7 +1926,7 @@ export async function openRouteMap(
         type: "line",
         source: "fly-tail",
         layout: round,
-        paint: { "line-color": ["get", "color"], "line-width": 30, "line-blur": 16, "line-opacity": 0.95 },
+        paint: { "line-color": ["get", "color"], "line-width": 26, "line-blur": 18, "line-opacity": 0.9 },
       });
       m.addLayer({
         id: "fly-tail-core",
@@ -1825,7 +1934,7 @@ export async function openRouteMap(
         source: "fly-tail",
         layout: round,
         paint: {
-          "line-width": 7,
+          "line-width": 5,
           "line-gradient": [
             "interpolate",
             ["linear"],
@@ -1888,6 +1997,8 @@ export async function openRouteMap(
           "text-halo-width": 2,
         },
       });
+
+      m.addLayer(vehicle);
 
       // Tap the route: that leg lights up, the rest steps back, and a card says what it is.
       // A wide invisible line on top makes it easy to hit with a thumb.
@@ -2817,8 +2928,8 @@ export interface GoMap {
   marks(list: GoMark[]): void;
   /** Show the live buses coming to a stop (null: none). */
   bus(want: { stop: string; route: string } | null): void;
-  /** Where you are now. */
-  me(p: { lat: number; lon: number }): void;
+  /** Where you are now, and how you're moving. */
+  me(p: { lat: number; lon: number }, motion?: Motion, aboard?: boolean): void;
   /** What to show: a walk (follow you closely, the street route drawn to `target`), or a
    * ride (frame its stops). */
   focus(
@@ -2841,6 +2952,52 @@ export function goMap(box: HTMLElement, option: PlanOption, destination: TripEnd
   let routedAt = 0;
   let routedFrom: { lat: number; lon: number } | null = null; // where the drawn walk starts
   let heading: number | null = null; // compass, degrees; the map turns to face it on walks
+  let moving: Motion = { kind: "unknown", mps: 0, heading: null };
+  let gliding = 0;
+  // Once you're riding, you're a little train in your line's color, where the phone says you
+  // are, instead of a dot.
+  const train = vehicleLayer("go-vehicle", GO_TRAIN_SIZE);
+  let aboard = false;
+  let facing = 0;
+  const drawTrain = (lon: number, lat: number) => {
+    puck?.getElement().classList.toggle("is-train", aboard);
+    const first = mode.points[0];
+    const ride = option.steps.find(
+      (x) => x.kind === "ride" && x.stops[0]?.lat === first?.lat && x.stops[0]?.lon === first?.lon,
+    );
+    if (!aboard || !ride) return train.place([], "", false);
+    const bus = ride.mode === "bus";
+    const back = ((facing + 180) * Math.PI) / 180;
+    const cars = Array.from({ length: bus ? 1 : TRAIN_CARS }, (_, i): Car => {
+      const north = (Math.cos(back) * CAR_GAP_M * GO_TRAIN_SIZE * i) / 111_320;
+      const east = (Math.sin(back) * CAR_GAP_M * GO_TRAIN_SIZE * i) / (111_320 * Math.cos((lat * Math.PI) / 180));
+      return { at: [lon + east, lat + north], heading: facing };
+    });
+    train.place(cars, ride.color ?? routeColor(ride.route ?? ""), bus);
+  };
+  // Between fixes the dot glides instead of jumping, so it looks like you: moving.
+  const glideTo = (p: { lat: number; lon: number }) => {
+    cancelAnimationFrame(gliding);
+    const dot = puck;
+    if (!dot) return;
+    const from = dot.getLngLat() as { lng: number; lat: number } | undefined;
+    const far = from ? distanceM(from.lat, from.lng, p.lat, p.lon) : Infinity;
+    if (!from || far > 400 || lessMotion()) {
+      dot.setLngLat([p.lon, p.lat]);
+      return drawTrain(p.lon, p.lat);
+    }
+    const start = performance.now();
+    const step = (t: number) => {
+      if (signal.aborted) return;
+      const k = Math.min(1, (t - start) / GLIDE_DOT_MS);
+      const lon = from.lng + (p.lon - from.lng) * k;
+      const lat = from.lat + (p.lat - from.lat) * k;
+      dot.setLngLat([lon, lat]);
+      drawTrain(lon, lat);
+      if (k < 1) gliding = requestAnimationFrame(step);
+    };
+    gliding = requestAnimationFrame(step);
+  };
   let turnedAt = 0;
   const recenter = h(
     "button",
@@ -2965,9 +3122,23 @@ export function goMap(box: HTMLElement, option: PlanOption, destination: TripEnd
         center: [here.lon, here.lat],
         zoom: 17,
         pitch: 50,
-        bearing: heading ?? m.getBearing(),
+        bearing: heading ?? moving.heading ?? m.getBearing(),
         padding: { top: 90, bottom: 10, left: 0, right: 0 },
         duration,
+        essential: true,
+      });
+      return;
+    }
+    if (here && moving.kind === "riding") {
+      // On the train or bus and moving: ride along, the way it's going up the screen.
+      m.easeTo({
+        center: [here.lon, here.lat],
+        zoom: 15.6,
+        pitch: 50,
+        bearing: facing,
+        padding: { top: 70, bottom: 10, left: 0, right: 0 },
+        duration,
+        easing: (x) => x,
         essential: true,
       });
       return;
@@ -3030,6 +3201,8 @@ export function goMap(box: HTMLElement, option: PlanOption, destination: TripEnd
           if (l.type === "line" && /^(highway|road|bridge|tunnel)/.test(l.id))
             map.setPaintProperty(l.id, "line-opacity", 0.3);
       }
+      // The same night city as the fly-through, street names and all.
+      if (!photoMapOn()) nightCity(map, true).fall();
       box.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
       box.classList.add("go-map-ready");
 
@@ -3096,6 +3269,7 @@ export function goMap(box: HTMLElement, option: PlanOption, destination: TripEnd
         h("span", { class: "walk-me-cone" }),
         h("span", { class: "walk-me-dot" }),
       );
+      map.addLayer(train);
       puck = new maplibre.Marker({ element: el, rotationAlignment: "map" });
       if (here) puck.setLngLat([here.lon, here.lat]).addTo(map);
       camera(0);
@@ -3139,14 +3313,24 @@ export function goMap(box: HTMLElement, option: PlanOption, destination: TripEnd
       busFor = want;
       loadBuses();
     },
-    me(p) {
+    me(p, motion, onBoard = false) {
       const first = !here;
       here = p;
+      if (motion) moving = motion;
+      if (onBoard && mode.kind === "ride") {
+        aboard = true;
+        facing = moving.heading ?? lineHeading(p, mode.points) ?? facing;
+      }
+      // No compass? The way you're going is the way you face.
+      if (moving.heading !== null && (heading === null || moving.kind === "riding") && puck) {
+        puck.getElement().classList.add("has-heading");
+        puck.setRotation(moving.heading);
+      }
       if (puck && m) {
-        puck.setLngLat([p.lon, p.lat]);
+        glideTo(p);
         if (!puck.getElement().isConnected) puck.addTo(m);
       }
-      if (mode.kind === "walk") camera(first ? 0 : 700);
+      if (mode.kind === "walk" || moving.kind === "riding") camera(first ? 0 : GLIDE_DOT_MS);
       else if (m && !m.getBounds().contains([p.lon, p.lat])) camera();
       // Draw the walk again from where you really are once you've moved off its start.
       const moved = routedFrom ? distanceM(p.lat, p.lon, routedFrom.lat, routedFrom.lon) : Infinity;
@@ -3157,6 +3341,8 @@ export function goMap(box: HTMLElement, option: PlanOption, destination: TripEnd
         walkRoute();
     },
     focus(kind, points, target) {
+      aboard = false;
+      if (here) drawTrain(here.lon, here.lat);
       mode = { kind, points: points.filter(hasSpot), target: hasSpot(target) ? target : null };
       (m?.getSource("go-walk") as { setData?: (d: unknown) => void } | undefined)?.setData?.({
         type: "FeatureCollection",
@@ -3169,6 +3355,21 @@ export function goMap(box: HTMLElement, option: PlanOption, destination: TripEnd
       pinGoal();
     },
   };
+}
+
+/** Which way the ride's line runs where you are, from stop to stop. */
+function lineHeading(p: { lat: number; lon: number }, line: { lat: number; lon: number }[]): number | null {
+  let best: number | null = null;
+  let bestM = Infinity;
+  for (let i = 1; i < line.length; i++) {
+    const pair = line.slice(i - 1, i + 1);
+    const { off } = alongLine(p, pair);
+    const [a, b] = pair;
+    if (!a || !b || off >= bestM) continue;
+    bestM = off;
+    best = headingBetween([a.lon, a.lat], [b.lon, b.lat]);
+  }
+  return best;
 }
 
 /** A trip as map lines: each ride along its stops in the line's color, walks between. */

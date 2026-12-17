@@ -1965,15 +1965,39 @@ dialog.sheet::backdrop {
   outline: 3px solid #fff;
   outline-offset: 2px;
 }
-.go-badge {
-  padding: 3px 8px;
-  border-radius: 7px;
-  font-size: 0.78rem;
-  font-weight: 900;
-  letter-spacing: 0.08em;
-  background: var(--line, var(--accent));
-  color: #fff;
-  box-shadow: 0 0 16px color-mix(in srgb, var(--line, #4d9bff) 70%, transparent);
+.go-train {
+  flex: none;
+  display: inline-flex;
+  gap: 2px;
+  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--line, #4d9bff) 70%, transparent));
+}
+.go-train i {
+  width: 13px;
+  height: 14px;
+  border-radius: 2px;
+  background:
+    linear-gradient(90deg, #ffe2a6 4px, transparent 4px) 2px 3px / 6px 4px no-repeat content-box,
+    linear-gradient(90deg, #ffe2a6 3px, transparent 3px) 8px 3px / 3px 4px no-repeat,
+    var(--line, var(--accent));
+}
+.go-train i:last-child {
+  border-radius: 2px 7px 3px 2px;
+}
+.is-moving .go-train {
+  animation: go-train-run 0.9s ease-in-out infinite;
+}
+@keyframes go-train-run {
+  50% {
+    transform: translateX(2px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .is-moving .go-train {
+    animation: none;
+  }
+}
+.walk-me.is-train {
+  visibility: hidden; /* you're the train now */
 }
 
 .go-eta {
@@ -5984,13 +6008,12 @@ body.plan-mapped .plan-form.card::after {
 }
 .hero-go-btn {
   flex: none;
-  width: 64px;
+  width: 72px;
   height: 64px;
   border: 0;
-  border-radius: 50%;
-  font-size: 1.25rem;
-  font-weight: 900;
-  font-style: italic;
+  border-radius: 20px;
+  font-size: 1.05rem;
+  font-weight: 800;
   letter-spacing: 0.02em;
   color: #04210f;
   background: radial-gradient(circle at 35% 30%, #7dffb5, #3ddc84 55%, #1fae5f);
@@ -7147,4 +7170,122 @@ button.near-toward {
 }
 .go-pill-track {
   height: 6px;
+}
+
+/* Fly-through: the map's buttons step aside, a soft shade at the edges, the next stop's sign. */
+.route-map .maplibregl-ctrl-top-right,
+.route-map .maplibregl-ctrl-top-left {
+  transition: opacity 0.4s;
+}
+.route-map.is-flying .maplibregl-ctrl-top-right,
+.route-map.is-flying .maplibregl-ctrl-top-left {
+  opacity: 0;
+  pointer-events: none;
+}
+.fly-shade {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.8s;
+  background:
+    linear-gradient(to bottom, rgb(8 10 28 / 0.55), transparent 22%, transparent 68%, rgb(8 10 28 / 0.7)),
+    radial-gradient(120% 80% at 50% 50%, transparent 60%, rgb(8 10 28 / 0.45));
+}
+.is-night .fly-shade {
+  opacity: 1;
+}
+/* Haze where the city meets the sky. The camera's tilt never changes, so neither does the
+   horizon's height on the screen. */
+.fly-shade::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 34%;
+  background: linear-gradient(
+    to bottom,
+    transparent 18%,
+    rgb(240 149 106 / 0.85) 31%,
+    rgb(170 98 120 / 0.62) 37%,
+    rgb(72 48 100 / 0.32) 58%,
+    transparent
+  );
+}
+.is-night .map-card {
+  z-index: 2;
+}
+.is-night .fly-hud {
+  width: min(360px, calc(100% - 136px));
+  top: calc(env(safe-area-inset-top, 0px) + 12px);
+}
+.is-night .map-card {
+  background: rgb(12 16 34 / 0.62);
+  border-color: rgb(255 255 255 / 0.14);
+  color: #fff;
+}
+.is-night .route-map-close {
+  background: rgb(12 16 34 / 0.62);
+  border-color: rgb(255 255 255 / 0.14);
+  color: #fff;
+}
+.is-night .map-card .map-fly {
+  color: #9cc3ff;
+  border-color: #9cc3ff;
+}
+.map-puck.is-hidden {
+  visibility: hidden; /* MapLibre sets a marker's opacity itself */
+}
+.fly-sign {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  animation: fly-sign-in 0.35s ease-out;
+}
+.fly-sign::after {
+  content: "";
+  width: 2px;
+  height: 34px;
+  background: linear-gradient(to bottom, #fff, var(--c));
+}
+.fly-sign-name {
+  padding: 5px 12px;
+  border-radius: 10px;
+  background: #0d1124;
+  border-bottom: 3px solid var(--c);
+  color: #fff;
+  font-weight: 800;
+  font-size: 0.88rem;
+  white-space: nowrap;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.45);
+}
+@keyframes fly-sign-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* GO: what the phone says you're doing right now. */
+.go-motion {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: rgb(255 255 255 / 0.75);
+}
+.go-motion[hidden] {
+  display: none;
+}
+.go-motion-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.4);
+}
+.go-motion[data-kind="walking"] .go-motion-dot,
+.go-motion[data-kind="riding"] .go-motion-dot {
+  background: #34d399;
+  box-shadow: 0 0 0 4px rgb(52 211 153 / 0.22);
 }

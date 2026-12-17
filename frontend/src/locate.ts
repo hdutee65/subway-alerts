@@ -10,6 +10,31 @@ export interface Point {
   lon: number;
 }
 
+/** Where you are, with what else the phone knows about it (null when it doesn't). */
+export interface LiveFix extends Point {
+  speed: number | null; // meters a second
+  heading: number | null; // degrees clockwise from north
+  accuracy: number | null; // good to this many meters
+}
+
+const liveFix = (c: {
+  latitude: number;
+  longitude: number;
+  speed?: number | null;
+  heading?: number | null;
+  accuracy?: number | null;
+}): LiveFix => {
+  // iOS says -1 for "don't know".
+  const known = (v: number | null | undefined) => (typeof v === "number" && v >= 0 ? v : null);
+  return {
+    lat: c.latitude,
+    lon: c.longitude,
+    speed: known(c.speed),
+    heading: known(c.heading),
+    accuracy: known(c.accuracy),
+  };
+};
+
 const native = isNativeApp();
 // Hand back the module, never the plugin itself through a promise: Capacitor plugins answer
 // to any method name, `then` included, so a promise resolving to one never settles.
@@ -57,14 +82,14 @@ export async function locate(timeout = 12000, precise = true): Promise<Point> {
 }
 
 /** Follow the phone as it moves. Returns a function that stops following. */
-export function watchLocation(onMove: (p: Point) => void, maximumAge = 5000): () => void {
+export function watchLocation(onMove: (p: LiveFix) => void, maximumAge = 5000): () => void {
   if (native) {
     let id: string | null = null;
     let stopped = false;
     void plugin().then(({ Geolocation: geo }) =>
       geo
         .watchPosition({ enableHighAccuracy: true, maximumAge }, (pos) => {
-          if (pos) onMove({ lat: pos.coords.latitude, lon: pos.coords.longitude });
+          if (pos) onMove(liveFix(pos.coords));
         })
         .then((watchId) => {
           if (stopped) void geo.clearWatch({ id: watchId });
@@ -79,7 +104,7 @@ export function watchLocation(onMove: (p: Point) => void, maximumAge = 5000): ()
   }
   if (!navigator.geolocation) return () => undefined;
   const id = navigator.geolocation.watchPosition(
-    (pos) => onMove({ lat: pos.coords.latitude, lon: pos.coords.longitude }),
+    (pos) => onMove(liveFix(pos.coords)),
     () => undefined,
     { enableHighAccuracy: true, maximumAge },
   );
@@ -123,16 +148,16 @@ export function useNativeLocation(): void {
       TIMEOUT: 3,
     } as GeolocationPositionError;
   };
-  const position = (p: Point): GeolocationPosition =>
+  const position = (p: Point & Partial<LiveFix>): GeolocationPosition =>
     ({
       coords: {
         latitude: p.lat,
         longitude: p.lon,
-        accuracy: 20,
+        accuracy: p.accuracy ?? 20,
         altitude: null,
         altitudeAccuracy: null,
-        heading: null,
-        speed: null,
+        heading: p.heading ?? null,
+        speed: p.speed ?? null,
       },
       timestamp: Date.now(),
     }) as GeolocationPosition;
