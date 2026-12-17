@@ -64,6 +64,7 @@ export function suggestions(input: HTMLInputElement, labels: string[], onPick: (
           class: "suggest-item",
           // Keep focus in the box so the blur handler doesn't close the list first.
           onpointerdown: (e: Event) => e.preventDefault(),
+          onmousedown: (e: Event) => e.preventDefault(), // an iPhone moves focus on this one
           onclick: pick,
         },
         h("span", { class: "suggest-icon", "aria-hidden": "true" }, icon(glyph, 18)),
@@ -115,7 +116,7 @@ export function suggestions(input: HTMLInputElement, labels: string[], onPick: (
     }, DEBOUNCE_MS);
   });
   input.addEventListener("focus", render);
-  input.addEventListener("blur", () => setTimeout(close, 150));
+  input.addEventListener("blur", () => setTimeout(close, 250));
   input.addEventListener("keydown", (e) => {
     if (e.key === "Escape") close();
     if (e.key === "ArrowDown" && !list.hidden) {

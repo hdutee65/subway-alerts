@@ -6,7 +6,7 @@ import { agoLabel, describeDays, directionLabel, formatWindow, minutesLabel, sev
 import { pushState } from "../push";
 import { loading, problem } from "./common";
 import { openEditor } from "./editor";
-import { alertCard } from "./status";
+import { alertCard } from "./alertcard";
 
 function toInput(c: Commute): CommuteIn {
   return {

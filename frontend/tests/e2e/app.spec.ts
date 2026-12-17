@@ -41,6 +41,28 @@ test("status shows only the lines near you, and every line on request", async ({
   await expect(page.getByRole("button", { name: / train / })).toHaveCount(26);
 });
 
+test("status: tap a time near you, or a count, or pick another place", async ({ page, context }) => {
+  await context.grantPermissions(["geolocation"]);
+  await context.setGeolocation({ latitude: 40.718, longitude: -73.958 });
+  await mockApi(page);
+  await page.goto("./");
+  // The next trains and buses are on the page, and the arrival time opens the line.
+  await page.getByRole("button", { name: /^B62 to Downtown Brooklyn .*Open$/ }).click();
+  const line = page.getByRole("dialog", { name: "B62 bus" });
+  await expect(line.getByRole("button", { name: /^4 min/ })).toBeVisible();
+  await line.getByRole("button", { name: "Close" }).click();
+
+  await page.getByRole("button", { name: /^Near Bedford Av/ }).click();
+  await page.getByLabel("Where are you?").fill("hicks");
+  await page.getByRole("option").first().getByRole("button").click();
+  await expect(page.getByRole("button", { name: /^Near Hicksville/ })).toBeVisible();
+
+  // "Go here" takes the stop to the trip planner.
+  await page.getByRole("button", { name: /^L to 8 Av .*Open$/ }).click();
+  await page.getByRole("dialog", { name: "L train" }).getByRole("button", { name: "Start here" }).click();
+  await expect(page.getByLabel("From", { exact: true })).toHaveValue("Bedford Av (L)");
+});
+
 test("out on Long Island, near me is the LIRR, not every subway line", async ({ page, context }) => {
   await context.grantPermissions(["geolocation"]);
   await context.setGeolocation({ latitude: 40.7684, longitude: -73.5251 }); // Hicksville
@@ -349,10 +371,17 @@ test("shows the next trains near you and at any stop you tap", async ({ page, co
   await expect(near.getByLabel("B62 bus")).toBeVisible();
   await expect(near.getByText("Downtown Brooklyn")).toBeVisible();
   // One row per line: tapping the direction shows the trains going the other way.
-  await near.getByRole("button", { name: /^L to 8 Av/ }).click();
+  await near.getByRole("button", { name: /^L to 8 Av\. Show the other direction/ }).click();
   await expect(near.getByText("Canarsie-Rockaway Pkwy")).toBeVisible();
   await expect(near.getByText("8 Av")).toBeHidden();
-  await near.getByRole("button", { name: "Bedford Av", exact: true }).click();
+  // Tapping anywhere on a row opens that line here: every time is a button.
+  await near.getByText("Bedford Av", { exact: true }).click();
+  const line = page.getByRole("dialog", { name: "L train" });
+  await expect(line.getByRole("button", { name: /^To Canarsie/ })).toHaveAttribute("aria-pressed", "true");
+  await line.getByRole("button", { name: /^8 min/ }).click();
+  await expect(line.getByRole("button", { name: /^8 min/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(line.getByText(/^Leave by/)).toBeVisible(); // 2 minutes' walk before it
+  await line.getByRole("button", { name: /See everything here/ }).click();
   const sheet = page.getByRole("dialog", { name: "Bedford Av" });
   await expect(sheet.getByText("Canarsie-Rockaway Pkwy")).toBeVisible();
   await sheet.getByRole("button", { name: "Start here" }).click();
@@ -405,6 +434,20 @@ test("tap a stop on the map to plan from it, and refresh a trip", async ({ page 
   const plans = page.waitForRequest((r) => r.url().includes("/api/plan"));
   await page.getByRole("button", { name: "Refresh this trip" }).click();
   await plans;
+});
+
+test("tap a train's time in a trip to see when it comes", async ({ page }) => {
+  await mockApi(page);
+  await page.goto("./#plan");
+  await page.getByLabel("From", { exact: true }).fill("Bedford Av (L)");
+  await page.getByLabel("To", { exact: true }).fill("Grand Central-42 St (4 5 6)");
+  await page.getByRole("button", { name: "Find the fastest route" }).click();
+  await openFirstRoute(page);
+  await page.locator("button.tm-next-card:enabled").last().click();
+  const line = page.getByRole("dialog", { name: "L train" });
+  await expect(line.locator('.ls-time[aria-pressed="true"]')).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(line).toBeHidden();
 });
 
 test("suggests stations as you type", async ({ page }) => {

@@ -23,17 +23,18 @@ import { compassPoint, distanceLabel, walkGuide } from "./compass";
 import { type RecentTrip, type SavedPlace, addRecent, addTrip, savedPlaces, setFavorite } from "../saved-places";
 import { matchStations, suggestions } from "./suggest";
 import { liveIcon, stationBoard, walkThere } from "./departures";
-import { type LineWay, nearList } from "./nearby";
+import { type LineWay, type NearLine, nearList } from "./nearby";
 import { departureChoices, startGo } from "./go";
 import { openTimeSheet } from "./timesheet";
-import { EARLY_S, cancelReminder, currentReminder, remindToLeave } from "../remind";
-import { isNativeApp } from "../push";
+import { remindButton } from "./remindbutton";
+import { openLineSheet } from "./linesheet";
+import { onPlanWith } from "./planlink";
 import { fareLabel, tripFare } from "../fare";
 import { applyPrefs, customized, loadPrefs, openPrefsSheet } from "./tripprefs";
 import { type GoHere, heroMap, openExploreMap, openRouteMap } from "./routemap";
 import { walkMap } from "./walkmap";
 import { openEditor, stations } from "./editor";
-import { alertCard } from "./status";
+import { alertCard } from "./alertcard";
 import { rideCard } from "./ride";
 import { icon } from "../icons";
 
@@ -815,23 +816,31 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
     })();
   });
 
+  let closeSheet: (() => void) | null = null;
+  /** Put a stop in the From or To box, and plan if that completes the trip. */
+  const useStop = (stop: LineWay["stop"], side: "from" | "to") => {
+    closeSheet?.(); // a stop's sheet may still be open under the line's
+    const input = side === "from" ? from : to;
+    compact(false);
+    input.value = labelOf.get(stop.id) ?? stop.name;
+    // A bus stop isn't in the station list: use its spot.
+    (side === "from" ? fromSuggest : toSuggest).setPlace(
+      labelOf.has(stop.id) ? null : { name: stop.name, detail: "", lat: stop.lat, lon: stop.lon },
+    );
+    if (side === "from") here = null;
+    haptic();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    // "Go here" with no start means from where you are, like picking a place on the map.
+    if (to.value.trim() && (from.value.trim() || side === "to")) form.requestSubmit();
+    else (side === "from" ? to : from).focus();
+  };
+
   // Tap a stop on the route map: lines there, and plan from or to it.
   root.addEventListener("stop-pick", (e) => {
     const stop = (e as CustomEvent<PlanStop>).detail;
-    const label = labelOf.get(stop.id) ?? stop.name;
-    const use = (input: HTMLInputElement) => {
+    const use = (side: "from" | "to") => {
       close();
-      compact(false);
-      input.value = label;
-      // A bus stop isn't in the station list: use its spot.
-      (input === from ? fromSuggest : toSuggest).setPlace(
-        labelOf.has(stop.id) ? null : { name: stop.name, detail: "", lat: stop.lat, lon: stop.lon },
-      );
-      if (input === from) here = null;
-      haptic();
-      window.scrollTo({ top: 0, behavior: "smooth" });
-      if (from.value.trim() && to.value.trim()) form.requestSubmit();
-      else (input === from ? to : from).focus();
+      useStop(stop, side);
     };
     const lines = data.stations[stop.id]?.routes ?? [];
     const sheet = h(
@@ -861,17 +870,19 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
       h(
         "div",
         { class: "sheet-actions" },
-        h("button", { type: "button", class: "btn btn-ghost", onclick: () => use(from) }, "Start here"),
-        h("button", { type: "button", class: "btn btn-primary", onclick: () => use(to) }, "Go here"),
+        h("button", { type: "button", class: "btn btn-ghost", onclick: () => use("from") }, "Start here"),
+        h("button", { type: "button", class: "btn btn-primary", onclick: () => use("to") }, "Go here"),
       ),
     );
     const backdrop = h("div", { class: "sheet-backdrop", onclick: () => close() }, sheet);
     sheet.addEventListener("click", (ev) => ev.stopPropagation());
     const onKey = (ev: KeyboardEvent) => ev.key === "Escape" && close();
     const close = () => {
+      closeSheet = null;
       backdrop.remove();
       document.removeEventListener("keydown", onKey);
     };
+    closeSheet = close;
     document.addEventListener("keydown", onKey);
     document.body.append(backdrop);
     sheet.querySelector<HTMLButtonElement>(".btn-primary")?.focus();
@@ -879,6 +890,7 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
   });
 
   drawQuick();
+  if (onPlanWith(useStop, signal)) return; // sent here by "Go here" on another screen
   // Coming back to the tab: the trip you were looking at, unless a link asks for another.
   const linked = new URLSearchParams(location.hash.split("?")[1] ?? "");
   const kept = session;
@@ -1043,44 +1055,6 @@ function goCard(plan: PlanResponse, option: PlanOption, go: () => void): HTMLEle
       "Start",
     ),
   );
-}
-
-/**
- * A bell on the trip card: a notification a few minutes before you have to leave. Only
- * when there's time for one (not for "go now"); tap again to cancel.
- */
-function remindButton(leave: number, to: string): HTMLElement | null {
-  if (leave - Date.now() / 1000 < EARLY_S + 120) return null;
-  const btn = h("button", { type: "button", class: "hero-bell" }) as HTMLButtonElement;
-  const draw = () => {
-    const set = currentReminder();
-    const on = !!set && Math.abs(set.at - (leave - EARLY_S)) < 120;
-    btn.classList.toggle("is-on", on);
-    btn.setAttribute("aria-pressed", String(on));
-    btn.setAttribute("aria-label", on ? `Reminder set for ${clockTime(set.at)}. Tap to cancel` : "Remind me to leave");
-    btn.replaceChildren(icon("bell", 20));
-  };
-  btn.addEventListener("click", () => {
-    haptic();
-    if (btn.classList.contains("is-on")) {
-      void cancelReminder().then(() => {
-        toast("Reminder off");
-        draw();
-      });
-      return;
-    }
-    void remindToLeave(leave, to).then((ok) => {
-      const at = currentReminder()?.at;
-      toast(
-        ok && at
-          ? `I'll remind you at ${clockTime(at)}${isNativeApp() ? "" : " (keep this page open)"}`
-          : "Turn on notifications for this app to get reminders",
-      );
-      draw();
-    });
-  });
-  draw();
-  return btn;
 }
 
 /** Cards in the shape of the results, shimmering, while the planner works. */
@@ -1653,6 +1627,7 @@ function tripMap(plan: PlanResponse, option: PlanOption, origin: TripEnd, destin
     const isLast = rides[rides.length - 1] === step;
     const isEnd = isLast && !endsOnFoot; // the train takes you all the way
     const departs = t + step.wait_minutes * 60;
+    const walk = isFirst ? Math.round((t - plan.generated_at) / 60) : 0; // from where you set off
     const times = stopTimes(step, departs);
     if (isEnd) times[times.length - 1] = option.arrive_at;
     const arrives = times[times.length - 1] ?? departs;
@@ -1679,18 +1654,18 @@ function tripMap(plan: PlanResponse, option: PlanOption, origin: TripEnd, destin
               : "",
         ),
         step.mode === "bus"
-          ? busWait(step, plan, departs)
+          ? busWait(step, plan, departs, walk)
           : step.mode === "lirr"
             ? h(
                 "span",
                 {},
                 step.next_trains.length
-                  ? upcoming(step, plan, departs, "trains", step.live)
+                  ? upcoming(step, plan, departs, "trains", step.live, walk)
                   : h("span", { class: "muted small" }, "Timetable train"),
                 h("span", { class: "muted small tm-fare" }, "LIRR fares are separate from the subway"),
               )
             : step.live && step.next_trains.length
-              ? upcoming(step, plan, departs, "trains")
+              ? upcoming(step, plan, departs, "trains", true, walk)
               : h(
                   "span",
                   { class: "muted small" },
@@ -1942,7 +1917,14 @@ function sign(name: string, big: boolean): HTMLElement {
  * The next few live departures as little cards: the one this trip takes is lit,
  * ones already gone are crossed out. The timeline's ticker keeps the minutes current.
  */
-function upcoming(step: PlanStep, plan: PlanResponse, departs: number, noun: string, live = true): HTMLElement {
+function upcoming(
+  step: PlanStep,
+  plan: PlanResponse,
+  departs: number,
+  noun: string,
+  live = true,
+  walk = 0,
+): HTMLElement {
   const now = Date.now() / 1000;
   const choices = departureChoices(step, plan.generated_at, departs, now).slice(0, 4);
   return h(
@@ -1953,13 +1935,47 @@ function upcoming(step: PlanStep, plan: PlanResponse, departs: number, noun: str
       : h("span", { class: "tm-next-live is-timetable" }, "Times"),
     ...choices.map((c) =>
       h(
-        "span",
-        { class: `tm-next-card${c.picked ? " is-yours" : ""}${c.missed ? " is-gone" : ""}`, "data-next": String(c.at) },
+        "button",
+        {
+          type: "button",
+          class: `tm-next-card${c.picked ? " is-yours" : ""}${c.missed ? " is-gone" : ""}`,
+          "data-next": String(c.at),
+          disabled: c.missed,
+          "aria-label": `${clockTime(c.at)}${c.picked ? ", the one this trip takes" : ""}: details`,
+          onclick: () => stepSheet(step, choices, c.at, live, walk),
+        },
         h("strong", {}, nextLabel(c.at, now)),
         h("small", {}, c.picked ? "yours" : clockTime(c.at)),
       ),
     ),
   );
+}
+
+/** The line sheet for a ride in a trip, on the departure that was tapped. */
+function stepSheet(step: PlanStep, choices: { at: number }[], at: number, live: boolean, walk: number): void {
+  const stop = step.stops[0];
+  const route = step.route ?? "";
+  if (!stop) return;
+  const fetchedAt = Date.now();
+  const line: NearLine = {
+    key: route,
+    route,
+    bus: step.mode === "bus",
+    agency: step.agency ?? null,
+    color: step.color ?? routeColor(route),
+    textColor: "#ffffff",
+    ways: [
+      {
+        toward: step.toward ?? step.stops[step.stops.length - 1]?.name ?? "",
+        stop,
+        walk,
+        minutes: choices.map((c) => (c.at - fetchedAt / 1000) / 60),
+        live,
+        every: null,
+      },
+    ],
+  };
+  openLineSheet({ get: () => ({ line, fetchedAt }), at });
 }
 
 function nextLabel(at: number, now: number): string {
@@ -1969,10 +1985,10 @@ function nextLabel(at: number, now: number): string {
 }
 
 /** When the bus comes: live from Bus Time, NICE's timetable, or how often it runs. */
-function busWait(step: PlanStep, plan: PlanResponse, departs: number): HTMLElement {
+function busWait(step: PlanStep, plan: PlanResponse, departs: number, walk: number): HTMLElement {
   const nice = step.agency === "NICE";
-  if (step.live && step.next_trains.length) return upcoming(step, plan, departs, "buses");
-  if (nice && step.next_trains.length) return upcoming(step, plan, departs, "buses", false);
+  if (step.live && step.next_trains.length) return upcoming(step, plan, departs, "buses", true, walk);
+  if (nice && step.next_trains.length) return upcoming(step, plan, departs, "buses", false, walk);
   return h(
     "span",
     { class: "muted small" },

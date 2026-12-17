@@ -98,7 +98,7 @@ describe("picking a spot on the map", () => {
       return Promise.resolve(new Response(JSON.stringify(answers[url]), { status: 200 }));
     });
     const went: unknown[] = [];
-    const spot = spotPicker((p) => went.push(p), vi.fn());
+    const spot = spotPicker((p) => went.push(p), vi.fn(), vi.fn());
     document.body.append(spot.pin, spot.sheet);
     const on: Record<string, () => void> = {};
     let zoom = 11;

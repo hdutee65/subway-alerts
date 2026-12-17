@@ -9,6 +9,7 @@ import {
 } from "../api";
 import { bullet, isBus, isLirr, richText, routeColor, routeName, setRoutes } from "../bullets";
 import { icon } from "../icons";
+import { alertCard } from "./alertcard";
 import { skyline } from "./skyline";
 import { clear, h } from "../dom";
 import { agoLabel, severityClass } from "../format";
@@ -18,6 +19,7 @@ import { localPlanner } from "../offline/data";
 import { distanceM } from "../offline/planner";
 import { savedPlaces } from "../saved-places";
 import { loading, problem } from "./common";
+import { nearList } from "./nearby";
 import { suggestions } from "./suggest";
 import { rideCard } from "./ride";
 
@@ -35,23 +37,6 @@ const GROUPS = [
   ["GS", "FS", "H"],
   ["SI"],
 ];
-
-export function alertCard(alert: AlertOut): HTMLElement {
-  const details = h(
-    "details",
-    { class: `alert-card sev-${severityClass(alert.severity)}` },
-    h(
-      "summary",
-      {},
-      h("span", { class: "alert-type" }, alert.type, alert.active_now ? "" : " (upcoming)"),
-      h("span", { class: "alert-header" }, ...richText(alert.header)),
-    ),
-  );
-  if (alert.description) {
-    details.append(h("p", { class: "alert-desc" }, ...richText(alert.description)));
-  }
-  return details;
-}
 
 const SEV_LABEL = ["Good service", "Planned work", "Delays", "Suspended"];
 
@@ -158,7 +143,7 @@ function lirrRow(line: LineStatus, onOpen: Open): HTMLElement {
 }
 
 /** The whole system at a glance: one bar split by how many lines are in each state. */
-function overview(lines: LineStatus[], scope = "every line"): HTMLElement {
+function overview(lines: LineStatus[], scope: string, show: (severity: number) => void): HTMLElement {
   const counts = [0, 1, 2, 3].map((sev) => lines.filter((l) => Math.max(0, Math.min(3, l.severity)) === sev).length);
   const [, plannedN = 0, delaysN = 0, suspendedN = 0] = counts;
   const bad = delaysN + suspendedN;
@@ -190,7 +175,12 @@ function overview(lines: LineStatus[], scope = "every line"): HTMLElement {
       "div",
       { class: "status-counts" },
       counts.map((n, i) =>
-        h("span", { class: `status-count sev-${severityClass(i)}` }, h("strong", {}, String(n)), SEV_LABEL[i]),
+        h(
+          "button",
+          { type: "button", class: `status-count sev-${severityClass(i)}`, disabled: !n, onclick: () => show(i) },
+          h("strong", {}, String(n)),
+          SEV_LABEL[i],
+        ),
       ),
     ),
   );
@@ -323,6 +313,8 @@ export async function renderStatus(root: HTMLElement, signal: AbortSignal): Prom
 
   const detail = h("section", { class: "line-detail", "aria-live": "polite" });
   let selected: string | null = null;
+  let nearNow: HTMLElement | null = null; // the next trains and buses around you; keeps itself fresh
+  let place: HTMLElement | null = null; // "type where you are", while it's open
 
   // Alerts open right under the line you tapped; tap it again to close.
   const showDetail = (lines: LineStatus[] | undefined, from?: HTMLElement) => {
@@ -404,9 +396,21 @@ export async function renderStatus(root: HTMLElement, signal: AbortSignal): Prom
     }
     found.picked = picked;
     note = null;
+    place = null;
     saveNear(found);
-    void api
-      .departures(spot, signal)
+    // One request for both: the board you see, and which buses to ask the status of.
+    const board = api.departures(spot, signal);
+    let first: Promise<DeparturesResponse> | null = board;
+    nearNow = nearList({
+      load: (s) => {
+        const ready = first;
+        first = null;
+        return ready ?? api.departures(spot, s);
+      },
+      empty: "Nothing due close by right now.",
+      max: 4,
+    });
+    void board
       .then((dep) => {
         const buses = nearbyLines(dep).buses;
         if (nearbyCache !== found || buses.join() === found.buses.join()) return;
@@ -447,6 +451,14 @@ export async function renderStatus(root: HTMLElement, signal: AbortSignal): Prom
       autocomplete: "off",
     });
     const box = h("div", { class: "status-picker" }, input);
+    input.addEventListener("blur", () =>
+      setTimeout(() => {
+        if (redrawn && document.activeElement !== input) {
+          redrawn = false;
+          draw();
+        }
+      }, 400),
+    );
     const home = savedPlaces().home;
     void localPlanner().then((planner) => {
       const byName = new Map<string, Point>();
@@ -481,9 +493,28 @@ export async function renderStatus(root: HTMLElement, signal: AbortSignal): Prom
     return box;
   };
 
+  /** Open (or close) the box for picking another place. */
+  const choosePlace = () => {
+    haptic();
+    note = note ? null : "Type a station, town or address:";
+    place = null;
+    draw();
+    if (!note) return;
+    root.querySelector(".status-note")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    root.querySelector<HTMLInputElement>(".status-place-input")?.focus({ preventScroll: true });
+  };
+
   let drawn = 0;
+  let redrawn = false; // a refresh came in while you were typing a place
   const draw = () => {
     if (signal.aborted) return;
+    // A refresh takes the page apart and puts it back: hold the keyboard where it was, or
+    // typing a place would stop halfway.
+    const typing = document.activeElement;
+    if (note && !showAll && typing instanceof HTMLInputElement && root.contains(typing)) {
+      redrawn = true;
+      return; // the new status shows as soon as you've picked or left the box
+    }
     clear(root);
     // Animate the first real draw only: refreshes and location updates shouldn't flash.
     root.classList.toggle("status-settled", drawn > 0);
@@ -506,7 +537,22 @@ export async function renderStatus(root: HTMLElement, signal: AbortSignal): Prom
     const goodBuses = [...good.values()].filter((l) => isBus(l.route));
     const goodRail = [...good.values()].filter((l) => isLirr(l.route));
     const section = (title: string, ...body: (HTMLElement | null)[]) =>
-      h("section", { class: "status-section" }, h("h2", { class: "status-h" }, title), ...body);
+      h("section", { class: "status-section" }, h("h2", { class: "status-h", tabindex: "-1" }, title), ...body);
+    // Tap a count: go to those lines, with the planned work unfolded if that's the one.
+    const showCount = (severity: number) => {
+      haptic();
+      if (severity === 1 && !plannedOpen) {
+        plannedOpen = true;
+        draw();
+      }
+      const want = lines.find((l) => (severity === 0 ? l.severity < 1 : l.severity === severity));
+      const row = [...root.querySelectorAll<HTMLElement>(".line")].find((el) =>
+        (el.dataset.routes ?? el.dataset.route ?? "").split(" ").includes(want?.route ?? ""),
+      );
+      const title = row?.closest(".status-section")?.querySelector<HTMLElement>(".status-h");
+      title?.scrollIntoView({ behavior: "smooth", block: "start" });
+      title?.focus({ preventScroll: true });
+    };
     // Planned work rarely changes today's trip, so a long list folds after a few lines.
     const plannedSection = (groups: LineStatus[][]) => {
       const folded = !plannedOpen && groups.length > PLANNED_SHOWN + 1;
@@ -562,6 +608,7 @@ export async function renderStatus(root: HTMLElement, signal: AbortSignal): Prom
           onclick: () => {
             haptic();
             showAll = false;
+            (document.activeElement as HTMLElement | null)?.blur(); // done typing a place
             void findMe(); // look again, even with an answer: you may have moved
           },
         },
@@ -594,16 +641,28 @@ export async function renderStatus(root: HTMLElement, signal: AbortSignal): Prom
         "header",
         { class: "view-head" },
         h("h1", {}, "Line status"),
-        h("p", { class: "muted small" }, `${where} · ${updated}`),
+        h(
+          "p",
+          { class: "muted small status-where" },
+          near
+            ? h(
+                "button",
+                { type: "button", class: "status-place", "aria-expanded": String(!!note), onclick: choosePlace },
+                where,
+                h("span", { class: "time-caret", "aria-hidden": "true" }, "▾"),
+              )
+            : where,
+          ` · ${updated}`,
+        ),
       ),
       scope,
       !showAll && note
-        ? h("div", { class: "status-note", role: "status" }, h("p", {}, icon("pin", 16), note), picker())
+        ? h("div", { class: "status-note", role: "status" }, h("p", {}, icon("pin", 16), note), (place ??= picker()))
         : null,
       failed && data
         ? h("p", { class: "status-note" }, "Showing the last update: can't reach the server right now.")
         : null,
-      overview(lines, near ? "every line near you" : "every line"),
+      overview(lines, near ? "every line near you" : "every line", showCount),
       rideCard(signal),
       trouble.length
         ? section(
@@ -615,6 +674,7 @@ export async function renderStatus(root: HTMLElement, signal: AbortSignal): Prom
             ),
           )
         : null,
+      near && nearNow ? section("Next near you", nearNow) : null,
       planned.length ? plannedSection(groupTrouble(planned)) : null,
       goodRail.length
         ? section(
@@ -643,11 +703,7 @@ export async function renderStatus(root: HTMLElement, signal: AbortSignal): Prom
       near && !showAll && !note
         ? h(
             "button",
-            {
-              type: "button",
-              class: "status-change",
-              onclick: () => ((note = "Type a station, town or address:"), draw()),
-            },
+            { type: "button", class: "status-change", onclick: choosePlace },
             "Not where you are? Pick a place",
           )
         : null,

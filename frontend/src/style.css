@@ -7546,3 +7546,290 @@ button.near-toward {
 .go-done ~ .go-note {
   display: none;
 }
+
+/* ===== Tappable times: rows near you, and the sheet for one line at one stop ============== */
+.near-line {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+.near-line:active {
+  transform: scale(0.985);
+}
+.near-toward {
+  min-height: 0;
+  font-weight: 800;
+}
+.near-stop {
+  min-height: 0;
+  text-decoration: none;
+}
+.near-flip {
+  grid-column: 3;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin: 0 -6px;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  color: var(--text);
+  background: color-mix(in srgb, var(--c) 18%, transparent);
+  cursor: pointer;
+}
+button.near-time {
+  grid-column: 4;
+  justify-content: center;
+  min-width: 64px;
+  min-height: 60px;
+  margin: -8px -8px -8px 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+}
+.sheet {
+  max-height: 88dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.line-sheet {
+  padding-bottom: 0;
+}
+.line-sheet .sheet-actions {
+  position: sticky;
+  bottom: 0;
+  margin: 0 -16px;
+  padding: 10px 16px calc(16px + env(safe-area-inset-bottom));
+  background: var(--surface);
+}
+.ls-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.ls-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.ls-close {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.ls-ways {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.ls-way {
+  flex: 1 0 auto;
+  max-width: 240px;
+  min-height: 52px;
+  padding: 6px 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  border: 1.5px solid var(--border);
+  border-radius: 16px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ls-way small,
+.ls-stop small,
+.ls-leave small {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+.ls-way[aria-pressed="true"] {
+  border-color: var(--c);
+  background: color-mix(in srgb, var(--c) 16%, transparent);
+}
+.ls-stop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ls-stop-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+button.ls-stop-btn {
+  cursor: pointer;
+}
+.ls-stop-btn > span:last-child {
+  display: grid;
+}
+.ls-stop .walk-there {
+  flex: none;
+  min-height: 44px;
+}
+.ls-times {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
+  gap: 8px;
+}
+.ls-times:empty {
+  display: none;
+}
+.ls-time {
+  display: grid;
+  gap: 3px;
+  justify-items: center;
+  align-content: center;
+  min-height: 66px;
+  border: 1.5px solid var(--border);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--c) 7%, transparent);
+  color: var(--text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.ls-time strong {
+  font-size: 1.2rem;
+}
+.ls-time small {
+  color: var(--muted);
+}
+.ls-time.is-missed {
+  border-style: dashed;
+  color: var(--muted);
+}
+.ls-time[aria-pressed="true"] {
+  border: 1.5px solid var(--c);
+  background: color-mix(in srgb, var(--c) 24%, transparent);
+}
+.ls-leave {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--good) 12%, transparent);
+}
+.ls-leave > div {
+  display: grid;
+  gap: 2px;
+}
+.ls-leave p {
+  margin: 0;
+}
+.ls-leave strong {
+  font-size: 1.15rem;
+}
+.ls-leave.is-now {
+  background: color-mix(in srgb, var(--planned) 18%, transparent);
+}
+.ls-leave.is-missed {
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+.ls-leave .hero-bell {
+  width: 46px;
+  height: 46px;
+  border-color: var(--border);
+  background: var(--surface);
+}
+.ls-leave .hero-bell.is-on {
+  background: #ffd166;
+}
+.ls-alerts summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  font-weight: 700;
+  color: var(--sev);
+  cursor: pointer;
+}
+/* A trip's train cards and a stop's board open the same sheet. */
+button.tm-next-card {
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+button.tm-next-card.is-yours {
+  color: #04210f;
+}
+button.tm-next-card:disabled {
+  cursor: default;
+}
+/* Status: the place and the counts are buttons too. */
+.status-place {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  margin: -12px 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+button.status-count {
+  min-height: 56px;
+  justify-content: center;
+  margin: -4px;
+  padding: 4px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+button.status-count:active {
+  background: color-mix(in srgb, var(--sev) 16%, transparent);
+}
+button.status-count:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.status-h {
+  outline: none;
+  scroll-margin-top: calc(env(safe-area-inset-top) + 16px);
+}
+.board-tap {
+  cursor: pointer;
+}
+button.board-times {
+  min-width: 64px;
+  min-height: 48px;
+  justify-content: center;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}

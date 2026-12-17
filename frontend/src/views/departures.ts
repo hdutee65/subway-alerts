@@ -6,6 +6,8 @@
 import { type Board, type BusBoard, type BusStop, type DeparturesResponse, api } from "../api";
 import { bullet, routeColor } from "../bullets";
 import { h } from "../dom";
+import { openLineSheet } from "./linesheet";
+import { nearLines } from "./nearby";
 
 const REFRESH_MS = 30_000;
 
@@ -47,11 +49,12 @@ export function liveIcon(): HTMLElement {
 }
 
 /** The big minutes on the right of a board row: first train large, the next ones small. */
+/** It's the button for its row: the click goes on up to the row, which opens the line. */
 function bigTimes(times: number[], live: boolean, label: string): HTMLElement {
   const [first, ...rest] = times;
   return h(
-    "span",
-    { class: "board-times", "aria-label": label },
+    "button",
+    { type: "button", class: "board-times", "aria-label": label },
     h(
       "span",
       { class: "board-first" },
@@ -67,11 +70,11 @@ function bigTimes(times: number[], live: boolean, label: string): HTMLElement {
   );
 }
 
-function boardRow(board: Board, fetchedAt: number): HTMLElement {
+function boardRow(board: Board, fetchedAt: number, open: () => void): HTMLElement {
   const times = board.minutes.map((m) => minutesNow(m, fetchedAt, Date.now()));
   const row = h(
     "li",
-    { class: "board" },
+    { class: "board board-tap", onclick: open },
     bullet(board.route, "lg"),
     h(
       "span",
@@ -79,7 +82,11 @@ function boardRow(board: Board, fetchedAt: number): HTMLElement {
       h("strong", {}, "→ ", board.toward ?? (board.direction === "N" ? "Uptown" : "Downtown")),
       h("small", { class: "muted" }, board.live ? "Live" : "Timetable"),
     ),
-    bigTimes(times, board.live, `Next trains in ${times.join(", ")} minutes`),
+    bigTimes(
+      times,
+      board.live,
+      `${board.route} to ${board.toward ?? board.direction}, in ${times.join(", ")} minutes. Open`,
+    ),
   );
   row.style.setProperty("--c", routeColor(board.route));
   return row;
@@ -136,20 +143,29 @@ export function liveBoards(
 
 /** The board for one station, for the stop sheet. */
 export function stationBoard(stationId: string): HTMLElement {
+  let latest: { data: DeparturesResponse; fetchedAt: number } | null = null;
+  const open = (route: string, toward: string | null) => {
+    const get = () => {
+      const line = latest && nearLines(latest.data).find((l) => l.route === route);
+      return latest && line ? { line, fetchedAt: latest.fetchedAt } : null;
+    };
+    openLineSheet({ get, toward: toward ?? undefined });
+  };
   return liveBoards(
     (signal) => api.departures(stationId, signal),
     (data, fetchedAt) => {
+      latest = { data, fetchedAt };
       // A complex is several station ids with the same name: show their lines as one board.
       const boards = data.stations.flatMap((s) => s.boards).sort((a, b) => (a.minutes[0] ?? 99) - (b.minutes[0] ?? 99));
       const first = data.stations[0];
-      const buses = busBoards(data.bus_stops ?? [], fetchedAt);
+      const buses = busBoards(data.bus_stops ?? [], fetchedAt, open);
       if (!first) return [buses ?? h("p", { class: "muted small" }, "Nothing due right now.")];
       return [
         boards.length
           ? h(
               "ul",
               { class: "board-list" },
-              boards.map((b) => boardRow(b, fetchedAt)),
+              boards.map((b) => boardRow(b, fetchedAt, () => open(b.route, b.toward))),
             )
           : h("p", { class: "muted small" }, "No trains due right now."),
       ];
@@ -175,11 +191,11 @@ function busPill(board: BusBoard): HTMLElement {
   return pill;
 }
 
-function busRow(board: BusBoard, fetchedAt: number): HTMLElement {
+function busRow(board: BusBoard, fetchedAt: number, open: () => void): HTMLElement {
   const times = board.minutes.map((m) => minutesNow(m, fetchedAt, Date.now()));
   const row = h(
     "li",
-    { class: "board" },
+    { class: "board board-tap", onclick: open },
     busPill(board),
     h(
       "span",
@@ -198,7 +214,7 @@ function busRow(board: BusBoard, fetchedAt: number): HTMLElement {
       ),
     ),
     times.length
-      ? bigTimes(times, board.live, `Next buses in ${times.join(", ")} minutes`)
+      ? bigTimes(times, board.live, `${board.route} to ${board.destination}, in ${times.join(", ")} minutes. Open`)
       : h(
           "span",
           { class: "board-times" },
@@ -210,7 +226,11 @@ function busRow(board: BusBoard, fetchedAt: number): HTMLElement {
 }
 
 /** Bus stops near you with their next buses, under the train boards. */
-export function busBoards(stops: BusStop[], fetchedAt: number): HTMLElement | null {
+export function busBoards(
+  stops: BusStop[],
+  fetchedAt: number,
+  open: (route: string, toward: string) => void,
+): HTMLElement | null {
   if (!stops.length) return null;
   return h(
     "section",
@@ -236,7 +256,7 @@ export function busBoards(stops: BusStop[], fetchedAt: number): HTMLElement | nu
         h(
           "ul",
           { class: "board-list" },
-          stop.boards.map((b) => busRow(b, fetchedAt)),
+          stop.boards.map((b) => busRow(b, fetchedAt, () => open(b.route, b.destination))),
         ),
       ),
     ),

@@ -7,6 +7,7 @@ import { icon } from "../icons";
 import { haptic } from "../native";
 import { distanceM } from "../offline/planner";
 import { type LineWay, nearList } from "./nearby";
+import type { TripSide } from "./planlink";
 import type { GoHere } from "./routemap";
 
 const PICK_ZOOM = 13; // further out, the middle of the screen is half a borough
@@ -25,7 +26,11 @@ export interface SpotPicker {
   watch(m: SpotMap): void;
 }
 
-export function spotPicker(go: GoHere, pickStop: (stop: LineWay["stop"]) => void): SpotPicker {
+export function spotPicker(
+  go: GoHere,
+  pickStop: (stop: LineWay["stop"]) => void,
+  plan: (stop: LineWay["stop"], side: TripSide) => void,
+): SpotPicker {
   const pin = h(
     "div",
     { class: "spot-pin", "aria-hidden": "true", hidden: true },
@@ -82,6 +87,7 @@ export function spotPicker(go: GoHere, pickStop: (stop: LineWay["stop"]) => void
       nearList({
         load: (s) => api.departures(at, s),
         pick: pickStop,
+        plan,
         empty: "No stations or bus stops around here.",
         max: 5,
       }),

@@ -9,6 +9,8 @@ import { clockTime, severityClass } from "../format";
 import { icon } from "../icons";
 import { haptic } from "../native";
 import { liveBoards, liveIcon, minutesNow } from "./departures";
+import { openLineSheet } from "./linesheet";
+import type { TripSide } from "./planlink";
 
 /** One direction of a line, from the closest stop that has it. */
 export interface LineWay {
@@ -100,16 +102,18 @@ const clock = (minutes: number) => clockTime(Math.floor(Date.now() / 1000) + min
 
 export interface NearListOptions {
   load: (signal: AbortSignal) => Promise<DeparturesResponse>;
-  pick: (stop: LineWay["stop"]) => void; // a stop's name was tapped
+  pick?: (stop: LineWay["stop"]) => void; // everything at one stop, from the line's sheet
+  plan?: (stop: LineWay["stop"], side: TripSide) => void; // "Go here" there (default: the trip planner)
   empty: string;
   max?: number; // rows before "Show all"
 }
 
 /** The list itself, keeping its own times fresh while it's on screen. */
-export function nearList({ load, pick, empty, max = 8 }: NearListOptions): HTMLElement {
+export function nearList({ load, pick, plan, empty, max = 8 }: NearListOptions): HTMLElement {
   // Kept here, not in the rows: they're drawn again every few seconds.
   const way = new Map<string, number>();
   const status = new Map<string, LineStatus>();
+  let latest: { lines: NearLine[]; fetchedAt: number } = { lines: [], fetchedAt: 0 };
   let all = false;
   let asked = false;
   let again: () => void = () => undefined;
@@ -138,33 +142,33 @@ export function nearList({ load, pick, empty, max = 8 }: NearListOptions): HTMLE
     const tag = line.bus
       ? h("span", { class: "near-bus", "aria-label": `${line.route} bus` }, line.route)
       : bullet(line.route, "lg");
-    const toward = h("strong", {}, w.toward);
+    const open = () =>
+      openLineSheet({
+        get: () => {
+          const now = latest.lines.find((l) => l.key === line.key);
+          return now ? { line: now, fetchedAt: latest.fetchedAt } : null;
+        },
+        toward: w.toward,
+        status: status.get(line.route),
+        pickStop: pick,
+        plan,
+      });
     const el = h(
       "li",
-      { class: "near-line" },
+      {
+        class: "near-line",
+        // The whole row opens it, so there's nothing small to aim for; the time is the
+        // button a keyboard or a screen reader gets.
+        onclick: (e: Event) => {
+          if (!(e.target as Element).closest("button")) open();
+        },
+      },
       tag,
       h(
         "div",
         { class: "near-main" },
-        // The direction is the button that flips it: no extra button squeezing the names.
-        line.ways.length > 1
-          ? h(
-              "button",
-              {
-                type: "button",
-                class: "near-toward",
-                "aria-label": `${line.route} to ${w.toward}. Show the other direction`,
-                onclick: () => {
-                  way.set(line.key, at + 1);
-                  haptic();
-                  again();
-                },
-              },
-              toward,
-              icon("swap", 16),
-            )
-          : h("span", { class: "near-toward" }, toward),
-        h("button", { type: "button", class: "near-stop", onclick: () => pick(w.stop) }, w.stop.name),
+        h("strong", { class: "near-toward" }, w.toward),
+        h("span", { class: "near-stop" }, w.stop.name),
         h(
           "span",
           { class: "near-notes" },
@@ -177,15 +181,35 @@ export function nearList({ load, pick, empty, max = 8 }: NearListOptions): HTMLE
             : null,
         ),
       ),
+      line.ways.length > 1
+        ? h(
+            "button",
+            {
+              type: "button",
+              class: "near-flip",
+              "aria-label": `${line.route} to ${w.toward}. Show the other direction`,
+              onclick: () => {
+                way.set(line.key, at + 1);
+                haptic();
+                again();
+              },
+            },
+            icon("swap", 18),
+          )
+        : null,
       h(
-        "span",
+        "button",
         {
+          type: "button",
           class: "near-time",
-          "aria-label": times.length
-            ? `In ${times.join(", ")} minutes`
-            : w.every
-              ? `Every ${w.every} minutes`
-              : "No times",
+          onclick: open,
+          "aria-label": `${line.route} to ${w.toward} from ${w.stop.name}, ${
+            times.length
+              ? `in ${times.join(", ")} minutes`
+              : w.every
+                ? `about every ${w.every} minutes`
+                : "no times right now"
+          }. Open`,
         },
         next !== undefined
           ? h(
@@ -231,6 +255,7 @@ export function nearList({ load, pick, empty, max = 8 }: NearListOptions): HTMLE
 
   const { el, redraw } = liveBoards(load, (data, fetchedAt) => {
     const lines = nearLines(data);
+    latest = { lines, fetchedAt };
     if (!lines.length) return [h("p", { class: "muted small" }, empty)];
     askStatus(lines);
     const shown = all ? lines : lines.slice(0, max);

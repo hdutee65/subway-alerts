@@ -25,6 +25,7 @@ import { FLY_PITCH, flightPlan, safeZoom, stopShares } from "./flight";
 import { cityLayer } from "./citylayer";
 import { nightCity } from "./nightcity";
 import { spotPicker } from "./spot";
+import { planWith } from "./planlink";
 import { CAR_GAP_M, type Car, vehicleLayer } from "./vehicle";
 
 type Position = [number, number]; // [lon, lat], GeoJSON order
@@ -2273,6 +2274,10 @@ export async function openExploreMap(onGo: GoHere): Promise<void> {
     },
     // A stop's name: show that stop on the map, with its own "Go here".
     (stop) => controls?.showPlace({ name: stop.name, lat: stop.lat, lon: stop.lon }, "Stop"),
+    (stop, side) => {
+      close();
+      planWith(stop, side);
+    },
   );
   // Search and filters float at the top, in glass.
   let controls: PlaceControls | null = null;

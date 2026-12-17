@@ -50,6 +50,7 @@ describe("bus boards", () => {
     walk_minutes: 2,
     boards,
   });
+  const open = () => undefined;
   const board = (extra: Partial<BusStop["boards"][number]>): BusStop["boards"][number] => ({
     route: "M7",
     destination: "W Village",
@@ -63,11 +64,11 @@ describe("bus boards", () => {
   });
 
   it("shows nothing when there are no stops", () => {
-    expect(busBoards([], Date.now())).toBeNull();
+    expect(busBoards([], Date.now(), open)).toBeNull();
   });
 
   it("without live times, says how often the bus comes", () => {
-    const text = busBoards([stop([board({})])], Date.now())?.textContent ?? "";
+    const text = busBoards([stop([board({})])], Date.now(), open)?.textContent ?? "";
     expect(text).toContain("heading southwest");
     expect(text).toContain("W Village");
     expect(text).toContain("every 8 min");
@@ -76,10 +77,11 @@ describe("bus boards", () => {
 
   it("labels live MTA times and NICE's timetable", () => {
     const now = Date.now();
-    const live = busBoards([stop([board({ minutes: [3, 12], live: true })])], now)?.textContent ?? "";
+    const live = busBoards([stop([board({ minutes: [3, 12], live: true })])], now, open)?.textContent ?? "";
     expect(live).toContain("Live");
     expect(live).toContain("3");
-    const nice = busBoards([stop([board({ route: "n6", minutes: [20], agency: "NICE" })])], now)?.textContent ?? "";
+    const nice =
+      busBoards([stop([board({ route: "n6", minutes: [20], agency: "NICE" })])], now, open)?.textContent ?? "";
     expect(nice).toContain("NICE · Timetable");
   });
 });
