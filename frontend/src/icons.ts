@@ -10,6 +10,7 @@ const PATHS = {
   map: '<path d="M9 4 3.5 6v14L9 18l6 2 5.5-2V4L15 6z"/><path d="M9 4v14M15 6v14"/>',
   locate: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/>',
   walk: '<circle cx="13" cy="4.5" r="1.6"/><path d="m10 21 2-6 2.5 2.5V21M8 12l2.5-4.5L14 8l2 3.5h2.5M10.5 7.5 9 14"/>',
+  up: '<path d="M12 20V5M5.5 11.5 12 5l6.5 6.5"/>',
   play: '<path d="M8 5.5v13l10-6.5z" fill="currentColor"/>',
   signal: '<path d="M4 20h0M8 20v-4M12 20v-8M16 20V8M20 20V4"/><path d="M3 3l18 18"/>',
   access: '<circle cx="12" cy="4.5" r="1.6"/><path d="M6 8.5h12M12 8.5v5l-3 7M12 13.5l3 7"/>',

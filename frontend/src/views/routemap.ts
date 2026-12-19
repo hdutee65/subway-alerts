@@ -24,6 +24,7 @@ import { distanceM } from "../offline/planner";
 import { FLY_PITCH, flightPlan, safeZoom, stopShares } from "./flight";
 import { cityLayer } from "./citylayer";
 import { nightCity } from "./nightcity";
+import { type Street, type Turn, type WalkProgress, turnsOf, walkProgress } from "../turns";
 import { spotPicker } from "./spot";
 import { planWith } from "./planlink";
 import { CAR_GAP_M, type Car, vehicleLayer } from "./vehicle";
@@ -2963,6 +2964,8 @@ export interface GoMap {
   marks(list: GoMark[]): void;
   /** Show the live buses coming to a stop (null: none). */
   bus(want: { stop: string; route: string } | null): void;
+  /** The next turn of the walk you're on, or null: not walking, no street path, or off it. */
+  walk(): WalkProgress | null;
   /** Where you are now, and how you're moving. */
   me(p: { lat: number; lon: number }, motion?: Motion, aboard?: boolean): void;
   /** What to show: a walk (follow you closely, the street route drawn to `target`), or a
@@ -2974,7 +2977,14 @@ export interface GoMap {
   ): void;
 }
 
-export function goMap(box: HTMLElement, option: PlanOption, destination: TripEnd, signal: AbortSignal): GoMap {
+/** `onPath`: the street path of a walk just arrived (see walk()). */
+export function goMap(
+  box: HTMLElement,
+  option: PlanOption,
+  destination: TripEnd,
+  signal: AbortSignal,
+  onPath: () => void = () => undefined,
+): GoMap {
   let m: MapInstance | null = null;
   let puck: InstanceType<MapLib["Marker"]> | null = null;
   let here: { lat: number; lon: number } | null = null;
@@ -3116,14 +3126,35 @@ export function goMap(box: HTMLElement, option: PlanOption, destination: TripEnd
     goal = new lib.Marker({ element: el, anchor: "bottom" }).setLngLat([t.lon, t.lat]).addTo(m);
   };
 
+  // The walk's street path, and its turns. The streets' names come with the map's tiles, some
+  // of them a little later, so turns are worked out again until each has its name.
+  let walked: Position[] = [];
+  let turns: Turn[] = [];
+  let namedAt = 0;
+  const nameTurns = () => {
+    if (!turns.length) turns = turnsOf(walked, []);
+    if (!m?.getSource("openmaptiles") || turns.every((t) => t.street) || Date.now() - namedAt < 3000) return;
+    namedAt = Date.now();
+    const streets: Street[] = [];
+    for (const f of m.querySourceFeatures("openmaptiles", { sourceLayer: "transportation_name" })) {
+      const name: unknown = f.properties.name_en ?? f.properties.name;
+      if (typeof name !== "string") continue;
+      const g = f.geometry;
+      if (g.type === "LineString") streets.push({ name, line: g.coordinates as Position[] });
+      else if (g.type === "MultiLineString")
+        for (const line of g.coordinates) streets.push({ name, line: line as Position[] });
+    }
+    turns = turnsOf(walked, streets);
+  };
+
   const walkRoute = () => {
     const target = mode.target;
-    if (!m || !here || !target || mode.kind !== "walk") return;
+    if (!here || !target || mode.kind !== "walk") return; // the map may still be loading: the turns don't need it
     routedAt = Date.now();
     const from = here;
     routedFrom = from;
     // A straight dashed line at once (and for long walks the street service won't draw).
-    (m.getSource("go-walk") as { setData?: (d: unknown) => void } | undefined)?.setData?.({
+    (m?.getSource("go-walk") as { setData?: (d: unknown) => void } | undefined)?.setData?.({
       type: "Feature",
       properties: {},
       geometry: {
@@ -3137,7 +3168,12 @@ export function goMap(box: HTMLElement, option: PlanOption, destination: TripEnd
     api
       .walk(from, target)
       .then((r) => {
+        if (signal.aborted || mode.target !== target) return; // an answer for the walk before
         if (r.coordinates.length < 2) return; // no street route (too far): the straight line stays
+        walked = r.coordinates;
+        turns = [];
+        namedAt = 0;
+        onPath();
         (m?.getSource("go-walk") as { setData?: (d: unknown) => void } | undefined)?.setData?.({
           type: "Feature",
           properties: {},
@@ -3336,6 +3372,11 @@ export function goMap(box: HTMLElement, option: PlanOption, destination: TripEnd
   signal.addEventListener("abort", () => window.removeEventListener("deviceorientation", onTurn, true));
 
   return {
+    walk() {
+      if (mode.kind !== "walk" || !here || walked.length < 2) return null;
+      nameTurns();
+      return walkProgress(walked, turns, here);
+    },
     marks(list) {
       const key = JSON.stringify(list);
       if (key === markKey) return;
@@ -3383,6 +3424,7 @@ export function goMap(box: HTMLElement, option: PlanOption, destination: TripEnd
         type: "FeatureCollection",
         features: [],
       });
+      walked = [];
       touchedAt = 0;
       recenter.hidden = true;
       camera();

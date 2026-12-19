@@ -5057,7 +5057,7 @@ nav a[aria-current="page"] .nav-icon svg {
   transform: scale(0.9);
 }
 
-/* "Walk there": a pill that opens walking directions to the stop */
+/* "Walk there": a pill that starts our walking guide to the stop */
 .walk-there {
   display: inline-flex;
   align-items: center;
@@ -5069,7 +5069,8 @@ nav a[aria-current="page"] .nav-icon svg {
   font-weight: 700;
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 12%, transparent);
-  text-decoration: none;
+  border: 0;
+  text-align: left;
   transition: transform 0.15s;
 }
 .walk-there:active {
@@ -5687,16 +5688,6 @@ body.plan-mapped .plan-form.card::after {
   color: #eafff4;
   background: rgb(6 32 22 / 0.85);
   border: 1px solid rgb(61 255 160 / 0.5);
-}
-
-.la-google {
-  color: #7fd4ff;
-  font-weight: 600;
-  text-decoration: none;
-  white-space: nowrap;
-}
-.la-google:hover {
-  text-decoration: underline;
 }
 
 /* Street View: shimmer until the photo is there, instead of Google's grey box. */
@@ -6363,18 +6354,7 @@ body.go-open .plan-hero .hero-canvas {
   visibility: hidden;
 }
 
-/* GO walk: directions in the phone's maps, and a note on very long walks. */
-.go-walk-links {
-  display: flex;
-  margin-top: 10px;
-}
-.go-walk-links .walk-there {
-  padding: 7px 12px;
-  font-size: 0.85rem;
-}
-.go-walk-links .walk-there::after {
-  content: " directions";
-}
+/* GO walk: a note on very long walks. */
 .go-long-walk {
   display: block;
   padding: 10px 12px;
@@ -6542,8 +6522,8 @@ body.go-open .plan-hero .hero-canvas {
 /* GO while walking: the map is the main thing, so it grows; the card says how far and how
    long in big numbers, then the button(s). */
 .go.go-walking .go-map {
-  height: 50vh;
-  max-height: 480px;
+  height: 33vh;
+  max-height: 360px;
   transition: height 0.4s ease;
 }
 .go-walk-stats {
@@ -6610,22 +6590,6 @@ body.go-open .plan-hero .hero-canvas {
   flex: 1;
   margin-top: 0;
 }
-.go-actions .walk-there {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 54px;
-  padding: 0 16px;
-  border-radius: 16px;
-  font-weight: 700;
-  background: rgb(255 255 255 / 0.1);
-}
-.go-actions .walk-there::after {
-  content: none;
-}
-
 /* Tapped a leg of the trip on the map: what it is, in a small card. */
 .leg-pop {
   display: grid;
@@ -7958,4 +7922,41 @@ button.board-times {
   margin: -6px 0 14px;
   color: #f0b43c;
   font-size: 0.95rem;
+}
+
+/* GO, walking: the next turn, big enough to read at arm's length. */
+.go-turn {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 14px;
+  align-items: center;
+  margin: 0 0 4px;
+  padding: 14px 16px;
+  border-radius: 22px;
+  color: var(--dusk-ink);
+  background: var(--dusk);
+}
+.go-turn[hidden] {
+  display: none;
+}
+.go-turn-arrow {
+  grid-row: 1 / 4;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  transition: transform 0.4s ease;
+}
+.go-turn-far {
+  font-size: 1.5rem;
+  font-weight: 800;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.go-turn strong {
+  font-size: 1.15rem;
+  line-height: 1.2;
+}
+.go-turn small {
+  font-size: 0.88rem;
 }

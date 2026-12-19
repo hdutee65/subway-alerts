@@ -71,6 +71,17 @@ export async function mockApi(
     if (path === "/api/places/at")
       return json(route, { name: "76 Nottingham Road", detail: "New Hyde Park", lat: 40.757, lon: -73.6787 });
     if (path === "/api/buses/live") return json(route, []);
+    if (path === "/api/walk") {
+      // Two blocks: east, then north. It starts and ends where it was asked to.
+      const { start, end } = route.request().postDataJSON() as Record<"start" | "end", { lat: number; lon: number }>;
+      return json(route, {
+        coordinates: [
+          [start.lon, start.lat],
+          [end.lon, start.lat],
+          [end.lon, end.lat],
+        ],
+      });
+    }
     if (path === "/api/departures" || path === "/api/departures/near") {
       const near = path.endsWith("/near");
       const board = (route: string, direction: string, toward: string, minutes: number[]) => ({

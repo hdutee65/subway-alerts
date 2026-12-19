@@ -120,17 +120,7 @@ export function openStreetView({
   );
   (card.querySelector(".la-badge-icon") as HTMLElement).innerHTML = BINOCULARS;
   const mapBox = h("div", { class: "la-map" });
-  // Google's own app always shows the photos, whatever happens with the player here.
-  const inGoogle = h(
-    "a",
-    { class: "la-google", target: "_blank", rel: "noopener", href: "" },
-    "Open in Google Maps",
-  ) as HTMLAnchorElement;
-  const setGoogleLink = () => {
-    inGoogle.href = `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${here.lat.toFixed(6)},${here.lon.toFixed(6)}&heading=${Math.round(facing)}`;
-  };
-  setGoogleLink();
-  const note = h("p", { class: "la-note" }, "Street View by Google · tap the map to look around · ", inGoogle);
+  const note = h("p", { class: "la-note" }, "Street View by Google · tap the map to look around");
   const sheet = h(
     "div",
     { class: "look-around", role: "dialog", "aria-modal": "true", "aria-label": title },
@@ -162,13 +152,11 @@ export function openStreetView({
   const follow = (p: LatLon, move = true) => {
     here = p;
     marker.setLngLat([p.lon, p.lat]);
-    setGoogleLink();
     if (move) m.easeTo({ center: [p.lon, p.lat], duration: 600 });
   };
   const face = (deg: number) => {
     facing = deg;
     marker.setRotation(deg);
-    setGoogleLink();
   };
 
   // Photos: live panorama if Google lets us, else the embed.

@@ -22,7 +22,8 @@ import { loading, problem } from "./common";
 import { compassPoint, distanceLabel, walkGuide } from "./compass";
 import { type RecentTrip, type SavedPlace, addRecent, addTrip, savedPlaces, setFavorite } from "../saved-places";
 import { matchStations, suggestions } from "./suggest";
-import { liveIcon, stationBoard, walkThere } from "./departures";
+import { liveIcon, stationBoard } from "./departures";
+import { walkThere } from "./walkthere";
 import { type LineWay, type NearLine, nearList } from "./nearby";
 import { departureChoices, startGo } from "./go";
 import { openTimeSheet } from "./timesheet";
@@ -852,7 +853,7 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
         "div",
         { class: "sheet-top" },
         h("strong", { class: "sheet-title" }, stop.name),
-        walkThere(stop.name, stop.lat, stop.lon, null),
+        walkThere(stop.name, stop.lat, stop.lon, null, () => close()),
       ),
       lines.length
         ? h(

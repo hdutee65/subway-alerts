@@ -358,6 +358,25 @@ test("GO mode walks you through the trip", async ({ page }) => {
   await expect(go).toBeHidden();
 });
 
+test("walking directions stay in the app, turn by turn", async ({ page, context }) => {
+  await context.grantPermissions(["geolocation"]);
+  await context.setGeolocation({ latitude: 40.689, longitude: -73.99 });
+  await mockApi(page);
+  await page.goto("./#plan");
+  await page.locator(".near-row, .near-line, .board-row").first().click();
+  await page
+    .getByRole("button", { name: /^Walk to/ })
+    .first()
+    .click();
+  const go = page.getByRole("dialog", { name: "Trip in progress" });
+  await expect(go.getByRole("heading", { name: /^Walk to/ })).toBeVisible();
+  await expect(go.locator(".go-turn")).toContainText(/Turn (left|right)/);
+  await expect(page.locator('a[href*="maps.apple"], a[href*="google.com/maps"]')).toHaveCount(0);
+  expect(context.pages()).toHaveLength(1);
+  await go.getByRole("button", { name: "I've arrived" }).click();
+  await expect(go.getByRole("heading", { name: "You've arrived" })).toBeVisible();
+});
+
 test("GO finds another way when the line closes ahead of you", async ({ page }) => {
   const opts = { closed: false };
   await mockApi(page, opts);

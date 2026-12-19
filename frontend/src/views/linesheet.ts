@@ -8,7 +8,8 @@ import { clockTime, severityClass } from "../format";
 import { icon } from "../icons";
 import { haptic } from "../native";
 import { alertCard } from "./alertcard";
-import { liveIcon, walkThere } from "./departures";
+import { liveIcon } from "./departures";
+import { walkThere } from "./walkthere";
 import type { LineWay, NearLine } from "./nearby";
 import { planWith, type TripSide } from "./planlink";
 import { remindButton } from "./remindbutton";
@@ -117,7 +118,7 @@ export function openLineSheet(x: LineSheet): void {
             h("span", {}, h("strong", {}, w.stop.name), h("small", {}, "See everything here")),
           )
         : h("span", { class: "ls-stop-btn" }, icon("pin", 18), h("strong", {}, w.stop.name)),
-      walkThere(w.stop.name, w.stop.lat, w.stop.lon, w.walk || null),
+      walkThere(w.stop.name, w.stop.lat, w.stop.lon, w.walk || null, close),
     );
 
     times.replaceChildren(

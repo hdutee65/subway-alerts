@@ -21,12 +21,13 @@ import { haptic } from "../native";
 import { distanceM } from "../offline/planner";
 import { type LiveFix, watchLocation } from "../locate";
 import { type Motion, type MotionFix, addFix, hasBoarded, hasLeft, motionOf, mph, walkMinutes } from "../motion";
-import { liveIcon, walkThere } from "./departures";
+import { liveIcon } from "./departures";
+import { turnText } from "../turns";
 import { goMap } from "./routemap";
 import { icon } from "../icons";
 import { type CameWhen, rememberRide } from "../ontime";
 import { type LegTimes, projectLegs, timeline, timesFor } from "./gotimeline";
-import { distanceLabel } from "./compass";
+import { compassPoint, distanceLabel } from "./compass";
 import { skyline } from "./skyline";
 import { applyPrefs } from "./tripprefs";
 import {
@@ -251,13 +252,6 @@ async function alertRider(title: string, body: string): Promise<void> {
   }
 }
 
-/** "Directions": walking directions in the phone's own maps app. */
-function directionsTo(name: string, goal: { lat: number; lon: number }): HTMLElement {
-  const link = walkThere(name, goal.lat, goal.lon, null);
-  if (link.lastChild) link.lastChild.textContent = "Directions";
-  return link;
-}
-
 const lineName = (step: PlanStep) =>
   isLirr(step.route ?? "")
     ? `LIRR ${step.route_name ?? ""}`.trim()
@@ -296,7 +290,7 @@ export function startGo(
   option: PlanOption,
   destination: TripEnd,
   onMap?: (option: PlanOption) => void,
-  resume?: { boardedAt: number | null }, // a new way taken mid-trip: you may already be on its first train
+  resume?: { boardedAt?: number | null; from?: { lat: number; lon: number } }, // a new way taken mid-trip: you may already be on its first train; where you are, if we just asked
 ): void {
   const legs = goLegs(plan, option, destination);
   if (!legs.length) return;
@@ -346,6 +340,8 @@ export function startGo(
     motionText,
   );
   const instruction = h("h2", { class: "go-title", "aria-live": "polite" });
+  // On a walk: the next turn, and how far it is.
+  const turnBox = h("div", { class: "go-turn", hidden: true, "aria-live": "polite" });
   const detail = h("p", { class: "go-detail" });
   const picker = h("div", { class: "go-picker", role: "group", "aria-label": "Pick your train" });
   const unchecked = h(
@@ -393,9 +389,10 @@ export function startGo(
   // A live map: you, the trip, and the street route to wherever you're walking.
   const life = new AbortController();
   const mapBox = h("div", { class: "go-map", "aria-hidden": "true" });
-  const liveMap = goMap(mapBox, option, destination, life.signal);
+  const liveMap = goMap(mapBox, option, destination, life.signal, () => draw());
   let mapLeg = -1;
-  let here: LiveFix | null = null;
+  let here: LiveFix | null = resume?.from ? { ...resume.from, speed: null, heading: null, accuracy: null } : null;
+  if (here) liveMap.me(here);
   let track: MotionFix[] = [];
   const motion = (): Motion => motionOf(track, Date.now());
   let shownStop = -1; // the stop the list last scrolled to (reset for each train)
@@ -419,6 +416,7 @@ export function startGo(
     ),
     unchecked,
     notice,
+    turnBox,
     mapBox,
     card,
     nextHead,
@@ -517,8 +515,35 @@ export function startGo(
   /** Meters left on this walk from where you really are, or null when that isn't known. */
   const walkLeft = (leg: GoLeg): number | null => {
     const goal = leg.target ?? (typeof destination === "string" ? null : destination);
+    const path = liveMap.walk();
+    if (path) return path.left;
     // Streets aren't straight: x1.3.
     return here && goal ? distanceM(here.lat, here.lon, goal.lat, goal.lon) * 1.3 : null;
+  };
+
+  const drawTurn = (view: GoView) => {
+    const path = view.phase === "walk" ? liveMap.walk() : null;
+    turnBox.hidden = !path;
+    if (!path) return;
+    const { next, on } = path;
+    const arrow = h("span", { class: "go-turn-arrow", "aria-hidden": "true" }, icon("up", 30));
+    arrow.style.transform = `rotate(${next ? Math.round(next.by) : 0}deg)`;
+    const far = path.in < 15 ? "Now" : distanceLabel(path.in);
+    const title = next ? turnText(next) : on.street ? `Stay on ${on.street}` : "Straight on";
+    const small = next
+      ? on.street
+        ? `You're on ${on.street}`
+        : `Head ${compassPoint(on.heading)}`
+      : `${view.leg.target?.name ?? plan.to_name} is ahead`;
+    const sign = `${title}|${far}|${small}`;
+    if (turnBox.dataset.sign === sign) return; // read aloud only when it changes
+    turnBox.dataset.sign = sign;
+    turnBox.replaceChildren(
+      arrow,
+      h("span", { class: "go-turn-far" }, far),
+      h("strong", {}, title),
+      h("small", {}, small),
+    );
   };
 
   const draw = () => {
@@ -590,9 +615,9 @@ export function startGo(
         : `Arrive ${clockTime(eta)} · ${left ? `${minutesLabel(left)} left` : "almost there"}`;
     drawAsk(view.phase === "ride" && view.stopsLeft > 0);
 
+    drawTurn(view);
     if (view.phase !== "walk") {
       panel.classList.remove("go-walking");
-      if (actions.firstChild !== action || actions.childElementCount > 1) actions.replaceChildren(action);
     }
     if (view.phase === "arrived") {
       card.classList.add("go-done");
@@ -614,7 +639,6 @@ export function startGo(
       instruction.textContent = last ? `Walk to ${to}` : isBus ? `Walk to the ${to} stop` : `Walk to ${to} station`;
       pillText.replaceChildren(icon("walk", 14), ` Walk to ${to}`);
       // How far, from where you are now when GPS has you; else the planned minutes.
-      const goal = view.leg.target ?? (typeof destination === "string" ? null : destination);
       // How far and how long from where you are right now, at the pace you're walking; the
       // planned minutes until GPS has you.
       const meters = walkM;
@@ -639,8 +663,6 @@ export function startGo(
       tipBox.hidden = mins < 30;
       action.textContent = last ? "I've arrived" : isBus ? "I'm at the stop" : "I'm at the station";
       action.onclick = advance;
-      // Turn-by-turn in the phone's own maps, next to the main button.
-      actions.replaceChildren(...(goal && mins >= 5 ? [directionsTo(to, goal)] : []), action);
       if (near && view.leg.target && near === view.leg.target.id && !last) return advance(); // which draws the next step itself
     } else {
       const stops = step.stops;
