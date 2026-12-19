@@ -92,7 +92,7 @@ test("when location fails, you can type where you are", async ({ page }) => {
 test("add a commute and see next trains", async ({ page }) => {
   const state = await mockApi(page);
   await page.goto("./#commutes");
-  await expect(page.getByText("No commutes yet.")).toBeVisible();
+  await expect(page.getByText("No commutes yet")).toBeVisible();
 
   await page.getByRole("button", { name: "+ Add a commute" }).click();
   const dialog = page.getByRole("dialog");
@@ -356,6 +356,29 @@ test("GO mode walks you through the trip", async ({ page }) => {
   await expect(go.getByRole("heading", { name: /Walk to/ })).toBeVisible();
   await go.getByRole("button", { name: "End trip" }).click();
   await expect(go).toBeHidden();
+});
+
+test("GO finds another way when the line closes ahead of you", async ({ page }) => {
+  const opts = { closed: false };
+  await mockApi(page, opts);
+  await page.goto("./#plan");
+  await page.getByLabel("From", { exact: true }).fill("Bedford Av (L)");
+  await page.getByLabel("To", { exact: true }).fill("Grand Central-42 St (4 5 6)");
+  await page.getByRole("button", { name: "Find the fastest route" }).click();
+  await openFirstRoute(page);
+  opts.closed = true;
+  await page.getByRole("button", { name: /Start trip/ }).click();
+  const go = page.getByRole("dialog", { name: "Trip in progress" });
+  await expect(go.getByRole("heading", { name: /only goes as far as/ })).toBeVisible();
+  await go.getByRole("button", { name: "Keep my trip" }).click();
+  await expect(go.getByRole("button", { name: "Go this way" })).toBeHidden();
+  await go.getByRole("button", { name: "End trip" }).click();
+
+  await page.getByRole("button", { name: /Start trip/ }).click();
+  await go.getByRole("button", { name: "Go this way" }).click();
+  await expect(go).toHaveCount(1); // the new trip took the old one's place
+  await expect(go.getByText("Empire State Building").first()).toBeVisible();
+  await go.getByRole("button", { name: "End trip" }).click();
 });
 
 test("shows the next trains near you and at any stop you tap", async ({ page, context }) => {

@@ -127,6 +127,7 @@ def make_client(tmp_path: Path, fail: bool = False, **overrides: object) -> tupl
         "run_poller": False,
         "poll_token": "secret-token",
         "rate_limit_per_minute": 1000,
+        "feed_max_age_s": 0,  # the recorded feeds are old
         **overrides,
     }
     settings = Settings(**options)  # type: ignore[arg-type]
@@ -518,6 +519,69 @@ def test_the_live_train_must_go_to_your_stop(tmp_path: Path) -> None:
         # Trains that end here aren't boarding here.
         end = client.get("/api/departures", params={"station": "A65"}).json()
         assert not [b for s in end["stations"] for b in s["boards"] if b["direction"] == "S"]
+
+
+def alerts_json(*alerts: tuple[str, str, list[dict[str, object]]]) -> dict[str, object]:
+    return {
+        "header": {"timestamp": int(time.time())},
+        "entity": [
+            {
+                "id": f"a{i}",
+                "alert": {
+                    "active_period": [{"start": 0}],
+                    "informed_entity": [{"agency_id": "MTASBWY", **e} for e in entities],
+                    "header_text": {"translation": [{"text": header, "language": "en"}]},
+                    "transit_realtime.mercury_alert": {"alert_type": kind, "created_at": 0, "updated_at": 0},
+                },
+            }
+            for i, (kind, header, entities) in enumerate(alerts)
+        ],
+    }
+
+
+def test_checking_a_trip_under_way(tmp_path: Path) -> None:
+    closed = [{"route_id": "L", "stop_id": s} for s in ("L22", "L24", "L25", "L26", "L27", "L28", "L29")]
+    feed = alerts_json(
+        ("Part Suspended", "No [L] between Broadway Junction and Canarsie-Rockaway Pkwy", closed),
+        ("Delays", "Uptown [A] trains are delayed", [{"route_id": "A"}]),
+    )
+    recorded = mta_transport()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "subway-alerts" in str(request.url):
+            return httpx.Response(200, json=feed)
+        return recorded.handler(request)  # type: ignore[return-value]
+
+    settings = Settings(database_url=f"sqlite:///{tmp_path / 'check.db'}", run_poller=False)
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    with TestClient(create_app(settings, http=http, pusher=FakePusher())) as client:
+        legs = [
+            {"route": "L", "direction": "S", "stops": ["L20", "L21", "L22", "L24", "L25"]},
+            {"route": "L", "direction": "S", "stops": ["L20", "L21", "L22"]},
+            {"route": "A", "direction": "S", "stops": ["A41", "A42"]},
+            {"route": "A", "direction": "N", "stops": ["A41", "A40"]},
+        ]
+        out = client.post("/api/trip/check", json={"legs": legs}).json()
+        assert out["alerts_ok"]
+        assert [leg["closed_from"] for leg in out["legs"]] == [2, None, None, None]
+        assert [[a["type"] for a in leg["alerts"]] for leg in out["legs"][2:]] == [[], ["Delays"]]
+        assert client.post("/api/trip/check", json={"legs": []}).status_code == 422
+
+
+def test_plan_says_when_alerts_could_not_be_read(tmp_path: Path) -> None:
+    client, _ = make_client(tmp_path, fail=True)
+    assert client.get("/api/plan", params={"from": "A41", "to": "A32"}).json()["alerts_ok"] is False
+
+
+def test_leaving_in_ten_minutes_still_uses_live_trains(tmp_path: Path) -> None:
+    calls = [("A41", 5), ("A40", 8), ("A32", 15)]
+    trains = [("A", "N", [(s, m + wait) for s, m in calls]) for wait in (0, 8)]
+    with api_with_trains(tmp_path, *trains) as client:
+        soon = int(time.time()) + 600
+        plan = client.get("/api/plan", params={"from": "A41", "to": "A32", "at": soon}).json()
+        assert plan["generated_at"] == soon
+        ride = next(s for o in plan["options"] for s in o["steps"] if s["route"] == "A")
+        assert ride["live"] and ride["next_trains"] == [3]  # the one 13 min from now; the first has gone
 
 
 def test_trip_plan_errors(api: tuple[TestClient, FakePusher]) -> None:

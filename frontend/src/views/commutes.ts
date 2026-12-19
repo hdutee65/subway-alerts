@@ -223,7 +223,7 @@ export async function renderCommutes(root: HTMLElement, signal: AbortSignal): Pr
   );
 
   if (!hasDevice()) {
-    root.append(head, emptyState(), add);
+    root.append(head, emptyState(add));
     return;
   }
   root.append(loading("Loading your commutes…"));
@@ -251,8 +251,8 @@ export async function renderCommutes(root: HTMLElement, signal: AbortSignal): Pr
     // Newest first from the server: the first one per commute is its last alert.
     const lastFor = (id: number) => sent.find((n) => n.commute_id === id);
     root.append(
-      ...(commutes.length ? commutes.map((c) => commuteCard(c, refresh, lastFor(c.id))) : [emptyState()]),
-      add,
+      ...(commutes.length ? commutes.map((c) => commuteCard(c, refresh, lastFor(c.id))) : [emptyState(add)]),
+      ...(commutes.length ? [add] : []),
     );
   } catch (err) {
     if (signal.aborted) return;
@@ -261,7 +261,7 @@ export async function renderCommutes(root: HTMLElement, signal: AbortSignal): Pr
   }
 }
 
-function emptyState(): HTMLElement {
+function emptyState(add: HTMLElement): HTMLElement {
   const step = (n: string, title: string, text: string) =>
     h(
       "li",
@@ -273,7 +273,8 @@ function emptyState(): HTMLElement {
     "div",
     { class: "empty card commute-empty" },
     skyline("running", routeColor("F")),
-    h("p", { class: "commute-empty-title" }, "No commutes yet."),
+    h("p", { class: "commute-empty-title" }, "No commutes yet"),
+    add,
     h(
       "ol",
       { class: "empty-steps" },

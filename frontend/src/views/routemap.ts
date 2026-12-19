@@ -2543,6 +2543,19 @@ export interface HeroMap {
   card(el: HTMLElement | null): void;
 }
 
+/** Fold the map's credits into their (i) button, so they don't cover a small map. MapLibre
+ * opens them by itself when the first source loads, which is after the style does. */
+function foldCredits(m: MapInstance, box: HTMLElement): void {
+  const fold = () => {
+    const credits = box.querySelector(".maplibregl-ctrl-attrib.maplibregl-compact");
+    if (!credits) return;
+    credits.classList.remove("maplibregl-compact-show");
+    m.off("sourcedata", fold);
+  };
+  m.on("sourcedata", fold);
+  fold();
+}
+
 /** How long the plan map turns when it opens. */
 const HERO_TURN_MS = 8000;
 
@@ -2690,13 +2703,20 @@ export function heroMap(box: HTMLElement, signal: AbortSignal, onOpen: () => voi
           })
             .setLngLat(endPt)
             .addTo(m);
-        if (me) pts.push([me.lon, me.lat]);
         if (!pts.length) return;
+        // You too, when you're near the trip; from across town it would shrink to a speck.
+        const size = distanceM(pts[0]![1], pts[0]![0], pts.at(-1)![1], pts.at(-1)![0]);
+        const you = me;
+        if (you && pts.some(([lon, lat]) => distanceM(you.lat, you.lon, lat, lon) < Math.max(1000, size / 3)))
+          pts.push([you.lon, you.lat]);
         const lons = pts.map((p) => p[0]);
         const lats = pts.map((p) => p[1]);
         framed = true;
         spinning = false;
-        reframe = () =>
+        reframe = () => {
+          // The card lies over the lower part of the map: fit the trip in what's left above it.
+          const under = slot.firstElementChild?.getBoundingClientRect();
+          const bottom = under ? box.getBoundingClientRect().bottom - under.top + 18 : 60;
           m.fitBounds(
             [
               [Math.min(...lons), Math.min(...lats)],
@@ -2704,13 +2724,14 @@ export function heroMap(box: HTMLElement, signal: AbortSignal, onOpen: () => voi
             ],
             {
               // Room at the sides for the arrival time, which is centered over the end.
-              padding: { top: 110, bottom: 235, left: 70, right: 70 },
-              pitch: 40,
+              padding: { top: 105, bottom, left: 60, right: 60 },
+              pitch: size > 6000 ? 0 : 40, // tilted, a long trip needs far more map than it fills
               bearing: 0,
               duration: 1400,
               maxZoom: 16,
             },
           );
+        };
         reframe();
       });
     },
@@ -2764,7 +2785,7 @@ export function heroMap(box: HTMLElement, signal: AbortSignal, onOpen: () => voi
         if (l.type === "symbol" && /poi|shield|housenumber|highway_name_motorway|oneway/.test(`${l.id} ${from}`))
           m.setLayoutProperty(l.id, "visibility", "none");
       }
-      box.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
+      foldCredits(m, box);
       box.classList.add("hero-ready");
       lib = maplibre;
       ready({ m, maplibre });
@@ -2864,7 +2885,7 @@ export function walkStreetMap(
       clearTimeout(failTimer);
       paintBase(map, dark);
       box.classList.add("walk-street-ready");
-      box.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
+      foldCredits(map, box);
       const line = {
         type: "Feature" as const,
         properties: {},
@@ -3217,7 +3238,7 @@ export function goMap(box: HTMLElement, option: PlanOption, destination: TripEnd
       }
       // The same night city as the fly-through, street names and all.
       if (!photoMapOn()) nightCity(map, true).fall();
-      box.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
+      foldCredits(map, box);
       box.classList.add("go-map-ready");
 
       const features = tripFeatures(option, null, destination);

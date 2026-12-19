@@ -170,6 +170,17 @@ def classify(alert_type: str) -> Severity:
     return Severity.INFO
 
 
+def direction_worded(header: str) -> Direction | None:
+    """ "Uptown [A] trains will run slower" often comes with no direction in its data, and
+    would worry everyone going downtown. Only the plain words: "Astoria-bound" stays both."""
+    up = bool(re.search(r"\b(uptown|northbound)\b", header, re.I))
+    down = bool(re.search(r"\b(downtown|southbound)\b", header, re.I))
+    both = re.search(r"\bboth directions\b|-bound\b", header, re.I)
+    if both or up == down:
+        return None
+    return "N" if up else "S"
+
+
 def parse_alerts(payload: bytes | str) -> tuple[int, list[Alert]]:
     """Return (feed timestamp, alerts). Raises pydantic.ValidationError on a malformed feed."""
     feed = _Feed.model_validate_json(payload)
@@ -178,12 +189,13 @@ def parse_alerts(payload: bytes | str) -> tuple[int, list[Alert]]:
         a = ent.alert
         if a is None:
             continue
+        worded = direction_worded(a.header_text.english())
         entities = tuple(
             InformedEntity(
                 route=normalize_route(e.route_id),
                 stop_id=e.stop_id,
                 # GTFS direction_id 0 is northbound ("uptown") on NYC subway, 1 is southbound.
-                direction=None if e.direction_id is None else ("N" if e.direction_id == 0 else "S"),
+                direction=worded if e.direction_id is None else ("N" if e.direction_id == 0 else "S"),
             )
             for e in a.informed_entity
             if e.route_id

@@ -20,7 +20,7 @@ const PLACES = [
 /** Serve recorded API responses and keep a tiny in-memory list of commutes. */
 export async function mockApi(
   page: Page,
-  opts: { withCommute?: boolean; noSignal?: boolean } = {},
+  opts: { withCommute?: boolean; noSignal?: boolean; closed?: boolean } = {},
 ): Promise<MockState> {
   const state: MockState = { commutes: opts.withCommute ? [{ ...commute, id: 1 }] : [], created: [], email: null };
   if (opts.withCommute) {
@@ -55,11 +55,18 @@ export async function mockApi(
     if (path === "/api/plan") {
       // Barclays Center to the Empire State Building when the trip is between places.
       const asked = req.postDataJSON() as { to_lat?: number } | null;
-      const recorded = asked?.to_lat ? placesPlan : plan;
+      const recorded = asked?.to_lat || (opts.closed && asked) ? placesPlan : plan;
       // Recorded at a fixed time; move it to now so the stop countdowns read like a live trip.
       const shift = Math.floor(Date.now() / 1000) - recorded.generated_at;
       const options = recorded.options.map((o) => ({ ...o, arrive_at: o.arrive_at + shift }));
       return json(route, { ...recorded, generated_at: recorded.generated_at + shift, options });
+    }
+    if (path === "/api/trip/check") {
+      // Set opts.closed while a trip runs: the line closes at the stop after the first.
+      const { legs } = req.postDataJSON() as { legs: unknown[] };
+      const fine = { closed_from: null, skips_yours: false, alerts: [] };
+      const shut = { closed_from: 1, skips_yours: false, alerts: [] };
+      return json(route, { alerts_ok: true, legs: legs.map((_, i) => (opts.closed && i === 0 ? shut : fine)) });
     }
     if (path === "/api/places/at")
       return json(route, { name: "76 Nottingham Road", detail: "New Hyde Park", lat: 40.757, lon: -73.6787 });

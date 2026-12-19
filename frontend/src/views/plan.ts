@@ -720,7 +720,9 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
       // The trip first; saving the place comes after it.
       const showOnMap = (o: PlanOption) => {
         heroLive.route(o, origin, toId);
-        heroLive.card(goCard(plan, o, () => startGo(plan, o, toId, () => void openRouteMap(o, origin, toId, goHere))));
+        heroLive.card(
+          goCard(plan, o, () => startGo(plan, o, toId, (way) => void openRouteMap(way, origin, toId, goHere))),
+        );
       };
       // Your choices (step-free first, which kinds of transit) sort and filter what was found.
       const holder = h("div", { class: "plan-holder" });
@@ -1172,6 +1174,15 @@ function planView(
       ),
     );
   }
+  if (plan.alerts_ok === false)
+    box.append(
+      h(
+        "div",
+        { class: "banner offline-note", role: "note" },
+        h("strong", {}, "The MTA's alerts aren't loading. "),
+        "Closed or delayed lines may be missing from these trips.",
+      ),
+    );
   if (plan.arrive_by) {
     const first = plan.options[0];
     const leave = first ? first.arrive_at - first.total_minutes * 60 : plan.generated_at;
@@ -1397,9 +1408,8 @@ function tripCard(plan: PlanResponse, option: PlanOption, origin: TripEnd, desti
       ? h(
           "div",
           { class: `banner sev-${SEVERITY[option.worst_severity] ?? "delays"}`, role: "note" },
-          option.worst_severity >= 3
-            ? "Part of this route has suspended service. Check the alerts below."
-            : "There are delays on this route. Check the alerts below.",
+          option.worst_severity >= 3 ? "Part of this route is suspended: " : "Delays on ",
+          ...rides.filter((s) => s.alerts.some((a) => a.severity >= 2)).map((s) => bullet(s.route ?? "", "sm")),
         )
       : null;
 
@@ -1433,7 +1443,7 @@ function tripCard(plan: PlanResponse, option: PlanOption, origin: TripEnd, desti
               type: "button",
               class: "btn btn-primary",
               onclick: () =>
-                startGo(plan, option, destination, () => void openRouteMap(option, origin, destination, goHere)),
+                startGo(plan, option, destination, (way) => void openRouteMap(way, origin, destination, goHere)),
             },
             icon("play", 16),
             "Start trip",

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -299,6 +300,30 @@ class PlanOut(BaseModel):
     to_name: str
     generated_at: int
     options: list[PlanOptionOut]
+    alerts_ok: bool = True  # False: the MTA's alerts couldn't be read, so closures may be missing
+
+
+class LegCheckIn(BaseModel):
+    route: str = Field(max_length=10)
+    direction: Literal["N", "S"]
+    stops: list[Annotated[str, Field(max_length=12)]] = Field(min_length=2, max_length=150)
+
+
+class TripCheckIn(BaseModel):
+    """The train rides left in a trip under way."""
+
+    legs: list[LegCheckIn] = Field(min_length=1, max_length=8)
+
+
+class LegCheckOut(BaseModel):
+    closed_from: int | None  # index of the stop after which no trains run, if any
+    skips_yours: bool  # trains pass the stop you get off at
+    alerts: list[AlertOut]
+
+
+class TripCheckOut(BaseModel):
+    legs: list[LegCheckOut]  # in the order asked
+    alerts_ok: bool
 
 
 class BoardOut(BaseModel):

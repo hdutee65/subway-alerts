@@ -28,6 +28,17 @@ import { type CameWhen, rememberRide } from "../ontime";
 import { type LegTimes, projectLegs, timeline, timesFor } from "./gotimeline";
 import { distanceLabel } from "./compass";
 import { skyline } from "./skyline";
+import { applyPrefs } from "./tripprefs";
+import {
+  type ChangeAt,
+  type Trouble,
+  betterWay,
+  changeAt,
+  findTrouble,
+  isLate,
+  joinTrip,
+  ridesAhead,
+} from "../reroute";
 
 const NEAR_M = 150; // this close to a station counts as being at it
 const TICK_MS = 5000;
@@ -35,6 +46,7 @@ const LEAVE_TRAIN_S = 60; // after the last stop, move on to the next step this 
 const TIMES_MS = 30_000; // how often to ask for live departures of the rides ahead
 const SAME_TRAIN_S = 240; // a live time this close to the one you wait for is that same train
 const FAR_WALK_M = 5000; // further off than this, you planned it from somewhere else
+const CHECK_MS = 60_000; // how often to ask if the rest of the trip still runs
 const BOARD_GRACE_S = 120; // a train due "now" still has to be boarded: wait this long for a tap
 
 export interface GoLeg {
@@ -253,12 +265,39 @@ const lineName = (step: PlanStep) =>
       ? `${step.agency === "NICE" ? "NICE " : ""}${step.route ?? ""} bus`
       : `${routeLabel(step.route ?? "")} train`;
 
+/** What happened, in as few words as will do. */
+function troubleTitle(trouble: Trouble, legs: GoLeg[]): string {
+  const step = legs[trouble.leg]?.step;
+  if (!step || trouble.kind === "late") return "There's a faster way from here";
+  const line = lineName(step);
+  if (trouble.kind === "delays") return `Delays on the ${line}`;
+  const stop = step.stops[trouble.stop]?.name ?? "";
+  if (trouble.kind === "skips") return `The ${line} is skipping ${stop}`;
+  return trouble.stop === 0 ? `No ${line}s from ${stop}` : `The ${line} only goes as far as ${stop}`;
+}
+
+/** Where the new way begins, if you're on a train now. */
+function newWayText(change: ChangeAt, legs: GoLeg[], state: GoState, view: GoView, way: PlanOption): string {
+  const first = way.steps.find((s) => s.kind === "ride");
+  const take = first ? `take the ${lineName(first)}` : "walk";
+  const from = first?.stops[0]?.name;
+  if (change.keep === null) return `From here, ${take}${from ? ` from ${from}` : ""}.`;
+  const stop = legs[state.leg]?.step.stops[change.keep]?.name ?? "your stop";
+  return `${change.keep <= view.stopIndex ? "Get off at" : "Stay on until"} ${stop}, then ${take}.`;
+}
+
 /** Our mark for a trip under way: a little train in the line's color. Its windows run while
  * you're moving. */
 const trainMark = () => h("span", { class: "go-train", "aria-hidden": "true" }, h("i", {}), h("i", {}), h("i", {}));
 
-/** Open GO for one trip option. `onMap` opens the trip on the map. */
-export function startGo(plan: PlanResponse, option: PlanOption, destination: TripEnd, onMap?: () => void): void {
+/** Open GO for one trip option. `onMap` opens it (or the way you changed to) on the map. */
+export function startGo(
+  plan: PlanResponse,
+  option: PlanOption,
+  destination: TripEnd,
+  onMap?: (option: PlanOption) => void,
+  resume?: { boardedAt: number | null }, // a new way taken mid-trip: you may already be on its first train
+): void {
   const legs = goLegs(plan, option, destination);
   if (!legs.length) return;
   void cancelReminder(); // you're on your way: no "time to leave" now
@@ -268,7 +307,7 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
   void orient?.requestPermission?.().catch(() => undefined);
   document.querySelector(".go")?.dispatchEvent(new Event("go-end")); // one trip at a time
   const now = () => Math.floor(Date.now() / 1000);
-  const state: GoState = { leg: 0, boardedAt: null, waitUntil: legs[0]?.start ?? now() };
+  const state: GoState = { leg: 0, boardedAt: resume?.boardedAt ?? null, waitUntil: legs[0]?.start ?? now() };
   let near: string | undefined;
   const alerted = new Set<string>();
   // Departures of each ride still ahead: the plan's, then live ones as they come in.
@@ -309,6 +348,12 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
   const instruction = h("h2", { class: "go-title", "aria-live": "polite" });
   const detail = h("p", { class: "go-detail" });
   const picker = h("div", { class: "go-picker", role: "group", "aria-label": "Pick your train" });
+  const unchecked = h(
+    "p",
+    { class: "go-unchecked", hidden: true },
+    "Can't check for closures right now: the MTA's alerts aren't loading.",
+  );
+  const notice = h("section", { class: "go-notice", "aria-live": "polite", hidden: true });
   const progress = h("ol", { class: "go-stops", "aria-label": "Stops on this train" });
   const action = h("button", { type: "button", class: "btn btn-primary go-action" });
   const ask = h("div", { class: "go-ask", hidden: true });
@@ -372,6 +417,8 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
       h("span", { class: "go-eta-side" }, etaState, etaLeft),
       bar,
     ),
+    unchecked,
+    notice,
     mapBox,
     card,
     nextHead,
@@ -400,7 +447,7 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
   pill.addEventListener("click", () => setMinimized(false));
   mapBtn?.addEventListener("click", () => {
     setMinimized(true);
-    onMap?.();
+    onMap?.(option);
   });
 
   const advance = () => {
@@ -521,6 +568,9 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
     const spans = view.phase === "arrived" ? [] : projectLegs(legs, state.leg, stepEnd, times, picks);
     const eta = view.phase === "arrived" ? t : (spans[spans.length - 1]?.end ?? stepEnd);
     const late = Math.round((eta - (legs[legs.length - 1]?.end ?? eta)) / 60); // vs. the plan GO started with
+    lastEta = eta;
+    // Advice about a part of the trip you've finished goes away; the next check has fresh advice.
+    if (!notice.hidden && !noticeHolds()) notice.hidden = true;
     etaTime.textContent = clockTime(eta);
     shareText =
       view.phase === "arrived"
@@ -600,7 +650,7 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
         const due = Math.max(0, Math.round((state.waitUntil - t) / 60));
         instruction.append(`Board the ${lineName(step)}`);
         pillText.replaceChildren(bullet(step.route ?? "", "sm"), due ? ` in ${minutesLabel(due)}` : " leaving now");
-        detail.textContent = `${step.toward ? `Toward ${step.toward} · ` : ""}${stops.length - 1} stops to ${alight?.name ?? ""}`;
+        detail.textContent = `${step.toward && step.toward !== alight?.name ? `Toward ${step.toward} · ` : ""}${stops.length - 1} stop${stops.length > 2 ? "s" : ""} to ${alight?.name ?? ""}`;
         // Missed it, or want a later one? Pick the train; the arrival time follows.
         const known = times.get(state.leg);
         const choices = choicesFrom(known?.at ?? [], state.waitUntil, t);
@@ -809,6 +859,113 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
   };
   const timesTimer = setInterval(() => void refreshTimes(), TIMES_MS);
 
+  // Is the rest of the trip still running? If not, or if you're far behind, find another way.
+  const knownAlerts = new Set(legs.flatMap((l) => l.step.alerts.map((a) => a.id)));
+  const turnedDown = new Set<string>(); // trouble you chose to live with
+  let lastEta = legs[legs.length - 1]?.end ?? now();
+  const plannedEnd = lastEta;
+  let checking = false;
+  /** Are you still on the same part of the trip, and not past the stop to change at? */
+  const still = (then: GoView, change?: ChangeAt | null): boolean => {
+    const view = goView(legs, state, now(), near);
+    return view.leg === then.leg && view.phase === then.phase && view.stopIndex <= (change?.keep ?? Infinity);
+  };
+  let noticeHolds = () => true;
+  const checkTrip = async () => {
+    const view = goView(legs, state, now(), near);
+    if (checking || document.visibilityState !== "visible" || view.phase === "arrived") return;
+    checking = true;
+    try {
+      const asked = ridesAhead(legs, state, view);
+      const answer = asked.length
+        ? await api.checkTrip(
+            asked.map(({ route, direction, stops }) => ({ route, direction, stops })),
+            life.signal,
+          )
+        : null;
+      const trouble: Trouble | null =
+        (answer && findTrouble(asked, answer.legs, knownAlerts)) ??
+        (isLate(lastEta, plannedEnd) ? { kind: "late", leg: state.leg, stop: 0, alert: null } : null);
+      unchecked.hidden = answer?.alerts_ok !== false;
+      // You moved on while we were asking: this is about where you were.
+      if (life.signal.aborted || !still(view)) return;
+      if (!trouble) return void (notice.hidden = true);
+      const key = `${trouble.kind}:${trouble.leg}:${trouble.alert?.id ?? ""}`;
+      if (turnedDown.has(key)) return void (notice.hidden = true);
+      const change = changeAt(legs, state, view, trouble, here, now());
+      const fresh = change ? await api.plan(change.from, destination, life.signal, change.at).catch(() => null) : null;
+      if (life.signal.aborted || !still(view, change)) return;
+      const way =
+        fresh && change ? betterWay(applyPrefs(fresh.options).options, legs, state, change, trouble, lastEta) : null;
+      // Late with nothing better: the arrival time already says so.
+      if (trouble.kind === "late" && !way) return void (notice.hidden = true);
+      // The same news as a minute ago: leave it be, you may be about to tap it.
+      const sign = `${key}|${way?.steps.map((s) => s.route).join()}|${way ? clockTime(way.arrive_at) : ""}`;
+      if (!notice.hidden && notice.dataset.sign === sign) return;
+      notice.dataset.sign = sign;
+      const title = troubleTitle(trouble, legs);
+      const dismiss = () => {
+        turnedDown.add(key);
+        notice.hidden = true;
+        haptic();
+      };
+      notice.replaceChildren(
+        h("h2", {}, title),
+        trouble.alert ? h("p", { class: "go-notice-why" }, trouble.alert.header.split("\n")[0] ?? "") : "",
+        way && fresh && change
+          ? h(
+              "div",
+              { class: "go-notice-way" },
+              h(
+                "p",
+                { class: "go-notice-lines" },
+                ...way.steps.filter((s) => s.kind === "ride").map((s) => bullet(s.route ?? "", "sm")),
+                h("strong", {}, `Arrive ${clockTime(way.arrive_at)}`),
+              ),
+              h("p", {}, newWayText(change, legs, state, view, way)),
+              h(
+                "div",
+                { class: "go-notice-actions" },
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    class: "btn go-notice-yes",
+                    onclick: () => {
+                      haptic();
+                      const next = joinTrip(fresh, way, legs, state, change);
+                      startGo(next.plan, next.option, destination, onMap, { boardedAt: next.boardedAt });
+                    },
+                  },
+                  "Go this way",
+                ),
+                h("button", { type: "button", class: "btn go-notice-no", onclick: dismiss }, "Keep my trip"),
+              ),
+            )
+          : h(
+              "div",
+              { class: "go-notice-way" },
+              h(
+                "p",
+                {},
+                trouble.kind === "delays"
+                  ? "Your trip is still the best way."
+                  : "No other way found yet. Still looking.",
+              ),
+              h("button", { type: "button", class: "btn go-notice-no", onclick: dismiss }, "OK"),
+            ),
+      );
+      notice.hidden = false;
+      noticeHolds = () => still(view, change);
+      notifyOnce(`trouble:${key}`, title, way ? `Another way gets you there at ${clockTime(way.arrive_at)}.` : "");
+    } catch {
+      /* no signal: the trip goes on as planned, and we ask again in a minute */
+    } finally {
+      checking = false;
+    }
+  };
+  const checkTimer = setInterval(() => void checkTrip(), CHECK_MS);
+
   const notifyOnce = (key: string, title: string, body: string) => {
     if (alerted.has(key)) return;
     alerted.add(key);
@@ -825,7 +982,7 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
       .then((l) => (lock = l))
       .catch(() => undefined);
   wake();
-  const onVisible = () => document.visibilityState === "visible" && (wake(), draw());
+  const onVisible = () => document.visibilityState === "visible" && (wake(), draw(), void checkTrip());
   document.addEventListener("visibilitychange", onVisible);
   const stopWatch = watchLocation((p) => {
     const firstFix = !here;
@@ -864,6 +1021,7 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
   function close() {
     clearInterval(timer);
     clearInterval(timesTimer);
+    clearInterval(checkTimer);
     void cancelRideAlerts();
     stopWatch();
     life.abort();
@@ -890,4 +1048,5 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
   setMinimized(false);
   draw();
   void refreshTimes();
+  void checkTrip();
 }

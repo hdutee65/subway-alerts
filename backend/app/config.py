@@ -39,6 +39,8 @@ class Settings:
     app_url: str = field(default_factory=lambda: os.getenv("APP_URL", "https://hdutee65.github.io/subway-alerts/"))
     # "json" (one JSON object per line, for log search on the host) or "text" (easier to read locally).
     log_format: str = field(default_factory=lambda: os.getenv("LOG_FORMAT", "json").strip().lower())
+    # A trip feed the MTA hasn't updated for this long isn't live any more: use the schedule. 0: never.
+    feed_max_age_s: int = field(default_factory=lambda: int(os.getenv("FEED_MAX_AGE_S", "600")))
     max_commutes_per_device: int = 10
 
     def __post_init__(self) -> None:

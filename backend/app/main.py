@@ -61,7 +61,7 @@ from app.walks import WalkRouter
 log = logging.getLogger(__name__)
 
 
-LIVE_WINDOW_S = 5 * 60  # a trip leaving within this counts as "now" (live trains)
+LIVE_WINDOW_S = 15 * 60  # a trip leaving within this still uses live trains
 MAX_AHEAD_S = 7 * 24 * 3600  # how far ahead a trip can be planned
 DEPARTURES_RADIUS_M = 800  # stations within this walk show up under "near me"
 DEPARTURES_MAX_STATIONS = 4
@@ -136,7 +136,7 @@ def create_app(
     # (Vercel) that may not run lifespan events.
     own_http = http is None
     client_http = http or httpx.AsyncClient(headers={"User-Agent": "subway-alerts (portfolio project)"})
-    mta_client = MtaClient(client_http)
+    mta_client = MtaClient(client_http, max_age=settings.feed_max_age_s)
     poller = Poller(db.sessions, mta_client, static, pusher, mailer)
 
     @contextlib.asynccontextmanager
@@ -418,18 +418,15 @@ def create_app(
         # Leaving later: plan from the schedule at that time. Live trains only describe the
         # next half hour or so, so they're used only when leaving (about) now.
         later = at is not None and at > now_dt.timestamp() + LIVE_WINDOW_S
+        asked = int(now_dt.timestamp())
         if at is not None and not now_dt.timestamp() - 3600 <= at <= now_dt.timestamp() + MAX_AHEAD_S:
             raise HTTPException(422, "Pick a time within the next week")
-        if later and at is not None:
+        if at is not None and at > asked:
             now_dt = datetime.fromtimestamp(at, NYC)
         now = int(now_dt.timestamp())
-        alerts_res, rail_res, lifts_res = await asyncio.gather(
-            client.alerts(), client.lirr_alerts(), client.elevators(), return_exceptions=True
-        )
-        # Any feed failing still leaves a plan from the schedule alone.
-        alerts = [] if isinstance(alerts_res, BaseException) else list(alerts_res[1])
-        if not isinstance(rail_res, BaseException):
-            alerts += [lirr_keys(a) for a in rail_res[1]]
+        lifts_task = asyncio.gather(client.elevators(), return_exceptions=True)
+        alerts, alerts_ok = await train_alerts(client)
+        [lifts_res] = await lifts_task
         lifts = None if isinstance(lifts_res, BaseException) else lifts_res
         limits = alert_constraints(alerts, now, net.station_name)
         unreachable: set[tuple[str, Direction, str]] = set()  # stops no train of that line goes to now
@@ -454,7 +451,7 @@ def create_app(
                 raise HTTPException(404 if "Unknown" in str(exc) else 422, str(exc)) from exc
             if later:
                 break
-            by_stop = await live_boards(client, options, now)
+            by_stop = await live_boards(client, options, asked)
             # The schedule draws every line's whole route; on a weekend or at night part of it
             # may not run. The live trains show that: plan again around the stops they skip.
             dead = {d for o in options if (d := dead_end(o, by_stop, now))}
@@ -477,7 +474,39 @@ def create_app(
             to_name=to_name,
             generated_at=now,
             options=shown,
+            alerts_ok=alerts_ok,
         )
+
+    async def train_alerts(client: MtaClient) -> tuple[list[Alert], bool]:
+        """Subway and LIRR alerts, and whether both could be read. A feed that fails leaves
+        its alerts out: a plan from the schedule beats no plan, as long as we say so."""
+        subway, rail = await asyncio.gather(client.alerts(), client.lirr_alerts(), return_exceptions=True)
+        alerts = [] if isinstance(subway, BaseException) else list(subway[1])
+        if not isinstance(rail, BaseException):
+            alerts += [lirr_keys(a) for a in rail[1]]
+        return alerts, not isinstance(subway, BaseException) and not isinstance(rail, BaseException)
+
+    @app.post("/api/trip/check", response_model=schemas.TripCheckOut)
+    async def check_trip(body: schemas.TripCheckIn, client: MtaDep) -> schemas.TripCheckOut:
+        """Is the rest of a trip under way still running? The app asks every minute while it
+        guides you. Just lines and stops, never where you are; nothing is stored."""
+        now = int(datetime.now(NYC).timestamp())
+        alerts, ok = await train_alerts(client)
+        limits = alert_constraints(alerts, now, net.station_name)
+        active = [a for a in alerts if a.is_active(now)]
+        out = []
+        for leg in body.legs:
+            hops = zip(leg.stops, leg.stops[1:], strict=False)
+            shut = (i for i, (a, b) in enumerate(hops) if limits.blocked(leg.route, leg.direction, a, b))
+            seg = Segment(route=leg.route, direction=leg.direction, stops=tuple(leg.stops))
+            out.append(
+                schemas.LegCheckOut(
+                    closed_from=next(shut, None),
+                    skips_yours=(leg.route, leg.direction, leg.stops[-1]) in limits.skipped,
+                    alerts=[alert_out(a, now) for a in active if alert_hits_segment(a, seg)],
+                )
+            )
+        return schemas.TripCheckOut(legs=out, alerts_ok=ok)
 
     async def live_boards(client: MtaClient, options: list[Itinerary], now: int) -> ByStop:
         """Live trains for these trips: every train line boarded first, and every LIRR train

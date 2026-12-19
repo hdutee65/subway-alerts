@@ -155,7 +155,12 @@ function overview(lines: LineStatus[], scope: string, old: number, show: (severi
     ? plannedN
       ? "Trains are running · some planned work"
       : `Good service on ${scope}`
-    : `${bad} line${bad > 1 ? "s" : ""} need${bad > 1 ? "" : "s"} attention`;
+    : [
+        suspendedN ? `${suspendedN} line${suspendedN > 1 ? "s" : ""} suspended` : "",
+        delaysN ? `${delaysN}${suspendedN ? "" : ` line${delaysN > 1 ? "s" : ""}`} with delays` : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
   return h(
     "section",
     { class: `status-hero sev-${mood}` },

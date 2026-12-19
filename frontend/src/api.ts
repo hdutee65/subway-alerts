@@ -134,6 +134,12 @@ export interface PlanStep {
   to_id: string | null;
 }
 
+/** What's wrong with the train rides left in a trip, in the order asked. */
+export interface TripCheck {
+  legs: { closed_from: number | null; skips_yours: boolean; alerts: AlertOut[] }[];
+  alerts_ok: boolean;
+}
+
 /** One line and direction on a departure board (see backend /api/departures). */
 export interface Board {
   route: string;
@@ -234,6 +240,7 @@ export interface PlanResponse {
   to_name: string;
   generated_at: number;
   options: PlanOption[];
+  alerts_ok?: boolean; // false: the MTA's alerts couldn't be read, so closures may be missing
   offline?: boolean; // planned on the phone from the schedule (no signal)
   arrive_by?: number; // set by planArriveBy: the deadline the rider picked
   late?: boolean; // no trip makes that deadline; these are the earliest arrivals
@@ -389,6 +396,9 @@ export const api = {
         : { to_lat: spot(to.lat), to_lon: spot(to.lon), to_label: to.name?.slice(0, 100) };
     return request<PlanResponse>("/api/plan", { method: "POST", signal, ...json({ ...start, ...end, at }) });
   },
+  /** Is the rest of a trip still running? Lines and stops only, never where you are. */
+  checkTrip: (legs: { route: string; direction: "N" | "S"; stops: string[] }[], signal?: AbortSignal) =>
+    request<TripCheck>("/api/trip/check", { method: "POST", signal, ...json({ legs }) }),
   /** Next trains at a station (and its complex), or around a point (a POST, so where you are
    * stays out of URLs). `to`: only trains that stop there too. */
   departures: (at: string | { lat: number; lon: number }, signal?: AbortSignal, to?: string) =>
