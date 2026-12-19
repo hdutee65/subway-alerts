@@ -1,34 +1,75 @@
 name: Poll for alerts
 
 # Drives the poll for the serverless API (Vercel can't run a background loop).
-# Each run starts every 5 minutes during commute hours (about 5 AM to midnight
-# New York time) and polls once a minute for 5 minutes, so alerts go out within
-# about a minute. Polls are idempotent, so overlapping runs never double-send.
-# GitHub may start scheduled runs a few minutes late.
+#
+# We ask GitHub to start this every 5 minutes, but it really starts it a few times a day, at
+# times of its choosing. So one start in the daytime keeps going until 8 PM New York time:
+# every minute when people commute, now and then in between. A job may only run for 6 hours,
+# so before that it starts the next one itself. A start at night polls for 5 minutes and ends.
+# The free database's monthly hours are why it isn't every minute all day.
+# Polls are idempotent, so an overlap never double-sends.
 on:
   schedule:
-    - cron: "*/5 0-4,10-23 * * *"
+    - cron: "*/5 0-4,7-23 * * *"
   workflow_dispatch:
 
-permissions: {}
+permissions:
+  actions: write # only to start the next run of this workflow
+
+# One at a time; a start that comes while one is running waits, and takes over if it dies.
+concurrency:
+  group: poll
 
 jobs:
   poll:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 355
     steps:
-      - name: Trigger a poll
+      - name: Poll
         env:
           API_URL: ${{ vars.API_URL }}
           POLL_TOKEN: ${{ secrets.POLL_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          TZ: America/New_York
         run: |
           if [ -z "$API_URL" ] || [ -z "$POLL_TOKEN" ]; then
             echo "API_URL or POLL_TOKEN not set yet; skipping."
             exit 0
           fi
-          for i in 1 2 3 4 5; do
-            curl --fail --silent --show-error --max-time 60 --retry 2 \
-              -X POST -H "X-Poll-Token: $POLL_TOKEN" "$API_URL/internal/poll"
+          failed=0 # in a row
+          poll() {
+            if curl --fail --silent --show-error --max-time 60 --retry 2 \
+              -X POST -H "X-Poll-Token: $POLL_TOKEN" "$API_URL/internal/poll"; then
+              failed=0
+            else
+              failed=$((failed + 1))
+            fi
             echo
-            if [ "$i" -lt 5 ]; then sleep 60; fi
+            if [ "$failed" -ge 15 ]; then
+              echo "::error::15 polls in a row failed"
+              exit 1
+            fi
+          }
+          daytime() { hour=$(date +%-H); [ "$hour" -ge 2 ] && [ "$hour" -lt 20 ]; }
+
+          if ! daytime; then
+            for i in 1 2 3 4 5; do
+              poll
+              if [ "$i" -lt 5 ]; then sleep 60; fi
+            done
+            if [ "$failed" -gt 0 ]; then exit 1; fi
+            exit 0
+          fi
+          while daytime && [ "$SECONDS" -lt 20400 ]; do # 5 h 40 min
+            case "$hour" in
+              2 | 3 | 4 | 5) sleep 60 ;; # nobody to alert yet: just wait for 6 AM
+              6 | 7 | 8 | 9 | 15 | 16 | 17 | 18 | 19) poll; sleep 60 ;;
+              *) poll; for _ in $(seq 20); do
+                   if [ "$(date +%-H)" -ge 15 ]; then break; fi
+                   sleep 60
+                 done ;;
+            esac
           done
+          if daytime; then
+            gh workflow run keepalive.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
+          fi

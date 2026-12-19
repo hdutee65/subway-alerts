@@ -1,11 +1,9 @@
 name: Uptime check
 
 # Every 15 minutes: is the API up, and is the poll still running?
-# Fails (so GitHub emails you) when /health doesn't answer 200, or when, during commute
-# hours, the last poll is older than MAX_POLL_AGE_SECONDS. Commute hours are the UTC hours
-# keepalive.yml polls in (10:00-04:59 UTC, about 5 AM to midnight New York time), minus its
-# first hour, so the first polls of the morning have time to land. Using keepalive's own UTC
-# window keeps the two in step through daylight saving time.
+# Fails (so GitHub emails you) when /health doesn't answer 200, or when the last poll is older
+# than MAX_POLL_AGE_SECONDS between 7 AM and 8 PM New York time, the hours keepalive.yml polls
+# in (minus the first, so the morning's polls have time to land).
 on:
   schedule:
     - cron: "*/15 * * * *"
@@ -21,7 +19,7 @@ jobs:
       - name: Check /health
         env:
           API_URL: ${{ vars.API_URL }}
-          # Polls run about every minute; GitHub can start the poll runs late at busy times.
+          # Polls run every minute at commute times and every 20 minutes between them.
           MAX_POLL_AGE_SECONDS: "1800"
         run: |
           if [ -z "$API_URL" ]; then
@@ -36,8 +34,8 @@ jobs:
             echo "::error::/health answered $code"
             exit 1
           fi
-          hour=$(date -u +%-H)
-          if [ "$hour" -ge 11 ] || [ "$hour" -le 4 ]; then
+          hour=$(TZ=America/New_York date +%-H)
+          if [ "$hour" -ge 7 ] && [ "$hour" -lt 20 ]; then
             age=$(jq -r '.last_poll_age_seconds // empty' health.json)
             if [ -z "$age" ]; then
               echo "::error::No poll recorded yet during commute hours"

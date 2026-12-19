@@ -39,11 +39,11 @@ Create a free Neon project, open **Connect**, turn **Connection pooling** off an
 
 ## 4. Running the poll
 
-`.github/workflows/keepalive.yml` starts every 5 minutes from about 5 AM to midnight New York time and calls `POST /internal/poll` (with the `X-Poll-Token` header) once a minute for 5 minutes, so polls happen about every minute. Public repos get GitHub Actions minutes for free. It needs the `API_URL` variable and the `POLL_TOKEN` secret. GitHub may delay scheduled runs by a few minutes at busy times.
+`.github/workflows/keepalive.yml` calls `POST /internal/poll` (with the `X-Poll-Token` header). It asks GitHub to start it every 5 minutes, but GitHub really starts it a few times a day, so one daytime start keeps going until 8 PM New York time: every minute from 6 to 10 AM and 3 to 8 PM, every 20 minutes in between. Jobs can run for 6 hours at most, so it starts its own next run before that. A day GitHub first starts late has no polls until then. It needs the `API_URL` variable and the `POLL_TOKEN` secret. Polling every minute keeps Neon's free database awake, which is why it doesn't run every minute all day.
 
 `.github/workflows/uptime.yml` checks `/health` every 15 minutes with the same `API_URL` variable and fails (GitHub emails you) if the API is down or, during commute hours, the last poll is over 30 minutes old.
 
-For more reliable timing, a free [cron-job.org](https://cron-job.org) job can call the same URL every minute (method `POST`, header `X-Poll-Token: <POLL_TOKEN>`). Polls are idempotent, so overlapping triggers never double-send.
+GitHub gives no promise about start times, and its terms are written for building and testing software, so for steadier timing a free [cron-job.org](https://cron-job.org) job can call the same URL every minute (method `POST`, header `X-Poll-Token: <POLL_TOKEN>`). Polls are idempotent, so overlapping triggers never double-send.
 
 ## Other hosts
 
