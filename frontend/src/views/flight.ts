@@ -108,6 +108,16 @@ export function cameraHeight(zoom: number, pitch: number, lat: number, viewHeigh
   return distance * Math.cos((pitch * Math.PI) / 180);
 }
 
+const SUNSET_DEG = 249; // west-southwest, the side the buildings catch the light on too
+
+/** Where the setting sun is across the screen, in percent; outside 0–100 it's out of view. */
+export function sunAcross(bearing: number, aspect: number, fov = 36.87): number {
+  const off = ((((SUNSET_DEG - bearing) % 360) + 540) % 360) - 180;
+  if (Math.abs(off) > 85) return -400; // behind you
+  const edge = Math.tan((fov * Math.PI) / 360) * aspect;
+  return Math.round(50 + (50 * Math.tan((off * Math.PI) / 180)) / edge);
+}
+
 export const FLY_PITCH = 73;
 export const ROOF_MAX_M = 170; // no building is drawn taller than this in flight
 export const CLEARANCE_M = 50; // the camera stays at least this far above the tallest of them

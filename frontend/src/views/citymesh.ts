@@ -2,8 +2,7 @@
 // worker (city.worker.ts), so decoding a few thousand buildings never makes the flight stutter.
 
 import earcut from "earcut";
-import { VectorTile } from "@mapbox/vector-tile";
-import { PbfReader } from "pbf";
+import type { VectorTile } from "@mapbox/vector-tile";
 import { flightRoof } from "./flight";
 
 type Position = [number, number];
@@ -16,6 +15,12 @@ export const CITY_ZOOM = 14; // the most detailed building tiles there are
 export const VERTEX_BYTES = 16;
 const FAR_M = 900; // beyond this from the route, only buildings tall enough to make a skyline
 const SKYLINE_M = 22;
+const PARAPET_M = 1.1;
+const SLAB_M = 3;
+const TANK_M = 9; // a water tank on its legs
+// What a vertex belongs to.
+const BUILDING = 0;
+const RAISED = 1;
 
 export interface CityTile {
   x: number;
@@ -35,6 +40,9 @@ const tileY = (lat: number) => {
 /** How many meters across a tile is at this latitude. */
 const tileMeters = (lat: number) => (EARTH_M * Math.cos((lat * Math.PI) / 180)) / 2 ** CITY_ZOOM;
 
+/** Meters in one of a tile's own units (it's 4096 of them across). */
+export const tileUnit = (lat: number) => tileMeters(lat) / 4096;
+
 /** The building tiles within `meters` of a spot, nearest first. */
 export function tilesAround([lon, lat]: Position, meters: number): CityTile[] {
   const cx = tileX(lon);
@@ -49,8 +57,8 @@ export function tilesAround([lon, lat]: Position, meters: number): CityTile[] {
   return out.sort((a, b) => a.d - b.d).map(({ x, y }) => ({ x, y }));
 }
 
-/** Meters from a point to the nearest edge of a ring, all in meters. Zero inside it. */
-function away(p: Spot, ring: Spot[]): number {
+/** Whether a point is in a ring, and how far it is from the ring's nearest edge. */
+function edgeGap(p: Spot, ring: Spot[]): { inside: boolean; gap: number } {
   let inside = false;
   let best = Infinity;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
@@ -62,7 +70,13 @@ function away(p: Spot, ring: Spot[]): number {
     const k = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
     best = Math.min(best, Math.hypot(p.x - a.x - k * dx, p.y - a.y - k * dy));
   }
-  return inside ? 0 : best;
+  return { inside, gap: best };
+}
+
+/** Meters from a point to a ring, all in meters. Zero inside it. */
+function away(p: Spot, ring: Spot[]): number {
+  const { inside, gap } = edgeGap(p, ring);
+  return inside ? 0 : gap;
 }
 
 /** Meters from the route (points every few meters) to a building's outline. */
@@ -94,8 +108,8 @@ const area = (r: Spot[]) =>
   }, 0);
 
 /** One tile's buildings as triangles. `route` is the whole trip, a point every ~15 m. */
-export function cityMesh(data: ArrayBuffer, tile: CityTile, route: Position[]): Mesh | null {
-  const layer = new VectorTile(new PbfReader(new Uint8Array(data))).layers.building;
+export function cityMesh(layers: VectorTile["layers"], tile: CityTile, route: Position[]): Mesh | null {
+  const layer = layers.building;
   if (!layer) return null;
   const lat = route[0]?.[1] ?? 40.7;
   const unit = tileMeters(lat) / layer.extent; // meters per tile unit
@@ -109,7 +123,7 @@ export function cityMesh(data: ArrayBuffer, tile: CityTile, route: Position[]): 
       return p.x > -2500 && p.y > -2500 && p.x < size + 2500 && p.y < size + 2500;
     });
 
-  const v: number[] = []; // x, y, z, along, nx, ny, nz, seed, top
+  const v: number[] = []; // x, y, z, along, nx, ny, nz, seed, top, part
   const indices: number[] = [];
   let count = 0;
   const point = (
@@ -120,9 +134,36 @@ export function cityMesh(data: ArrayBuffer, tile: CityTile, route: Position[]): 
     n: [number, number, number],
     seed: number,
     top: number,
+    part = BUILDING,
   ) => {
-    v.push(x, y, z, along, n[0], n[1], n[2], seed, top);
+    v.push(x, y, z, along, n[0], n[1], n[2], seed, top, part);
     return count++;
+  };
+
+  /** Something standing on a roof: `sides` walls from z0 to z1, narrowing to `tip`, and a lid. */
+  const onRoof = (at: Spot, r: number, tip: number, z0: number, z1: number, sides: number, seed: number) => {
+    const corner = (k: number, size: number) => {
+      const a = ((k + 0.5) / sides) * 2 * Math.PI;
+      return { x: at.x + (Math.cos(a) * size) / unit, y: at.y + (Math.sin(a) * size) / unit };
+    };
+    for (let k = 0; k < sides; k++) {
+      const a = ((k + 1) / sides) * 2 * Math.PI;
+      const slope = r > tip ? 0.6 : 0;
+      const n: [number, number, number] = [
+        Math.cos(a) * (1 - slope * 0.3),
+        Math.sin(a) * (1 - slope * 0.3),
+        slope * 0.6,
+      ];
+      const p = point(corner(k, r).x, corner(k, r).y, z0, 0, n, seed, z1, RAISED);
+      point(corner(k + 1, r).x, corner(k + 1, r).y, z0, 0, n, seed, z1, RAISED);
+      point(corner(k + 1, tip).x, corner(k + 1, tip).y, z1, 0, n, seed, z1, RAISED);
+      point(corner(k, tip).x, corner(k, tip).y, z1, 0, n, seed, z1, RAISED);
+      indices.push(p, p + 1, p + 2, p, p + 2, p + 3);
+    }
+    if (tip < 1) return;
+    const lid = count;
+    for (let k = 0; k < sides; k++) point(corner(k, tip).x, corner(k, tip).y, z1, 0, [0, 0, 1], seed, z1, RAISED);
+    for (let k = 2; k < sides; k++) indices.push(lid, lid + k - 1, lid + k);
   };
 
   for (let i = 0; i < layer.length; i++) {
@@ -144,7 +185,9 @@ export function cityMesh(data: ArrayBuffer, tile: CityTile, route: Position[]): 
         outline.map((p) => ({ x: p.x * unit, y: p.y * unit })),
       );
       if (gap > FAR_M && height < SKYLINE_M) continue;
-      const top = flightRoof(height, gap);
+      // Right beside the track a building is cut to a low slab: the lot isn't left black, and
+      // nothing stands between you and the train.
+      const top = Math.max(flightRoof(height, gap), gap > 7 && height > 4 ? SLAB_M : 0);
       const base = from > 0 ? flightRoof(from, gap) : 0;
       if (top - base < 1) continue; // under the track: leave the ground bare
       // Same building, same windows every time.
@@ -174,18 +217,33 @@ export function cityMesh(data: ArrayBuffer, tile: CityTile, route: Position[]): 
         for (const p of ring) flat.push(p.x, p.y);
       }
       const start = count;
-      for (let k = 0; k < flat.length; k += 2) point(flat[k] ?? 0, flat[k + 1] ?? 0, top, 0, [0, 0, 1], seed, top);
+      // The roof sits a little below the top of the walls, which makes them a parapet.
+      const deck = Math.max(base, top - PARAPET_M);
+      for (let k = 0; k < flat.length; k += 2) point(flat[k] ?? 0, flat[k + 1] ?? 0, deck, 0, [0, 0, 1], seed, top);
       for (const k of earcut(flat, holes)) indices.push(start + k);
+      // Wooden water tanks and stair heads, like on real New York roofs: only where there's
+      // room for them under the line of sight to the train.
+      if (rings.length > 1 || gap > FAR_M || top < 11 || flightRoof(9999, gap) < top + TANK_M) continue;
+      const xs = outline.map((p) => p.x);
+      const ys = outline.map((p) => p.y);
+      const at = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
+      const inside = edgeGap(at, outline);
+      if (!inside.inside || inside.gap * unit < 4) continue;
+      if (seed % 3 === 0) {
+        onRoof(at, 0.9, 0.9, deck, deck + 2.6, 4, seed); // legs
+        onRoof(at, 2.1, 2.1, deck + 2.6, deck + 6.6, 8, seed);
+        onRoof(at, 2.4, 0.1, deck + 6.6, deck + 8.6, 8, seed);
+      } else if (seed % 3 === 1) onRoof(at, 3, 3, deck, deck + 3.2, 4, seed);
     }
   }
   if (!count) return null;
 
   // Packed small: x, y, height and distance along the wall (both in tenths of a meter),
-  // which way the wall faces, the building's seed, and its roof.
+  // which way the wall faces, the building's seed, what part it is, and its roof.
   const vertices = new ArrayBuffer(count * VERTEX_BYTES);
   const view = new DataView(vertices);
   for (let i = 0; i < count; i++) {
-    const g = (k: number) => v[i * 9 + k] ?? 0;
+    const g = (k: number) => v[i * 10 + k] ?? 0;
     const o = i * VERTEX_BYTES;
     view.setInt16(o, Math.round(g(0)), true);
     view.setInt16(o + 2, Math.round(g(1)), true);
@@ -195,6 +253,7 @@ export function cityMesh(data: ArrayBuffer, tile: CityTile, route: Position[]): 
     view.setInt8(o + 9, Math.round(g(5) * 127));
     view.setInt8(o + 10, Math.round(g(6) * 127));
     view.setUint8(o + 12, g(7));
+    view.setUint8(o + 13, g(9));
     view.setInt16(o + 14, Math.round(g(8) * 10), true);
   }
   return { vertices, indices: new Uint32Array(indices) };

@@ -7185,17 +7185,31 @@ button.near-toward {
    horizon's height on the screen. */
 .fly-shade::before {
   content: "";
+  opacity: var(--dusk-sky, 0);
   position: absolute;
   inset: 0 0 auto;
   height: 34%;
   background: linear-gradient(
     to bottom,
-    transparent 18%,
-    rgb(240 149 106 / 0.85) 31%,
-    rgb(170 98 120 / 0.62) 37%,
-    rgb(72 48 100 / 0.32) 58%,
+    transparent 8%,
+    rgb(236 128 104 / 0.5) 24%,
+    rgb(250 164 112 / 0.85) 31%,
+    rgb(226 130 112 / 0.72) 36%,
+    rgb(160 92 124 / 0.5) 48%,
+    rgb(84 54 108 / 0.26) 70%,
     transparent
   );
+}
+/* The sun going down: --sun is where it is across the screen, so it slides as the train turns. */
+.fly-shade::after {
+  content: "";
+  opacity: var(--dusk-sky, 0);
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(26px 20px at var(--sun, -200%) 10.2%, rgb(255 240 205 / 0.95) 35%, transparent 100%),
+    radial-gradient(75% 11% at var(--sun, -200%) 10.8%, rgb(255 196 120 / 0.75), transparent 100%),
+    radial-gradient(150% 34% at var(--sun, -200%) 11%, rgb(255 140 90 / 0.42), transparent 100%);
 }
 .is-night .map-card {
   z-index: 2;

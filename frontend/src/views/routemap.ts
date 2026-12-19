@@ -21,7 +21,7 @@ import { clockTime, directionLabel, severityClass } from "../format";
 import { loadEntrances } from "../entrances";
 import { localPlanner } from "../offline/data";
 import { distanceM } from "../offline/planner";
-import { FLY_PITCH, flightPlan, safeZoom, stopShares } from "./flight";
+import { FLY_PITCH, flightPlan, safeZoom, stopShares, sunAcross } from "./flight";
 import { cityLayer } from "./citylayer";
 import { nightCity } from "./nightcity";
 import { type Street, type Turn, type WalkProgress, turnsOf, walkProgress } from "../turns";
@@ -1548,6 +1548,7 @@ export async function openRouteMap(
       center: [(w + e) / 2, (s + n) / 2],
       zoom: still ? 13 : 10.5,
       attributionControl: false, // added at the top, so it doesn't cover the trip card
+      pixelRatio: Math.min(window.devicePixelRatio || 1, 2), // keeps the fly-through smooth on a phone
       maxPitch: 78, // the fly-through looks out to the horizon
     });
     map = m;
@@ -1573,11 +1574,20 @@ export async function openRouteMap(
     // The route as a point every 15 m or so: what the buildings keep clear of.
     const trail = (): Position[] => {
       const n = Math.max(2, Math.min(4000, Math.ceil(plan.meters / 15)));
-      return Array.from({ length: n + 1 }, (_, i) => sample(i / n).at);
+      const line = Array.from({ length: n + 1 }, (_, i) => sample(i / n).at);
+      // And the track behind each first stop, where the train stands before it pulls out.
+      for (const leg of plan.legs) {
+        if (!leg.ride) continue;
+        const a = sample(leg.from + 1 / plan.meters).at;
+        const b = sample(leg.from + 30 / plan.meters).at;
+        for (let k = 0.5; k * 29 < CAR_GAP_M * TRAIN_CARS; k += 0.5)
+          line.push([a[0] - (b[0] - a[0]) * k, a[1] - (b[1] - a[1]) * k]);
+      }
+      return line;
     };
     const city = cityLayer("fly-city", trail());
     stopCity = () => city.stop();
-    const vehicle = vehicleLayer("fly-vehicle");
+    const vehicle = vehicleLayer("fly-vehicle", 1, true);
     resample = () => {
       sample = pathSampler(path);
       plan = flightPlan(path);
@@ -1679,7 +1689,7 @@ export async function openRouteMap(
       if (on) night.fall();
       else night.lift();
       // The line becomes a thin lit track; the train is the thing to look at.
-      m.setPaintProperty("trip-ride-glow", "line-opacity", on ? 0.55 : dark ? 0.75 : 0.35);
+      m.setPaintProperty("trip-ride-glow", "line-opacity", on ? 0.35 : dark ? 0.75 : 0.35);
       m.setPaintProperty("trip-ride-flow", "line-opacity", on ? 0 : 0.7);
       m.setPaintProperty("trip-ride-casing", "line-opacity", on ? 0 : 1);
       m.setPaintProperty("trip-ride", "line-width", on ? 5 : RIDE_WIDTH);
@@ -1687,6 +1697,14 @@ export async function openRouteMap(
       for (const id of ["trip-stop-names", "trip-via"]) m.setLayoutProperty(id, "visibility", on ? "none" : "visible");
       if (!on) tailSource()?.setData({ type: "FeatureCollection", features: [] });
     };
+    // The sunset is painted over the map, so it follows the camera: across as you turn, and
+    // gone when you look down from higher up and the horizon leaves the screen.
+    m.on("move", () => {
+      if (!overlay.classList.contains("is-night")) return;
+      const low = Math.max(0, Math.min(1, (m.getPitch() - 64) / (FLY_PITCH - 64)));
+      overlay.style.setProperty("--dusk-sky", low.toFixed(2));
+      overlay.style.setProperty("--sun", `${sunAcross(m.getBearing(), canvas.clientWidth / canvas.clientHeight)}%`);
+    });
     let flyBtn: HTMLButtonElement | null = null;
     resetFly = () => {
       progress = 0;
@@ -1864,6 +1882,7 @@ export async function openRouteMap(
       // Under the route and the names: neither is ever hidden by a building.
       const order = m.getStyle().layers;
       m.addLayer(city, order[order.findIndex((l) => l.id === "building-3d") + 1]?.id);
+      m.addLayer(city.ground, city.id);
       city.look(sample(0).at); // ready by the time you press Fly through
       m.addLayer({
         id: "trip-walk",
@@ -1929,7 +1948,7 @@ export async function openRouteMap(
         type: "line",
         source: "fly-tail",
         layout: round,
-        paint: { "line-color": ["get", "color"], "line-width": 26, "line-blur": 18, "line-opacity": 0.9 },
+        paint: { "line-color": ["get", "color"], "line-width": 18, "line-blur": 12, "line-opacity": 0.6 },
       });
       m.addLayer({
         id: "fly-tail-core",

@@ -78,6 +78,12 @@ export function nightCity(m: MapLibreMap, names = false): NightCity {
           else paint(id, "fill-color", NIGHT.land2);
         } else if (type === "line") {
           const edge = /casing|edge|subtle/.test(id);
+          // In the fly-through we draw the streets ourselves (citylayer.ts): these are only the
+          // far ones, and what's there until ours arrive.
+          if (!names && /motorway|major|minor/.test(id)) {
+            paint(id, "line-color", edge ? NIGHT.land : /motorway/.test(id) ? "#5a4250" : "#232b4c");
+            continue;
+          }
           if (/water/.test(id)) paint(id, "line-color", NIGHT.water);
           else if (/motorway/.test(id)) paint(id, "line-color", edge ? NIGHT.highwayEdge : NIGHT.highway);
           else if (/major/.test(id)) paint(id, "line-color", edge ? NIGHT.avenueEdge : NIGHT.avenue);
