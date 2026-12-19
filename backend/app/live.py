@@ -92,12 +92,18 @@ def next_trains(
     routes: Iterable[str],
     now: int,
     count: int = 3,
+    to: str | None = None,
 ) -> dict[tuple[str, Direction], list[int]]:
-    """Minutes until the next few trains of each route and direction at a station."""
+    """Minutes until the next few trains of each route and direction at a station; with
+    `to`, only the ones that stop there too."""
     board: dict[tuple[str, Direction], list[int]] = {}
     for route in routes:
         for direction in ("N", "S"):
-            times = [a.time for a in by_stop.get((route, station, direction), []) if a.time >= now - 30]
+            times = [
+                a.time
+                for a in by_stop.get((route, station, direction), [])
+                if a.time >= now - 30 and (to is None or a.reaches(to))
+            ]
             if times:
                 board[(route, direction)] = [max(0, (t - now) // 60) for t in times[:count]]
     return board

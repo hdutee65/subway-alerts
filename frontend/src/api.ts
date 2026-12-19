@@ -122,6 +122,7 @@ export interface PlanStep {
   text_color?: string | null;
   stops: PlanStop[];
   wait_minutes: number;
+  departs_at?: number | null; // ride steps: when it leaves, unix seconds (older servers leave it out)
   live: boolean;
   next_trains: number[];
   alerts: AlertOut[];
@@ -375,29 +376,27 @@ export const api = {
   places: (q: string, signal?: AbortSignal) =>
     request<Place[]>(`/api/places?${new URLSearchParams({ q }).toString()}`, { signal }),
   /** Each end is a station id, or a point: your location (no name) or a place (named). */
-  /** `at`: leave at this time (unix seconds) instead of now. */
+  /** `at`: leave at this time (unix seconds) instead of now. A POST: where you are stays out of URLs. */
   plan: (from: TripEnd, to: TripEnd, signal?: AbortSignal, at?: number) => {
-    const params = new URLSearchParams();
-    if (at) params.set("at", String(at));
-    if (typeof from === "string") params.set("from", from);
-    else {
-      params.set("lat", from.lat.toFixed(5));
-      params.set("lon", from.lon.toFixed(5));
-      if (from.name) params.set("from_label", from.name);
-    }
-    if (typeof to === "string") params.set("to", to);
-    else {
-      params.set("to_lat", to.lat.toFixed(5));
-      params.set("to_lon", to.lon.toFixed(5));
-      if (to.name) params.set("to_label", to.name);
-    }
-    return request<PlanResponse>(`/api/plan?${params.toString()}`, { signal });
+    const spot = (n: number) => Number(n.toFixed(5));
+    const start =
+      typeof from === "string"
+        ? { from_station: from }
+        : { lat: spot(from.lat), lon: spot(from.lon), from_label: from.name?.slice(0, 100) };
+    const end =
+      typeof to === "string"
+        ? { to_station: to }
+        : { to_lat: spot(to.lat), to_lon: spot(to.lon), to_label: to.name?.slice(0, 100) };
+    return request<PlanResponse>("/api/plan", { method: "POST", signal, ...json({ ...start, ...end, at }) });
   },
   /** Next trains at a station (and its complex), or around a point (a POST, so where you are
-   * stays out of URLs). */
-  departures: (at: string | { lat: number; lon: number }, signal?: AbortSignal) =>
+   * stays out of URLs). `to`: only trains that stop there too. */
+  departures: (at: string | { lat: number; lon: number }, signal?: AbortSignal, to?: string) =>
     typeof at === "string"
-      ? request<DeparturesResponse>(`/api/departures?${new URLSearchParams({ station: at }).toString()}`, { signal })
+      ? request<DeparturesResponse>(
+          `/api/departures?${new URLSearchParams({ station: at, ...(to ? { to } : {}) }).toString()}`,
+          { signal },
+        )
       : request<DeparturesResponse>("/api/departures/near", {
           method: "POST",
           ...json({ lat: Number(at.lat.toFixed(5)), lon: Number(at.lon.toFixed(5)) }),

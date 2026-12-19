@@ -38,6 +38,13 @@ describe("the rest of the trip", () => {
     ]);
   });
 
+  it("a timetabled train leaves on its time, however early you get there", () => {
+    const rail = legs.map((l, i) =>
+      i === 2 ? { ...l, step: { ...l.step, mode: "lirr" as const, departs_at: T0 + 15 * 60 } } : l,
+    );
+    expect(mins(projectLegs(rail, 0, T0 + 480, new Map(), none))[1]).toEqual([15, 25]); // two minutes early
+  });
+
   it("uses the departure you picked while you can still make it", () => {
     const times = new Map([[2, at(15, 25, 35)]]);
     const picks = new Map([[2, T0 + 25 * 60 + 40]]); // picked before the live time moved 40 s

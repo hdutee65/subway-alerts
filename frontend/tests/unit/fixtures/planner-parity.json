@@ -41,8 +41,9 @@
   "when": "2026-12-01T08:30:00-05:00",
   "label": "weekday-rush",
   "totals": [
-   4200,
-   4350,
+   4245,
+   4245,
+   4365,
    4485
   ],
   "best_transfers": 1
@@ -53,9 +54,9 @@
   "when": "2026-12-01T08:30:00-05:00",
   "label": "weekday-rush",
   "totals": [
-   6652,
-   6742,
-   6937
+   6675,
+   6765,
+   6960
   ],
   "best_transfers": 1
  },
@@ -86,9 +87,9 @@
   "when": "2026-12-01T08:30:00-05:00",
   "label": "weekday-rush",
   "totals": [
-   3992,
    4055,
-   4157
+   4067,
+   4187
   ],
   "best_transfers": 1
  },
@@ -114,9 +115,9 @@
    1432,
    1589,
    1627,
-   2564,
-   2714,
-   2892
+   2572,
+   2722,
+   2900
   ],
   "best_transfers": 1
  },
@@ -157,11 +158,10 @@
   "when": "2026-12-01T08:30:00-05:00",
   "label": "weekday-rush",
   "totals": [
-   4851,
-   5046,
+   4926,
+   5076,
    5167,
-   5391,
-   5582,
+   5537,
    5657
   ],
   "best_transfers": 2
@@ -340,6 +340,341 @@
  {
   "from": "A41",
   "to": "A32",
+  "when": "2026-12-05T23:50:00-05:00",
+  "label": "saturday-nearly-midnight",
+  "totals": [
+   1020,
+   1057,
+   2010
+  ],
+  "best_transfers": 0
+ },
+ {
+  "from": "L08",
+  "to": "A24",
+  "when": "2026-12-05T23:50:00-05:00",
+  "label": "saturday-nearly-midnight",
+  "totals": [
+   1710,
+   1770,
+   2430
+  ],
+  "best_transfers": 1
+ },
+ {
+  "from": "G22",
+  "to": "F11",
+  "when": "2026-12-05T23:50:00-05:00",
+  "label": "saturday-nearly-midnight",
+  "totals": [
+   720,
+   750,
+   1620
+  ],
+  "best_transfers": 0
+ },
+ {
+  "from": "101",
+  "to": "R36",
+  "when": "2026-12-05T23:50:00-05:00",
+  "label": "saturday-nearly-midnight",
+  "totals": [
+   4740,
+   4890,
+   5340
+  ],
+  "best_transfers": 1
+ },
+ {
+  "from": "D43",
+  "to": "201",
+  "when": "2026-12-05T23:50:00-05:00",
+  "label": "saturday-nearly-midnight",
+  "totals": [
+   7290,
+   7440,
+   7537
+  ],
+  "best_transfers": 1
+ },
+ {
+  "from": "723",
+  "to": "902",
+  "when": "2026-12-05T23:50:00-05:00",
+  "label": "saturday-nearly-midnight",
+  "totals": [
+   390,
+   480
+  ],
+  "best_transfers": 0
+ },
+ {
+  "from": "H11",
+  "to": "J27",
+  "when": "2026-12-05T23:50:00-05:00",
+  "label": "saturday-nearly-midnight",
+  "totals": [
+   2490
+  ],
+  "best_transfers": 0
+ },
+ {
+  "from": "LI359",
+  "to": "A24",
+  "when": "2026-12-05T23:50:00-05:00",
+  "label": "saturday-nearly-midnight",
+  "totals": [
+   3013,
+   3047,
+   3313,
+   3347,
+   3737
+  ],
+  "best_transfers": 1
+ },
+ {
+  "from": "LI102",
+  "to": "LI237",
+  "when": "2026-12-05T23:50:00-05:00",
+  "label": "saturday-nearly-midnight",
+  "totals": [
+   1140,
+   1350
+  ],
+  "best_transfers": 0
+ },
+ {
+  "lat": 40.718,
+  "lon": -73.958,
+  "to": "A24",
+  "when": "2026-12-05T23:50:00-05:00",
+  "label": "saturday-nearly-midnight",
+  "totals": [
+   1837,
+   1897,
+   2557,
+   3545,
+   3635,
+   3727
+  ],
+  "best_transfers": 1
+ },
+ {
+  "lat": 40.7527,
+  "lon": -73.9772,
+  "to": "A41",
+  "when": "2026-12-05T23:50:00-05:00",
+  "label": "saturday-nearly-midnight",
+  "totals": [
+   1941,
+   2046,
+   2357,
+   2421
+  ],
+  "best_transfers": 1
+ },
+ {
+  "lat": 40.6825,
+  "lon": -73.9753,
+  "to_lat": 40.7484,
+  "to_lon": -73.9857,
+  "when": "2026-12-05T23:50:00-05:00",
+  "label": "saturday-nearly-midnight",
+  "totals": [
+   1915,
+   2069,
+   2285
+  ],
+  "best_transfers": 0
+ },
+ {
+  "lat": 40.7076,
+  "lon": -73.7093,
+  "to_lat": 40.692338,
+  "to_lon": -73.987342,
+  "when": "2026-12-05T23:50:00-05:00",
+  "label": "saturday-nearly-midnight",
+  "totals": [
+   5724,
+   5916,
+   6234,
+   6387,
+   6387,
+   6502
+  ],
+  "best_transfers": 1
+ },
+ {
+  "from": "A41",
+  "to": "A32",
+  "when": "2026-12-25T08:30:00-05:00",
+  "label": "christmas",
+  "totals": [
+   960,
+   1050,
+   1080
+  ],
+  "best_transfers": 0
+ },
+ {
+  "from": "L08",
+  "to": "A24",
+  "when": "2026-12-25T08:30:00-05:00",
+  "label": "christmas",
+  "totals": [
+   1560,
+   1680,
+   1800
+  ],
+  "best_transfers": 1
+ },
+ {
+  "from": "G22",
+  "to": "F11",
+  "when": "2026-12-25T08:30:00-05:00",
+  "label": "christmas",
+  "totals": [
+   735,
+   825,
+   1440
+  ],
+  "best_transfers": 0
+ },
+ {
+  "from": "101",
+  "to": "R36",
+  "when": "2026-12-25T08:30:00-05:00",
+  "label": "christmas",
+  "totals": [
+   4560,
+   4710,
+   4965
+  ],
+  "best_transfers": 1
+ },
+ {
+  "from": "D43",
+  "to": "201",
+  "when": "2026-12-25T08:30:00-05:00",
+  "label": "christmas",
+  "totals": [
+   6960,
+   6990,
+   7290
+  ],
+  "best_transfers": 1
+ },
+ {
+  "from": "723",
+  "to": "902",
+  "when": "2026-12-25T08:30:00-05:00",
+  "label": "christmas",
+  "totals": [
+   360,
+   390
+  ],
+  "best_transfers": 0
+ },
+ {
+  "from": "H11",
+  "to": "J27",
+  "when": "2026-12-25T08:30:00-05:00",
+  "label": "christmas",
+  "totals": [
+   2430
+  ],
+  "best_transfers": 0
+ },
+ {
+  "from": "LI359",
+  "to": "A24",
+  "when": "2026-12-25T08:30:00-05:00",
+  "label": "christmas",
+  "totals": [
+   3797,
+   3883,
+   3887,
+   5447,
+   5533
+  ],
+  "best_transfers": 1
+ },
+ {
+  "from": "LI102",
+  "to": "LI237",
+  "when": "2026-12-25T08:30:00-05:00",
+  "label": "christmas",
+  "totals": [
+   1200,
+   1380
+  ],
+  "best_transfers": 0
+ },
+ {
+  "lat": 40.718,
+  "lon": -73.958,
+  "to": "A24",
+  "when": "2026-12-25T08:30:00-05:00",
+  "label": "christmas",
+  "totals": [
+   1687,
+   1807,
+   1927,
+   3119,
+   3155,
+   3365
+  ],
+  "best_transfers": 1
+ },
+ {
+  "lat": 40.7527,
+  "lon": -73.9772,
+  "to": "A41",
+  "when": "2026-12-25T08:30:00-05:00",
+  "label": "christmas",
+  "totals": [
+   1911,
+   1911,
+   1941,
+   1941,
+   2222
+  ],
+  "best_transfers": 1
+ },
+ {
+  "lat": 40.6825,
+  "lon": -73.9753,
+  "to_lat": 40.7484,
+  "to_lon": -73.9857,
+  "when": "2026-12-25T08:30:00-05:00",
+  "label": "christmas",
+  "totals": [
+   1855,
+   2017,
+   2045
+  ],
+  "best_transfers": 0
+ },
+ {
+  "lat": 40.7076,
+  "lon": -73.7093,
+  "to_lat": 40.692338,
+  "to_lon": -73.987342,
+  "when": "2026-12-25T08:30:00-05:00",
+  "label": "christmas",
+  "totals": [
+   5916,
+   6036,
+   6142,
+   6167,
+   8177,
+   8316
+  ],
+  "best_transfers": 2
+ },
+ {
+  "from": "A41",
+  "to": "A32",
   "when": "2026-12-01T02:00:00-05:00",
   "label": "weekday-2am",
   "totals": [
@@ -497,7 +832,7 @@
   "totals": [
    10428,
    10937,
-   11517
+   11359
   ],
   "best_transfers": 0
  }

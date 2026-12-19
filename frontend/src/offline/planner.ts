@@ -102,24 +102,47 @@ export function bearing(lat1: number, lon1: number, lat2: number, lon2: number):
   return (Math.atan2(y, x) / rad + 360) % 360;
 }
 
-/** Day type and hour in New York, whatever time zone the phone is set to. */
-export function nyClock(when: Date): { day: string; hour: number; seconds: number } {
+/** Friday's last trains leave early on Saturday, and the schedule files them under Friday:
+ * before this hour it's still the day before (see service_day in static.py). */
+const DAY_STARTS_S = 3 * 3600;
+const DAY_S = 24 * 3600;
+
+/** The big holidays, when the MTA runs its Sunday schedule (see sunday_service in static.py). */
+export function sundayService(day: Date): boolean {
+  const [month, date, weekday] = [day.getUTCMonth() + 1, day.getUTCDate(), day.getUTCDay()];
+  return (
+    (month === 1 && date === 1) ||
+    (month === 5 && weekday === 1 && date > 24) || // Memorial Day, the last Monday
+    (month === 7 && date === 4) ||
+    (month === 9 && weekday === 1 && date <= 7) || // Labor Day, the first Monday
+    (month === 11 && weekday === 4 && date > 21 && date <= 28) || // Thanksgiving, the fourth Thursday
+    (month === 12 && date === 25)
+  );
+}
+
+const kindOf = (day: Date): string =>
+  sundayService(day) || day.getUTCDay() === 0 ? "Sunday" : day.getUTCDay() === 6 ? "Saturday" : "Weekday";
+
+/** What the schedule needs to know about a moment in New York, whatever time zone the phone
+ * is set to. `seconds` count from the start of the service day, so 12:30 AM is 24:30. */
+export function nyClock(when: Date): { day: string; nextDay: string; hour: number; seconds: number } {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: "America/New_York",
-    weekday: "short",
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
     hour: "numeric",
     minute: "numeric",
     second: "numeric",
     hourCycle: "h23",
   }).formatToParts(when);
   const part = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0);
-  const weekday = parts.find((p) => p.type === "weekday")?.value ?? "Mon";
   const hour = part("hour") % 24;
-  return {
-    day: weekday === "Sat" ? "Saturday" : weekday === "Sun" ? "Sunday" : "Weekday",
-    hour,
-    seconds: hour * 3600 + part("minute") * 60 + part("second"), // since midnight
-  };
+  const seconds = hour * 3600 + part("minute") * 60 + part("second"); // since midnight
+  const early = seconds < DAY_STARTS_S;
+  const dayAfter = (n: number) =>
+    new Date(Date.UTC(part("year"), part("month") - 1, part("day") - (early ? 1 : 0) + n));
+  return { day: kindOf(dayAfter(0)), nextDay: kindOf(dayAfter(1)), hour, seconds: early ? seconds + DAY_S : seconds };
 }
 
 type State =
@@ -181,6 +204,7 @@ export type Destination = Origin;
 export class Planner {
   private edges = new Map<string, [string, Direction, string, number][]>();
   private walks = new Map<string, Map<string, number>>();
+  private ordered = new Map<string, number[]>();
 
   constructor(public data: Subway) {
     for (const [route, hops] of Object.entries(data.run_times)) {
@@ -252,25 +276,45 @@ export class Planner {
     if (station && this.data.timetable && this.isRail(route)) {
       return this.departures(station, route, dir, new Date(when.getTime() + elapsed * 1000), 1)[0] ?? null;
     }
-    const { day, hour } = nyClock(when);
+    const { day, hour } = nyClock(new Date(when.getTime() + elapsed * 1000));
     const headway = this.data.headways[route]?.[dir]?.[day]?.[hour];
     if (headway === null || headway === undefined) return null;
     return Math.min(Math.floor(headway / 2), this.isRail(route) ? RAIL_MAX_WAIT_S : MAX_WAIT_S);
   }
 
-  /** Seconds until the next few scheduled LIRR trains, soonest first. */
+  /** Seconds until the next few scheduled LIRR trains, soonest first: the rest of this
+   * service day, then the next one's. */
   departures(station: string, route: string, dir: Direction, when: Date, count = 3): number[] {
-    const { day, seconds } = nyClock(when);
-    const times = this.data.timetable?.[day]?.[`${station}|${route}|${dir}`] ?? [];
-    const minute = Math.floor((seconds + 59) / 60); // trains leave on the minute
-    let lo = 0;
-    let hi = times.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (times[mid]! < minute) lo = mid + 1;
-      else hi = mid;
+    const { day, nextDay, seconds } = nyClock(when);
+    const out: number[] = [];
+    for (const [i, kind] of [day, nextDay].entries()) {
+      const times = this.serviceTimes(kind, `${station}|${route}|${dir}`);
+      const now = seconds - i * DAY_S;
+      const minute = Math.floor((now + 59) / 60); // trains leave on the minute
+      let lo = 0;
+      let hi = times.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (times[mid]! < minute) lo = mid + 1;
+        else hi = mid;
+      }
+      out.push(...times.slice(lo, lo + count - out.length).map((t) => t * 60 - now));
+      if (out.length >= count) break;
     }
-    return times.slice(lo, lo + count).map((t) => t * 60 - seconds);
+    return out;
+  }
+
+  /** One day type's departures in the order they run: the ones after midnight last. */
+  private serviceTimes(kind: string, key: string): number[] {
+    const id = `${kind}|${key}`;
+    let times = this.ordered.get(id);
+    if (!times) {
+      times = (this.data.timetable?.[kind]?.[key] ?? [])
+        .map((t) => (t * 60 < DAY_STARTS_S ? t + DAY_S / 60 : t))
+        .sort((a, b) => a - b);
+      this.ordered.set(id, times);
+    }
+    return times;
   }
 
   plan(
@@ -299,19 +343,25 @@ export class Planner {
     }
 
     const best = new Map<string, number>();
+    // Cost isn't time: a penalty makes a trip look worse, not longer. The clock is the real
+    // seconds since leaving, and the timetable is read with it (see planner.py).
+    const clock = new Map<string, number>();
     const prev = new Map<string, State>();
     const starts = new Map<string, number>();
     const queue = new Queue();
     for (const [station, secs] of origins) {
       const st: State = { kind: "walk", station, ridden: false };
       best.set(keyOf(st), secs);
+      clock.set(keyOf(st), secs);
       starts.set(keyOf(st), secs);
       queue.push(secs, st);
     }
-    const push = (state: State, cost: number, from: State) => {
+    const push = (state: State, secs: number, from: State, penalty = 0) => {
       const k = keyOf(state);
+      const cost = best.get(keyOf(from))! + secs + penalty;
       if (cost < (best.get(k) ?? Infinity)) {
         best.set(k, cost);
+        clock.set(k, clock.get(keyOf(from))! + secs);
         prev.set(k, from);
         queue.push(cost, state);
       }
@@ -320,29 +370,25 @@ export class Planner {
     while (queue.size) {
       const [cost, , state] = queue.pop();
       if (cost > (best.get(keyOf(state)) ?? Infinity)) continue; // stale entry
-      if (state.kind === "arrive" || goals.has(state.station)) return this.build(state, prev, best, starts, when);
+      if (state.kind === "arrive" || goals.has(state.station)) return this.build(state, prev, clock, starts);
       const last = state.kind === "walk" ? finish.get(state.station) : undefined;
-      if (last !== undefined) push({ kind: "arrive", station: THERE }, cost + last, state);
+      if (last !== undefined) push({ kind: "arrive", station: THERE }, last, state);
       if (state.kind === "walk") {
         for (const [route, dir] of this.edges.get(state.station) ?? []) {
           if (exclude.has(route)) continue;
-          const wait = this.expectedWait(route, dir, when, state.station, cost);
+          const wait = this.expectedWait(route, dir, when, state.station, clock.get(keyOf(state)));
           if (wait === null) continue;
-          push(
-            { kind: "ride", station: state.station, route, dir },
-            cost + wait + (state.ridden ? transferPenalty : 0),
-            state,
-          );
+          push({ kind: "ride", station: state.station, route, dir }, wait, state, state.ridden ? transferPenalty : 0);
         }
         for (const [other, secs] of this.walks.get(state.station) ?? []) {
-          push({ kind: "walk", station: other, ridden: state.ridden }, cost + secs, state);
+          push({ kind: "walk", station: other, ridden: state.ridden }, secs, state);
         }
       } else if (state.kind === "ride") {
         for (const [r, d, next, secs] of this.edges.get(state.station) ?? []) {
           if (r === state.route && d === state.dir)
-            push({ kind: "ride", station: next, route: r, dir: d }, cost + secs, state);
+            push({ kind: "ride", station: next, route: r, dir: d }, secs, state);
         }
-        push({ kind: "walk", station: state.station, ridden: true }, cost, state);
+        push({ kind: "walk", station: state.station, ridden: true }, 0, state);
       }
     }
     throw new PlanError("No subway route found between those places right now");
@@ -428,43 +474,31 @@ export class Planner {
   private build(
     goal: State,
     prev: Map<string, State>,
-    best: Map<string, number>,
+    clock: Map<string, number>,
     starts: Map<string, number>,
-    when: Date,
   ): Itinerary {
     const path = [goal];
     for (let s = prev.get(keyOf(goal)); s; s = prev.get(keyOf(s))) path.push(s);
     path.reverse();
-    const cost = (s: State) => best.get(keyOf(s)) ?? 0;
+    const at = (s: State) => clock.get(keyOf(s)) ?? 0;
 
     let arrive: WalkStep | null = null;
     if (goal.kind === "arrive") {
       // ended with a walk from the last station to the place
       const lastStation = path[path.length - 2]!;
-      arrive = { kind: "walk", from: lastStation.station, to: THERE, walk_s: cost(goal) - cost(lastStation) };
+      arrive = { kind: "walk", from: lastStation.station, to: THERE, walk_s: at(goal) - at(lastStation) };
       path.pop();
     }
 
     const steps: Step[] = [];
     const startCost = starts.get(keyOf(path[0]!));
-    if (startCost)
-      steps.push({
-        kind: "walk",
-        from: HERE,
-        to: path[0]!.station,
-        walk_s: startCost,
-      });
+    if (startCost) steps.push({ kind: "walk", from: HERE, to: path[0]!.station, walk_s: startCost });
     let i = 0;
     while (i < path.length - 1) {
       const here = path[i]!;
       const next = path[i + 1]!;
       if (here.kind === "walk" && next.kind === "walk") {
-        steps.push({
-          kind: "walk",
-          from: here.station,
-          to: next.station,
-          walk_s: cost(next) - cost(here),
-        });
+        steps.push({ kind: "walk", from: here.station, to: next.station, walk_s: at(next) - at(here) });
         i += 1;
       } else if (here.kind === "walk" && next.kind === "ride") {
         const stops = [next.station];
@@ -472,18 +506,17 @@ export class Planner {
         let rideS = 0;
         let j = i + 1;
         while (j + 1 < path.length && path[j + 1]!.kind === "ride") {
-          rideS += cost(path[j + 1]!) - cost(path[j]!);
+          rideS += at(path[j + 1]!) - at(path[j]!);
           stops.push(path[j + 1]!.station);
           offsets.push(rideS);
           j += 1;
         }
-        const wait = this.expectedWait(next.route, next.dir, when, next.station, cost(here)) ?? 0;
         steps.push({
           kind: "ride",
           route: next.route,
           direction: next.dir,
           stops,
-          wait_s: wait,
+          wait_s: at(next) - at(here),
           ride_s: rideS,
           offsets,
         });
@@ -556,6 +589,7 @@ export class Planner {
             )
           : [];
       ridden = true;
+      const departs = now + elapsed + step.wait_s;
       elapsed += step.wait_s + step.ride_s;
       const terminal = this.terminal(step.route, step.direction, step.stops[0] ?? "");
       const line = this.data.routes[step.route];
@@ -567,6 +601,7 @@ export class Planner {
         toward: terminal ? this.name(terminal) : null,
         stops: step.stops.map((s, i) => this.stop(s, step.offsets[i] ?? 0)),
         wait_minutes: Math.round(step.wait_s / 60),
+        departs_at: departs,
         live: false,
         next_trains: upcoming,
         alerts: [],

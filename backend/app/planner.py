@@ -21,7 +21,12 @@ Moves and their cost in seconds:
   MTA's minimum transfer time.
 
 Edge weights are all non-negative, so the first time the destination comes off the
-priority queue is the fastest trip.
+priority queue is the best trip.
+
+Cost isn't time. Penalties make a trip look worse, not longer, so every state also carries
+its *clock*: the real seconds since leaving. Timetables are read with the clock, the queue is
+ordered by cost. (One state keeps one clock, the cheapest way's. A costlier way that gets
+there earlier is dropped, which can miss a tight connection but never shows a wrong time.)
 
 Buses are lines like any other (MTA and NICE, see scripts/build_buses.py). Bus stops
 have no transfers listed, so the planner links every bus stop to the stops and stations
@@ -45,9 +50,16 @@ import time
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
-from app.mta.alerts import Alert, InformedEntity, Severity
+from app.mta.alerts import (
+    Alert,
+    InformedEntity,
+    Severity,
+    ends_named,
+    names_station,
+    skips_named,
+)
 from app.mta.static import Direction, StaticData
 
 TRANSFER_PENALTY_S = 120  # changing trains: stairs, crowds, and riders prefer fewer changes
@@ -134,6 +146,12 @@ def distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     dp, dl = p2 - p1, math.radians(lon2 - lon1)
     a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
     return 2 * r * math.asin(math.sqrt(a))
+
+
+def later(when: datetime, seconds: int) -> datetime:
+    """`when` plus real seconds. Python adds to a local time's wall clock, which is an hour
+    off across a daylight saving change; going through UTC isn't."""
+    return (when.astimezone(UTC) + timedelta(seconds=seconds)).astimezone(when.tzinfo)
 
 
 def walk_seconds(meters: float) -> int:
@@ -268,8 +286,8 @@ class Planner:
         `elapsed` seconds into the trip. Waiting for a fixed timetable keeps Dijkstra
         correct: reaching a station earlier never means leaving it later."""
         if station and route in self.static.timetabled:
-            return self.static.next_departure(station, route, direction, when + timedelta(seconds=elapsed))
-        headway = self.static.scheduled_headway(route, direction, when)
+            return self.static.next_departure(station, route, direction, later(when, elapsed))
+        headway = self.static.scheduled_headway(route, direction, later(when, elapsed))
         if headway is None:
             return None
         return min(headway // 2, RAIL_MAX_WAIT_S if self.static.is_rail(route) else MAX_WAIT_S)
@@ -282,6 +300,7 @@ class Planner:
         *,
         blocked: BlockedFn | None = None,
         delayed: Iterable[tuple[str, Direction]] = (),
+        skipped: frozenset[tuple[str, Direction, str]] = frozenset(),
         exclude: Iterable[str] = (),
         bus: bool = True,
         transfer_penalty: int = TRANSFER_PENALTY_S,
@@ -309,27 +328,31 @@ class Planner:
         excluded = set(exclude) | (set() if bus else self.bus_routes)
         slow = set(delayed)
         is_blocked = blocked or (lambda *_: False)
-        # Headway waits depend only on the line and the hour: look each one up once.
-        waits: dict[tuple[str, Direction], int | None] = {}
+        # Headway waits depend only on the line and the hour you board: look each one up once.
+        waits: dict[tuple[str, Direction, int], int | None] = {}
+        into_hour = when.minute * 60 + when.second
 
         def wait_for(route: str, direction: Direction, station: str, elapsed: int) -> int | None:
             if route in self.static.timetabled:
                 return self.expected_wait(route, direction, when, station, elapsed)
-            key = (route, direction)
+            key = (route, direction, (into_hour + elapsed) // 3600)
             if key not in waits:
-                waits[key] = self.expected_wait(route, direction, when)
+                waits[key] = self.expected_wait(route, direction, when, elapsed=elapsed)
             return waits[key]
 
         starts = {("walk", s, False): secs for s, secs in origins.items()}
         best: dict[tuple, int] = dict(starts)  # type: ignore[type-arg]
+        clock: dict[tuple, int] = dict(starts)  # type: ignore[type-arg]
         prev: dict[tuple, tuple] = {}  # type: ignore[type-arg]
         tie = itertools.count()  # heap tiebreaker so states never get compared
         queue: list[tuple[int, int, tuple]] = [(c, next(tie), st) for st, c in starts.items()]  # type: ignore[type-arg]
         heapq.heapify(queue)
 
-        def push(state: tuple, cost: int, came_from: tuple) -> None:  # type: ignore[type-arg]
+        def push(state: tuple, secs: int, came_from: tuple, penalty: int = 0) -> None:  # type: ignore[type-arg]
+            cost = best[came_from] + secs + penalty
             if cost < best.get(state, 10**12):
                 best[state] = cost
+                clock[state] = clock[came_from] + secs
                 prev[state] = came_from
                 heapq.heappush(queue, (cost, next(tie), state))
 
@@ -339,17 +362,17 @@ class Planner:
                 continue  # stale entry
             station = state[1]
             if state[0] == "arrive":
-                return self._build(state, prev, best, when, starts)
-            if station in goals:
-                return self._build(state, prev, best, when, starts)
+                return self._build(state, prev, clock, starts, skipped)
+            if station in goals and not (state[0] == "ride" and (state[2], state[3], station) in skipped):
+                return self._build(state, prev, clock, starts, skipped)
             if state[0] == "walk" and station in finish:
-                push(("arrive", THERE), cost + finish[station], state)
+                push(("arrive", THERE), finish[station], state)
             if state[0] == "walk":
                 ridden = state[2]
                 for route, direction, _, _ in self.edges.get(station, []):
-                    if route in excluded:
+                    if route in excluded or (route, direction, station) in skipped:
                         continue
-                    wait = wait_for(route, direction, station, cost)
+                    wait = wait_for(route, direction, station, clock[state])
                     if wait is None:
                         continue
                     extra = (
@@ -357,15 +380,16 @@ class Planner:
                         + (DELAY_PENALTY_S if (route, direction) in slow else 0)
                         + (BUS_BOARD_PENALTY_S if route in self.bus_routes else 0)
                     )
-                    push(("ride", station, route, direction), cost + wait + extra, state)
+                    push(("ride", station, route, direction), wait, state, extra)
                 for other, secs in self.walks.get(station, {}).items():
-                    push(("walk", other, ridden), cost + secs, state)
+                    push(("walk", other, ridden), secs, state)
             else:
                 _, _, route, direction = state
                 for r, d, nxt, secs in self.edges.get(station, []):
                     if r == route and d == direction and not is_blocked(route, direction, station, nxt):
-                        push(("ride", nxt, route, direction), cost + secs, state)
-                push(("walk", station, True), cost, state)
+                        push(("ride", nxt, route, direction), secs, state)
+                if (route, direction, station) not in skipped:
+                    push(("walk", station, True), 0, state)
         raise PlanError("No route found between those places right now")
 
     def options(
@@ -376,6 +400,7 @@ class Planner:
         *,
         blocked: BlockedFn | None = None,
         delayed: Iterable[tuple[str, Direction]] = (),
+        skipped: frozenset[tuple[str, Direction, str]] = frozenset(),
         limit: int = MAX_OPTIONS,
         budget_s: float | None = None,
     ) -> list[Itinerary]:
@@ -407,13 +432,13 @@ class Planner:
 
         def attempt(**extra: object) -> Itinerary | None:
             try:
-                it = self.plan(origin, destination, when, blocked=blocked, delayed=delayed, **extra)  # type: ignore[arg-type]
+                it = self.plan(origin, destination, when, blocked=blocked, delayed=delayed, skipped=skipped, **extra)  # type: ignore[arg-type]
             except PlanError:
                 return None
             # A trip that rides one line twice in a row went out and back: not a real option.
             return it if it.rides and not any(a == b for a, b in itertools.pairwise(it.signature)) else None
 
-        best = self.plan(origin, destination, when, blocked=blocked, delayed=delayed)
+        best = self.plan(origin, destination, when, blocked=blocked, delayed=delayed, skipped=skipped)
         if not best.rides:  # both ends near the same station: the fastest "trip" is a walk
             minutes = max(1, round(best.total_s / 60))
             raise PlanError(f"It's about a {minutes} min walk, faster than taking a train or bus")
@@ -475,9 +500,9 @@ class Planner:
         self,
         goal: tuple,  # type: ignore[type-arg]
         prev: dict[tuple, tuple],  # type: ignore[type-arg]
-        best: dict[tuple, int],  # type: ignore[type-arg]
-        when: datetime,
+        clock: dict[tuple, int],  # type: ignore[type-arg]
         starts: Mapping[tuple, int],  # type: ignore[type-arg]
+        skipped: frozenset[tuple[str, Direction, str]],
     ) -> Itinerary:
         path = [goal]
         while path[-1] in prev:
@@ -486,7 +511,7 @@ class Planner:
 
         arrive = None
         if path[-1][0] == "arrive":  # ended with a walk from the last station to the place
-            arrive = WalkStep(path[-2][1], THERE, best[path[-1]] - best[path[-2]])
+            arrive = WalkStep(path[-2][1], THERE, clock[path[-1]] - clock[path[-2]])
             path.pop()
 
         steps: list[Step] = []
@@ -496,20 +521,22 @@ class Planner:
         while i < len(path) - 1:
             here, nxt = path[i], path[i + 1]
             if here[0] == "walk" and nxt[0] == "walk":
-                steps.append(WalkStep(here[1], nxt[1], best[nxt] - best[here]))
+                steps.append(WalkStep(here[1], nxt[1], clock[nxt] - clock[here]))
                 i += 1
             elif here[0] == "walk" and nxt[0] == "ride":
                 route, direction = nxt[2], nxt[3]
-                wait = self.expected_wait(route, direction, when, nxt[1], best[here]) or 0
+                wait = clock[nxt] - clock[here]
                 stops = [nxt[1]]
                 offsets = [0]
                 ride_s = 0
                 j = i + 1
                 while j + 1 < len(path) and path[j + 1][0] == "ride":
-                    ride_s += best[path[j + 1]] - best[path[j]]
-                    stops.append(path[j + 1][1])
-                    offsets.append(ride_s)
+                    ride_s += clock[path[j + 1]] - clock[path[j]]
                     j += 1
+                    if (route, direction, path[j][1]) in skipped:
+                        continue  # it runs through without stopping
+                    stops.append(path[j][1])
+                    offsets.append(ride_s)
                 steps.append(RideStep(route, direction, tuple(stops), wait, ride_s, tuple(offsets)))
                 i = j
             else:  # getting off: ride -> walk, no time
@@ -535,40 +562,72 @@ def _direction(patterns: list[dict[str, int]], a: str, b: str) -> Direction | No
     return None
 
 
-def alert_constraints(alerts: Iterable[Alert], now: int) -> tuple[BlockedFn, set[tuple[str, Direction]]]:
-    """Turn active alerts into planner inputs.
+@dataclass(frozen=True)
+class Constraints:
+    """What the active alerts mean for the search."""
 
-    * Suspensions block track: if the alert names stations for a route, only hops
-      touching those stations are blocked (a part suspension); if it names just the
-      route, the whole route is blocked (in the alert's direction, if it has one).
+    blocked: BlockedFn  # (route, direction, from stop, to stop) -> no trains on that track
+    delayed: frozenset[tuple[str, Direction]]
+    skipped: frozenset[tuple[str, Direction, str]]  # trains pass through without stopping
+
+
+BOTH: tuple[Direction, ...] = ("N", "S")
+
+
+def alert_constraints(alerts: Iterable[Alert], now: int, name: Callable[[str], str] = lambda stop: stop) -> Constraints:
+    """Turn active alerts into planner inputs. `name` gives a stop's name, to read headers.
+
+    * Suspensions, planned or not, close track. An alert that names just the route closes all
+      of it. One that lists stations closes the track between them, and the track leading
+      into them from outside, with one exception: at a station the header names as an end
+      ("no [A] between 168 St and 207 St") trains still arrive from the open side.
+    * Skipped stops: trains run through, but you can't get on or off there.
     * Delays make a route/direction slower, so the planner prefers other lines when
       they are close in time.
     """
     whole: set[tuple[str, Direction]] = set()
-    at_stop: set[tuple[str, Direction, str]] = set()
+    closed: list[tuple[str, frozenset[Direction], frozenset[str], frozenset[str]]] = []
     slow: set[tuple[str, Direction]] = set()
-    both: tuple[Direction, ...] = ("N", "S")
+    skipped: set[tuple[str, Direction, str]] = set()
     for alert in alerts:
         if not alert.is_active(now):
             continue
-        if alert.severity == Severity.SUSPENDED:
-            by_route: dict[str, list[InformedEntity]] = defaultdict(list)
-            for ent in alert.entities:
-                by_route[ent.route].append(ent)
+        by_route: dict[str, list[InformedEntity]] = defaultdict(list)
+        for ent in alert.entities:
+            by_route[ent.route].append(ent)
+        if alert.closes_track:
+            ends = ends_named(alert.header)
             for route, ents in by_route.items():
-                stop_ents = [e for e in ents if e.stop_id]
-                for ent in stop_ents or ents:
-                    for d in (ent.direction,) if ent.direction else both:
-                        if ent.stop_id:
-                            at_stop.add((route, d, ent.stop_id))
-                        else:
-                            whole.add((route, d))
+                # One direction only when every entry says so: an end station is often listed
+                # for one direction while the stretch itself is closed both ways.
+                given = {e.direction for e in ents}
+                directions: frozenset[Direction] = frozenset(BOTH if None in given else (d for d in given if d))
+                stops = frozenset(e.stop_id for e in ents if e.stop_id)
+                if stops:
+                    turning = frozenset(s for s in stops if names_station(ends, name(s)))
+                    closed.append((route, directions, stops, turning))
+                else:
+                    whole.update((route, d) for d in directions)
+        elif alert.skips_stops:
+            text = skips_named(alert.header)
+            for ent in alert.entities:
+                if ent.stop_id and names_station(text, name(ent.stop_id)):
+                    skipped.update((ent.route, d, ent.stop_id) for d in ((ent.direction,) if ent.direction else BOTH))
         elif alert.severity == Severity.DELAYS:
             for ent in alert.entities:
-                for d in (ent.direction,) if ent.direction else both:
-                    slow.add((ent.route, d))
+                slow.update((ent.route, d) for d in ((ent.direction,) if ent.direction else BOTH))
 
     def blocked(route: str, direction: Direction, a: str, b: str) -> bool:
-        return (route, direction) in whole or (route, direction, a) in at_stop or (route, direction, b) in at_stop
+        if (route, direction) in whole:
+            return True
+        for r, directions, stops, turning in closed:
+            if r != route or direction not in directions:
+                continue
+            if a in stops and b in stops:
+                return True
+            inside = a if a in stops else b if b in stops else None
+            if inside is not None and inside not in turning:
+                return True
+        return False
 
-    return blocked, slow
+    return Constraints(blocked, frozenset(slow), frozenset(skipped))

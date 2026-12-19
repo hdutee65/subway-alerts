@@ -204,6 +204,20 @@ class NearbyIn(BaseModel):
     lon: float = Field(ge=-74.3, le=-71.8)
 
 
+class PlanIn(BaseModel):
+    """Each end is a station id, or a point with an optional name."""
+
+    to_station: str | None = Field(default=None, max_length=10)
+    from_station: str | None = Field(default=None, max_length=10)
+    lat: float | None = Field(default=None, ge=40.4, le=41.2)
+    lon: float | None = Field(default=None, ge=-74.3, le=-71.8)
+    to_lat: float | None = Field(default=None, ge=40.4, le=41.2)
+    to_lon: float | None = Field(default=None, ge=-74.3, le=-71.8)
+    from_label: str | None = Field(default=None, max_length=100)
+    to_label: str | None = Field(default=None, max_length=100)
+    at: int | None = None
+
+
 class NearbyBusOut(BaseModel):
     route: str
     name: str
@@ -258,6 +272,7 @@ class PlanStepOut(BaseModel):
     text_color: str | None = None
     stops: list[PlanStopOut] = Field(default_factory=list)  # ride: every stop, boarding first
     wait_minutes: int = 0
+    departs_at: int | None = None  # ride steps: when it leaves, unix seconds (minutes are rounded)
     live: bool = False  # wait_minutes comes from live arrivals, not the schedule
     next_trains: list[int] = Field(default_factory=list)  # minutes until the next few trains
     alerts: list[AlertOut] = Field(default_factory=list)

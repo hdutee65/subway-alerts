@@ -9,7 +9,7 @@ from __future__ import annotations
 import bisect
 import json
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -23,8 +23,47 @@ BUSES_FILE = DATA_FILE.with_name("buses.json")
 ROUTE_ALIASES = {"6X": "6", "7X": "7", "FX": "F", "SS": "SI", "SIR": "SI"}
 
 
+# A day of service runs past midnight: Friday's last trains leave early on Saturday. The
+# schedule files them under Friday, so before this hour it's still the day before.
+DAY_STARTS_MIN = 3 * 60
+DAY_MIN = 24 * 60
+
+
+def nth_weekday(year: int, month: int, weekday: int, n: int) -> date:
+    """The nth Monday (0) of a month, and so on; n = -1 is the last one."""
+    if n < 0:
+        last = date(year + month // 12, month % 12 + 1, 1) - timedelta(days=1)
+        return last - timedelta(days=(last.weekday() - weekday) % 7)
+    first = date(year, month, 1)
+    return first + timedelta(days=(weekday - first.weekday()) % 7 + 7 * (n - 1))
+
+
+def sunday_service(day: date) -> bool:
+    """The big holidays, when the MTA runs its Sunday schedule. Smaller ones (Presidents'
+    Day and the like) change from year to year and line to line, so they aren't here."""
+    y = day.year
+    return day in {
+        date(y, 1, 1),
+        nth_weekday(y, 5, 0, -1),  # Memorial Day
+        date(y, 7, 4),
+        nth_weekday(y, 9, 0, 1),  # Labor Day
+        nth_weekday(y, 11, 3, 4),  # Thanksgiving
+        date(y, 12, 25),
+    }
+
+
+def service_day(when: datetime) -> date:
+    return (when - timedelta(minutes=DAY_STARTS_MIN)).date()
+
+
 def day_type(when: datetime) -> str:
-    """The schedule's day types; holidays run like the nearest one but aren't modeled."""
+    """Which of the schedule's days is running at `when`: before 3 AM, still yesterday's."""
+    return kind_of(service_day(when))
+
+
+def kind_of(when: date) -> str:
+    if sunday_service(when):
+        return "Sunday"
     return "Weekday" if when.weekday() < 5 else ("Saturday" if when.weekday() == 5 else "Sunday")
 
 
@@ -59,6 +98,8 @@ class StaticData:
         self.timetable: dict[str, dict[str, list[int]]] = raw.get("timetable", {})
         # Routes whose waits come from the timetable instead of half the gap between trains.
         self.timetabled: set[str] = {key.split("|")[1] for day in self.timetable.values() for key in day}
+
+        self._ordered: dict[tuple[str, str], list[int]] = {}
 
     def merged(self, other: StaticData) -> StaticData:
         """One network from two feeds (the subway plus the LIRR) for the trip planner.
@@ -126,15 +167,33 @@ class StaticData:
                     found.setdefault(stop, None)
         if direction is None:
             raise SegmentError(f"The {route} does not run between {origin} and {destination}")
-        return Segment(route=route, direction=direction, stops=tuple(found))
+        # A later pattern's local stops were added at the end; the rider's own stop goes last.
+        stops = [s for s in found if s != destination] + [destination]
+        return Segment(route=route, direction=direction, stops=tuple(stops))
 
     def departures(self, station: str, route: str, direction: Direction, when: datetime, count: int = 3) -> list[int]:
         """Seconds until the next few scheduled trains (the LIRR's timetable), soonest
-        first. Empty if there's no train from that station on that line later today."""
-        times = self.timetable.get(day_type(when), {}).get(f"{station}|{route}|{direction}", [])
-        now = when.hour * 3600 + when.minute * 60 + when.second
-        i = bisect.bisect_left(times, (now + 59) // 60)  # trains leave on the minute
-        return [t * 60 - now for t in times[i : i + count]]
+        first: the rest of this service day, then the next one's. Empty if there are none."""
+        today = service_day(when)
+        key = f"{station}|{route}|{direction}"
+        # Seconds since midnight of the service day, so 12:30 AM is 24:30.
+        now = when.hour * 3600 + when.minute * 60 + when.second + (DAY_MIN * 60 if when.date() != today else 0)
+        out: list[int] = []
+        for ahead in (0, 1):
+            times = self._service_times(kind_of(today + timedelta(days=ahead)), key)
+            from_now = now - ahead * DAY_MIN * 60
+            i = bisect.bisect_left(times, (from_now + 59) // 60)  # trains leave on the minute
+            out += [t * 60 - from_now for t in times[i : i + count - len(out)]]
+            if len(out) >= count:
+                break
+        return out
+
+    def _service_times(self, kind: str, key: str) -> list[int]:
+        """One day type's departures in the order they run: the ones after midnight last."""
+        if (kind, key) not in self._ordered:
+            times = self.timetable.get(kind, {}).get(key, [])
+            self._ordered[(kind, key)] = sorted(t + DAY_MIN if t < DAY_STARTS_MIN else t for t in times)
+        return self._ordered[(kind, key)]
 
     def next_departure(self, station: str, route: str, direction: Direction, when: datetime) -> int | None:
         nxt = self.departures(station, route, direction, when, 1)

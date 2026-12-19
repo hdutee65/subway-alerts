@@ -54,7 +54,8 @@ export async function mockApi(
     }
     if (path === "/api/plan") {
       // Barclays Center to the Empire State Building when the trip is between places.
-      const recorded = query.has("to_lat") ? placesPlan : plan;
+      const asked = req.postDataJSON() as { to_lat?: number } | null;
+      const recorded = asked?.to_lat ? placesPlan : plan;
       // Recorded at a fixed time; move it to now so the stop countdowns read like a live trip.
       const shift = Math.floor(Date.now() / 1000) - recorded.generated_at;
       const options = recorded.options.map((o) => ({ ...o, arrive_at: o.arrive_at + shift }));

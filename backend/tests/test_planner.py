@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
 
-from app.mta.alerts import Alert, InformedEntity
-from app.mta.static import StaticData, load_lirr
+from app.mta.alerts import Alert, InformedEntity, names_station
+from app.mta.static import StaticData, day_type, load_lirr
 from app.planner import (
     HERE,
     THERE,
@@ -133,22 +134,77 @@ def alert(alert_type: str, *entities: InformedEntity) -> Alert:
 
 def test_part_suspension_blocks_only_its_stations() -> None:
     suspension = alert("Part Suspended", InformedEntity("A", "H04"), InformedEntity("A", "H03"))
-    blocked, slow = alert_constraints([suspension], now=100)
-    assert blocked("A", "S", "H03", "H04")
-    assert not blocked("A", "N", "A41", "A40")
-    assert not slow
+    limits = alert_constraints([suspension], now=100)
+    assert limits.blocked("A", "S", "H03", "H04")
+    assert not limits.blocked("A", "N", "A41", "A40")
+    assert not limits.delayed
+
+
+def no_l_to_canarsie() -> Alert:
+    """As the MTA sent it on 19 Dec 2026: one end listed for one direction only."""
+    stops = ("L29", "L28", "L27", "L26", "L25", "L24")
+    planned = alert(
+        "Planned - Part Suspended", *(InformedEntity("L", s) for s in stops), InformedEntity("L", "L22", "S")
+    )
+    return replace(planned, header="No [L] between Broadway Junction and Canarsie-Rockaway Pkwy")
+
+
+def test_planned_work_closes_track_but_trains_still_turn_at_its_ends(planner: Planner) -> None:
+    limits = alert_constraints([no_l_to_canarsie()], 100, planner.static.station_name)
+    for d, a, b in (("S", "L22", "L24"), ("N", "L24", "L22"), ("N", "L28", "L27")):
+        assert limits.blocked("L", d, a, b)  # type: ignore[arg-type]
+    assert not limits.blocked("L", "S", "L21", "L22")  # into Broadway Junction, the open side
+    assert not limits.blocked("L", "N", "L22", "L21")
+
+
+def test_a_trip_into_a_closed_stretch_finds_another_way(everything: Planner) -> None:
+    net = everything.static
+    limits = alert_constraints([no_l_to_canarsie()], 100, net.station_name)
+    for trip in everything.options("L22", "L29", WEEKDAY_RUSH, blocked=limits.blocked):
+        for ride in trip.rides:
+            assert ride.route != "L" or not {"L24", "L25", "L26", "L27", "L28", "L29"} & set(ride.stops)
+
+
+def test_a_closed_terminal_is_closed_from_its_only_side(planner: Planner) -> None:
+    gone = replace(
+        alert("Planned - Part Suspended", InformedEntity("1", "101")),
+        header="In the Bronx, no [1] at Van Cortlandt Park-242 St",
+    )
+    limits = alert_constraints([gone], 100, planner.static.station_name)
+    assert limits.blocked("1", "N", "103", "101")
+
+
+def test_skipped_stops_are_passed_not_closed(planner: Planner) -> None:
+    # The alert also lists 168 St and 116 St, either side of the skip, where trains do stop.
+    skip = replace(
+        alert("Planned - Stops Skipped", *(InformedEntity("1", s, "S") for s in ("112", "116", "117"))),
+        header="Downtown [1] skips 125 St",
+    )
+    limits = alert_constraints([skip], 100, planner.static.station_name)
+    assert limits.skipped == {("1", "S", "116")}
+    assert not limits.blocked("1", "S", "115", "116")
+    past = planner.plan("115", "117", WEEKDAY_RUSH, skipped=limits.skipped)
+    assert [r.stops for r in past.rides] == [("115", "117")]
+    ride = past.rides[0]
+    assert ride.offsets[-1] == ride.ride_s
+
+
+def test_station_names_match_whole_words_only() -> None:
+    assert names_station("111 St, 103 St and 82 St", "103 St-Corona Plaza")
+    assert not names_station("103 St", "3 St")
+    assert not names_station("Woodside-61 St", "61 St")
 
 
 def test_full_suspension_and_delays() -> None:
-    blocked, slow = alert_constraints(
+    limits = alert_constraints(
         [alert("Suspended", InformedEntity("F", direction="N")), alert("Delays", InformedEntity("A"))], now=100
     )
-    assert blocked("F", "N", "A41", "A40") and not blocked("F", "S", "A40", "A41")
-    assert slow == {("A", "N"), ("A", "S")}
+    assert limits.blocked("F", "N", "A41", "A40") and not limits.blocked("F", "S", "A40", "A41")
+    assert limits.delayed == {("A", "N"), ("A", "S")}
 
 
 def test_routes_around_a_suspension(planner: Planner) -> None:
-    blocked, _ = alert_constraints([alert("Suspended", InformedEntity(r)) for r in ("A", "C", "F")], now=100)
+    blocked = alert_constraints([alert("Suspended", InformedEntity(r)) for r in ("A", "C", "F")], now=100).blocked
     it = planner.plan("A41", "A32", WEEKDAY_RUSH, blocked=blocked)
     assert not {"A", "C", "F"} & set(it.signature)
     assert it.rides  # still gets there, e.g. on the R and a transfer
@@ -156,7 +212,7 @@ def test_routes_around_a_suspension(planner: Planner) -> None:
 
 def test_delays_steer_to_another_line(planner: Planner) -> None:
     usual = planner.plan("A41", "A32", WEEKDAY_RUSH).signature[0]
-    _, slow = alert_constraints([alert("Delays", InformedEntity(usual))], now=100)
+    slow = alert_constraints([alert("Delays", InformedEntity(usual))], now=100).delayed
     assert planner.plan("A41", "A32", WEEKDAY_RUSH, delayed=slow).signature[0] != usual
 
 
@@ -267,8 +323,57 @@ def test_lirr_waits_for_the_next_train_in_the_timetable(planner: Planner) -> Non
     before = WEEKDAY_2AM.replace(hour=first // 60, minute=first % 60) - timedelta(minutes=10)
     assert planner.expected_wait("LI10", "S", before, "LI359") == 10 * 60
     assert planner.static.departures("LI359", "LI10", "S", before)[0] == 10 * 60
-    late = WEEKDAY_2AM.replace(hour=23, minute=59)
-    assert all(t // 60 < 23 * 60 + 59 for t in times) == (planner.expected_wait("LI10", "S", late, "LI359") is None)
+
+
+def test_the_last_trains_of_the_night_leave_after_midnight(planner: Planner) -> None:
+    """Tuesday's schedule holds its 12:30 AM trains, which run early on Wednesday."""
+    net = planner.static
+    key = next(k for k, t in net.timetable["Weekday"].items() if k.startswith("LI") and t[0] < 60)
+    station, route, d = key.split("|")
+    first = net.timetable["Weekday"][key][0]
+    late = datetime(2026, 12, 1, 23, 59, tzinfo=NY)
+    assert net.departures(station, route, d, late)[0] <= first * 60 + 60  # type: ignore[arg-type]
+    # Early on Saturday it's still Friday's service; early on Monday it's Sunday's.
+    assert day_type(datetime(2026, 12, 5, 0, 30, tzinfo=NY)) == "Weekday"
+    assert day_type(datetime(2026, 12, 7, 0, 30, tzinfo=NY)) == "Sunday"
+    assert day_type(datetime(2026, 12, 7, 5, 0, tzinfo=NY)) == "Weekday"
+
+
+@pytest.mark.parametrize(
+    ("day", "kind"),
+    [
+        ((2026, 12, 25), "Sunday"),  # Christmas, a Friday
+        ((2027, 1, 1), "Sunday"),
+        ((2026, 11, 26), "Sunday"),  # Thanksgiving
+        ((2027, 5, 31), "Sunday"),  # Memorial Day
+        ((2026, 9, 7), "Sunday"),  # Labor Day
+        ((2026, 12, 24), "Weekday"),
+        ((2026, 12, 26), "Saturday"),
+    ],
+)
+def test_big_holidays_run_the_sunday_schedule(day: tuple[int, int, int], kind: str) -> None:
+    assert day_type(datetime(*day, 12, 0, tzinfo=NY)) == kind
+
+
+@pytest.mark.parametrize("start", [WEEKDAY_RUSH, WEEKDAY_2AM, datetime(2026, 12, 5, 23, 10, tzinfo=NY)])
+def test_every_timetabled_train_is_one_that_runs(planner: Planner, start: datetime) -> None:
+    """Penalties used to count as time, so connections were shown minutes off any real train."""
+    seen = 0
+    for origin, dest in (("LI102", "A24"), ("A41", "LI359"), ("G22", "LI102"), ("LI359", "LI237"), ("L08", "LI226")):
+        if origin not in planner.static.stations or dest not in planner.static.stations:
+            continue
+        for trip in planner.options(origin, dest, start):
+            elapsed = 0
+            for step in trip.steps:
+                if isinstance(step, WalkStep):
+                    elapsed += step.walk_s
+                    continue
+                if step.route in planner.static.timetabled:
+                    there = start + timedelta(seconds=elapsed)
+                    assert step.wait_s in planner.static.departures(step.stops[0], step.route, step.direction, there)
+                    seen += 1
+                elapsed += step.wait_s + step.ride_s
+    assert seen
 
 
 # --- buses ---------------------------------------------------------------------------

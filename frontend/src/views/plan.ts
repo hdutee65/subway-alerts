@@ -1303,7 +1303,7 @@ function boardingLine(plan: PlanResponse, option: PlanOption, now: number): HTML
   let at = plan.generated_at; // the same clock the step list runs on
   for (const step of option.steps) {
     if (step.kind === "ride") {
-      at += step.wait_minutes * 60;
+      at = step.departs_at ?? at + step.wait_minutes * 60;
       const when = h("span", { class: "route-soon", "data-at": String(at) }, boardingText(at, now));
       return h("span", { class: "route-leave" }, bullet(step.route ?? "", "sm"), when);
     }
@@ -1628,7 +1628,7 @@ function tripMap(plan: PlanResponse, option: PlanOption, origin: TripEnd, destin
     const isFirst = rides[0] === step;
     const isLast = rides[rides.length - 1] === step;
     const isEnd = isLast && !endsOnFoot; // the train takes you all the way
-    const departs = t + step.wait_minutes * 60;
+    const departs = step.departs_at ?? t + step.wait_minutes * 60;
     const walk = isFirst ? Math.round((t - plan.generated_at) / 60) : 0; // from where you set off
     const times = stopTimes(step, departs);
     if (isEnd) times[times.length - 1] = option.arrive_at;
@@ -1807,7 +1807,7 @@ function walkBox(
   }
   if (live && target?.lat) {
     // The first train leaves after the walk plus the wait; the guide says if you're on pace.
-    const catchAt = plan.generated_at + (step.minutes + (next?.wait_minutes ?? 0)) * 60;
+    const catchAt = next?.departs_at ?? plan.generated_at + (step.minutes + (next?.wait_minutes ?? 0)) * 60;
     box.append(
       walkGuide(target, live, {
         catchAt,

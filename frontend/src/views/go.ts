@@ -67,7 +67,7 @@ export function goLegs(plan: PlanResponse, option: PlanOption, destination?: Tri
       t += step.minutes * 60;
       return;
     }
-    const depart = t + step.wait_minutes * 60;
+    const depart = step.departs_at ?? t + step.wait_minutes * 60;
     const end = depart + rideSeconds(step);
     legs.push({ kind: "ride", step, start: depart, end, target: step.stops[step.stops.length - 1] ?? null });
     t = end;
@@ -791,7 +791,7 @@ export function startGo(plan: PlanResponse, option: PlanOption, destination: Tri
         const id = leg.step.stops[0]?.id;
         if (!id) return;
         const found = await api
-          .departures(id, life.signal)
+          .departures(id, life.signal, leg.step.stops.at(-1)?.id)
           .then((d) => timesFor(leg.step, d))
           .catch(() => null); // no signal: the plan's times stand
         if (!found) return;

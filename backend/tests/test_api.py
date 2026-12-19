@@ -457,6 +457,69 @@ def test_trip_plan_from_location(api: tuple[TestClient, FakePusher]) -> None:
     assert client.get("/api/plan", params={"to": "A24"}).status_code == 422
 
 
+def test_trip_plan_by_post_matches_and_checks_its_body(api: tuple[TestClient, FakePusher]) -> None:
+    client, _ = api
+    spot = {"lat": 40.7180, "lon": -73.9580}
+    later = int(time.time()) + 6 * 3600
+    get = client.get("/api/plan", params={**spot, "to": "A24", "at": later}).json()
+    assert client.post("/api/plan", json={**spot, "to_station": "A24", "at": later}).json() == get
+    assert client.post("/api/plan", json={"lat": 51.5, "lon": -0.1, "to_station": "A24"}).status_code == 422
+    assert client.post("/api/plan", json={"from_station": "A41"}).status_code == 422
+
+
+def feed_of(*trains: tuple[str, str, list[tuple[str, int]]]) -> bytes:
+    """A trip feed with these trains: (route, N or S, [(stop, minutes from now)])."""
+    from google.transit import gtfs_realtime_pb2
+
+    now = int(time.time())
+    msg = gtfs_realtime_pb2.FeedMessage()
+    msg.header.gtfs_realtime_version = "2.0"
+    msg.header.timestamp = now
+    for i, (route, d, stops) in enumerate(trains):
+        tu = msg.entity.add(id=str(i)).trip_update
+        tu.trip.trip_id, tu.trip.route_id = f"t{i}", route
+        for stop, m in stops:
+            tu.stop_time_update.add(stop_id=stop + d).arrival.time = now + m * 60 + 30
+    return msg.SerializeToString()
+
+
+def api_with_trains(tmp_path: Path, *trains: tuple[str, str, list[tuple[str, int]]]) -> TestClient:
+    recorded = mta_transport()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "gtfs-ace" in str(request.url):
+            return httpx.Response(200, content=feed_of(*trains))
+        if "alerts" in str(request.url):
+            return httpx.Response(200, json={"header": {"timestamp": 0}, "entity": []})
+        return recorded.handler(request)  # type: ignore[return-value]
+
+    settings = Settings(
+        database_url=f"sqlite:///{tmp_path / 'trains.db'}", run_poller=False, rate_limit_per_minute=100000
+    )
+    return TestClient(
+        create_app(settings, http=httpx.AsyncClient(transport=httpx.MockTransport(handler)), pusher=FakePusher())
+    )
+
+
+def test_the_live_train_must_go_to_your_stop(tmp_path: Path) -> None:
+    to_lefferts = ("A", "S", [("A41", 2), ("A55", 20), ("A61", 30), ("A65", 40)])
+    to_rockaway = ("A", "S", [("A41", 9), ("A55", 27), ("A61", 37), ("H03", 47), ("H04", 52), ("H11", 70)])
+    with api_with_trains(tmp_path, to_lefferts, to_rockaway) as client:
+        plan = client.get("/api/plan", params={"from": "A41", "to": "H11"}).json()
+        ride = next(
+            s for o in plan["options"] for s in o["steps"] if s["route"] == "A" and s["stops"][0]["id"] == "A41"
+        )
+        assert ride["live"] and ride["next_trains"] == [9]
+        board = client.get("/api/departures", params={"station": "A41"}).json()
+        a_trains = [b["minutes"] for s in board["stations"] for b in s["boards"] if b["route"] == "A"]
+        assert a_trains == [[2, 9]]
+        mine = client.get("/api/departures", params={"station": "A41", "to": "H11"}).json()
+        assert [b["minutes"] for s in mine["stations"] for b in s["boards"] if b["route"] == "A"] == [[9]]
+        # Trains that end here aren't boarding here.
+        end = client.get("/api/departures", params={"station": "A65"}).json()
+        assert not [b for s in end["stations"] for b in s["boards"] if b["direction"] == "S"]
+
+
 def test_trip_plan_errors(api: tuple[TestClient, FakePusher]) -> None:
     client, _ = api
     assert client.get("/api/plan", params={"from": "NOPE", "to": "A32"}).status_code == 404

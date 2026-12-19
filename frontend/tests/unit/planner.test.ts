@@ -107,14 +107,21 @@ describe("geometry helpers", () => {
   });
 
   it("reads the New York day and hour", () => {
-    expect(nyClock(new Date("2026-12-05T17:00:00Z"))).toMatchObject({
-      day: "Saturday",
-      hour: 12,
-    });
-    expect(nyClock(new Date("2026-12-01T07:00:00Z"))).toMatchObject({
+    expect(nyClock(new Date("2026-12-05T17:00:00Z"))).toMatchObject({ day: "Saturday", hour: 12 });
+    expect(nyClock(new Date("2026-12-01T07:00:00Z"))).toMatchObject({ day: "Weekday", hour: 2 });
+  });
+
+  it("keeps the last trains of the night with the day before, and runs Sundays on big holidays", () => {
+    const day = (iso: string) => nyClock(new Date(iso));
+    expect(day("2026-12-05T00:30:00-05:00")).toMatchObject({
       day: "Weekday",
-      hour: 2,
+      nextDay: "Saturday",
+      seconds: 24.5 * 3600,
     });
+    expect(day("2026-12-07T00:30:00-05:00").day).toBe("Sunday");
+    for (const d of ["2026-12-25", "2027-01-01", "2026-11-26", "2027-05-31", "2026-09-07"])
+      expect(day(`${d}T12:00:00-05:00`).day).toBe("Sunday");
+    expect(day("2026-12-24T12:00:00-05:00").day).toBe("Weekday");
   });
 
   it("uses a pseudo-station for your location", () => {

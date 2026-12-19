@@ -9,7 +9,7 @@ of it with predicted arrival times. Stop ids carry the direction as a suffix
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from google.transit import gtfs_realtime_pb2
 
@@ -24,6 +24,13 @@ class Arrival:
     time: int  # predicted arrival, unix seconds
     trip_id: str
     delay: int | None = None  # seconds late, only some feeds (e.g. the L) fill this in
+    # Stations this same train calls at afterwards; empty at its last stop. None: not known.
+    onward: tuple[str, ...] | None = None
+
+    def reaches(self, station: str) -> bool:
+        """Will this train take you there? "The next A" isn't enough: it may be going to
+        Lefferts Blvd when you want Far Rockaway."""
+        return self.onward is None or station in self.onward
 
 
 @dataclass
@@ -35,9 +42,12 @@ class TripFeed:
     unavailable: set[str] = field(default_factory=set)
 
     def by_stop(self) -> dict[tuple[str, str, Direction], list[Arrival]]:
-        """Index arrivals by (route, station, direction), each list sorted soonest first."""
+        """Trains you can board, by (route, station, direction), each list sorted soonest
+        first. A train that ends at a station isn't one you can board there."""
         index: dict[tuple[str, str, Direction], list[Arrival]] = defaultdict(list)
         for a in self.arrivals:
+            if a.onward == ():
+                continue
             index[(a.route, a.station, a.direction)].append(a)
         for items in index.values():
             items.sort(key=lambda a: a.time)
@@ -51,6 +61,21 @@ class TripFeed:
         return {route: len(ids) for route, ids in trips.items()}
 
 
+def with_onward(calls: list[Arrival]) -> list[Arrival]:
+    """One train's stops, each knowing the ones after it."""
+    calls.sort(key=lambda a: a.time)
+    stations = tuple(a.station for a in calls)
+    return [replace(a, onward=stations[i + 1 :]) for i, a in enumerate(calls)]
+
+
+def canceled(tu: gtfs_realtime_pb2.TripUpdate) -> bool:
+    return bool(tu.trip.schedule_relationship == gtfs_realtime_pb2.TripDescriptor.CANCELED)
+
+
+def skipped(stu: gtfs_realtime_pb2.TripUpdate.StopTimeUpdate) -> bool:
+    return bool(stu.schedule_relationship == gtfs_realtime_pb2.TripUpdate.StopTimeUpdate.SKIPPED)
+
+
 def parse_trip_feed(payload: bytes) -> TripFeed:
     """Parse one protobuf feed. Raises google.protobuf.message.DecodeError if it is not protobuf."""
     feed = gtfs_realtime_pb2.FeedMessage()
@@ -60,15 +85,18 @@ def parse_trip_feed(payload: bytes) -> TripFeed:
         if not entity.HasField("trip_update"):
             continue
         tu = entity.trip_update
+        if canceled(tu):
+            continue
+        calls: list[Arrival] = []
         route = normalize_route(tu.trip.route_id)
         for stu in tu.stop_time_update:
             stop_id = stu.stop_id
-            if not stop_id or stop_id[-1] not in ("N", "S"):
+            if not stop_id or stop_id[-1] not in ("N", "S") or skipped(stu):
                 continue
             event = stu.arrival if stu.HasField("arrival") else stu.departure
             if not event.time:
                 continue
-            arrivals.append(
+            calls.append(
                 Arrival(
                     route=route,
                     station=stop_id[:-1],
@@ -78,6 +106,7 @@ def parse_trip_feed(payload: bytes) -> TripFeed:
                     delay=int(event.delay) if event.HasField("delay") else None,
                 )
             )
+        arrivals += with_onward(calls)
     return TripFeed(timestamp=int(feed.header.timestamp), arrivals=arrivals)
 
 
@@ -96,14 +125,17 @@ def parse_lirr_feed(payload: bytes) -> TripFeed:
         if not entity.HasField("trip_update"):
             continue
         tu = entity.trip_update
+        if canceled(tu):
+            continue
+        calls: list[Arrival] = []
         if not tu.trip.route_id or not tu.trip.HasField("direction_id"):
             continue
         direction: Direction = "N" if tu.trip.direction_id == 0 else "S"
         for stu in tu.stop_time_update:
             event = stu.departure if stu.HasField("departure") and stu.departure.time else stu.arrival
-            if not stu.stop_id or not event.time:
+            if not stu.stop_id or not event.time or skipped(stu):
                 continue
-            arrivals.append(
+            calls.append(
                 Arrival(
                     route=LIRR_PREFIX + tu.trip.route_id,
                     station=LIRR_PREFIX + stu.stop_id,
@@ -113,6 +145,7 @@ def parse_lirr_feed(payload: bytes) -> TripFeed:
                     delay=int(event.delay) if event.HasField("delay") else None,
                 )
             )
+        arrivals += with_onward(calls)
     return TripFeed(timestamp=int(feed.header.timestamp), arrivals=arrivals)
 
 

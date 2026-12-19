@@ -8,6 +8,7 @@ inspect by hand. Pydantic validates the shape so a format change fails loudly in
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from enum import IntEnum
 from typing import Literal
@@ -118,12 +119,44 @@ class Alert:
     def is_planned(self) -> bool:
         return self.alert_type.startswith("Planned")
 
+    @property
+    def closes_track(self) -> bool:
+        """No trains on some of the line. Severity can't say this: it's about how loudly to
+        tell the rider, so planned work is quiet there, but its track is just as closed."""
+        return "suspended" in self.alert_type.lower()
+
+    @property
+    def skips_stops(self) -> bool:
+        return "stops skipped" in self.alert_type.lower()
+
     def overlaps(self, start: int, end: int) -> bool:
         """True if any active period overlaps the [start, end) window (unix seconds)."""
         return any(p_start < end and (p_end is None or p_end > start) for p_start, p_end in self.periods)
 
     def is_active(self, now: int) -> bool:
         return self.overlaps(now, now + 1)
+
+
+def names_station(text: str, station: str) -> bool:
+    """Is this station written in `text`? Headers shorten names ("103 St" for "103 St-Corona
+    Plaza"), so the part before the dash counts too, but only as whole words: "3 St" isn't
+    in "103 St", and "61 St" isn't "Woodside-61 St"."""
+    names = {station, station.split("-")[0]}
+    return any(re.search(rf"(?<![\w-]){re.escape(n)}(?!\w)", text) for n in names if len(n) > 3)
+
+
+def ends_named(header: str) -> str:
+    """The "X and Y" of "no [L] between X and Y": where trains still turn back. Empty when
+    the alert has no such stretch ("no [1] at Van Cortlandt Park-242 St")."""
+    found = re.search(r"\bbetween (.+)", header.splitlines()[0] if header else "")
+    return found.group(1) if found else ""
+
+
+def skips_named(header: str) -> str:
+    """What follows "skips" in "[D] skips 170 St and 182-183 Sts". The alert's own stop list
+    won't do: it includes the stops on either side, where trains do stop."""
+    found = re.search(r"\bskips? (.+)", header.splitlines()[0] if header else "")
+    return found.group(1) if found else ""
 
 
 def classify(alert_type: str) -> Severity:

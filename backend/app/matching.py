@@ -145,7 +145,7 @@ def long_wait(
     upcoming = [a for a in arrivals if a.time >= now_ts - 30]
     threshold = max(MIN_GAP_SECONDS, GAP_HEADWAY_FACTOR * scheduled_headway, scheduled_headway + GAP_HEADWAY_SLACK)
     if not upcoming:
-        return None, f"No {seg.route} trains are predicted at your station right now."
+        return None, f"No {seg.route} trains to your stop are predicted at your station right now."
     nxt = upcoming[0]
     wait = nxt.time - now_ts
     if wait > threshold:
@@ -176,12 +176,14 @@ def match_gaps(
     for i, seg in enumerate(segments):
         if seg.route in unavailable_routes:
             continue
-        found = long_wait(
-            seg,
-            arrivals_by_stop.get((seg.route, seg.stops[0], seg.direction), []),
-            now,
-            static.scheduled_headway(seg.route, seg.direction, local),
-        )
+        # Only trains that go to the rider's stop. On a branch those are a share of the line's
+        # trains, so the usual gap between them is that much longer.
+        trains = arrivals_by_stop.get((seg.route, seg.stops[0], seg.direction), [])
+        yours = [a for a in trains if a.reaches(seg.stops[-1])]
+        headway = static.scheduled_headway(seg.route, seg.direction, local)
+        if headway and yours:
+            headway = headway * len(trains) // len(yours)
+        found = long_wait(seg, yours, now, headway)
         if found:
             _, text = found
             matches.append(

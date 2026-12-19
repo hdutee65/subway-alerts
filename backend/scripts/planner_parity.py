@@ -20,6 +20,8 @@ OUT = Path(__file__).resolve().parents[2] / "frontend/tests/unit/fixtures/planne
 TIMES = {
     "weekday-rush": datetime(2026, 12, 1, 8, 30, tzinfo=NY),
     "saturday-noon": datetime(2026, 12, 5, 12, 0, tzinfo=NY),
+    "saturday-nearly-midnight": datetime(2026, 12, 5, 23, 50, tzinfo=NY),
+    "christmas": datetime(2026, 12, 25, 8, 30, tzinfo=NY),
     "weekday-2am": datetime(2026, 12, 1, 2, 0, tzinfo=NY),
 }
 TRIPS = [

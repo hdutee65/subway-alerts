@@ -64,7 +64,11 @@ export function projectLegs(
       const pick =
         chosen === undefined ? undefined : (times.get(i)?.at.find((at) => Math.abs(at - chosen) <= SAME_S) ?? chosen);
       const known = times.get(i)?.at.find((at) => at >= reach);
-      start = pick !== undefined && pick >= reach ? pick : (known ?? t + leg.step.wait_minutes * 60);
+      // The LIRR and NICE run to a timetable: the plan's train leaves when it leaves, not
+      // some minutes after you get there. Other lines just come every so often.
+      const timetabled = leg.step.mode === "lirr" || leg.step.agency === "NICE";
+      const planned = timetabled && (leg.step.departs_at ?? 0) >= reach ? leg.step.departs_at : null;
+      start = pick !== undefined && pick >= reach ? pick : (known ?? planned ?? t + leg.step.wait_minutes * 60);
     }
     const end = start + (leg.end - leg.start);
     out.push({ start, end });

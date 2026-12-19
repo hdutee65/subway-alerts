@@ -184,6 +184,19 @@ class TestGapMatching:
         assert match_gaps(c, segs, empty, static, w, nyc(2026, 12, 1, 7, 20), set()) == []  # type: ignore[arg-type]
         assert match_gaps(c, segs, empty, static, w, inside, {"F"}) == []  # type: ignore[arg-type]
 
+    def test_a_train_to_the_other_branch_is_not_yours(self, static: StaticData) -> None:
+        c = commute(Leg("A", "A41", "H04"))  # Jay St -> the Rockaways
+        segs = leg_segments(c, static)
+        assert segs[0].stops[-1] == "H04"
+        start = nyc(2026, 12, 1, 7, 30)
+        w, inside = Window(start, nyc(2026, 12, 1, 8, 30)), nyc(2026, 12, 1, 7, 40)
+        soon = int(inside.timestamp()) + 60
+        lefferts = Arrival("A", "A41", "S", soon, "t1", onward=("A65",))
+        rockaway = Arrival("A", "A41", "S", soon, "t2", onward=("H04",))
+        key = ("A", "A41", "S")
+        assert match_gaps(c, segs, {key: [lefferts]}, static, w, inside, set())  # type: ignore[dict-item]
+        assert not match_gaps(c, segs, {key: [lefferts, rockaway]}, static, w, inside, set())  # type: ignore[dict-item]
+
     def test_real_feed_shows_no_gap(self, static: StaticData, ace_feed: TripFeed) -> None:
         c = commute(Leg("A", "A41", "A32"), days=EVERY_DAY)
         now = at(ace_feed.timestamp)

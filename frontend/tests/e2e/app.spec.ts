@@ -394,9 +394,9 @@ test("plans a trip for later", async ({ page }) => {
   await page.getByLabel("From", { exact: true }).fill("Bedford Av (L)");
   await page.getByLabel("To", { exact: true }).fill("Grand Central-42 St (4 5 6)");
   const later = new Date(Date.now() + 3 * 3600_000);
-  const request = page.waitForRequest((r) => r.url().includes("/api/plan") && r.url().includes("at="));
+  const request = page.waitForRequest((r) => r.url().endsWith("/api/plan") && r.method() === "POST");
   await pickTime(page, later, "Leave at"); // Find trips plans it right away
-  const at = Number(new URL((await request).url()).searchParams.get("at"));
+  const at = ((await request).postDataJSON() as { at: number }).at;
   expect(Math.abs(at - later.getTime() / 1000)).toBeLessThan(90);
   await page.getByRole("button", { name: "Edit trip" }).click(); // the form folds away once a trip shows
   await expect(page.getByRole("button", { name: "Leave now instead" })).toBeVisible();
