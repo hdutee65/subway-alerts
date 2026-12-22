@@ -108,7 +108,7 @@ class Notification(Base):
     title: Mapped[str] = mapped_column(String(200))
     body: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
-    delivered: Mapped[int] = mapped_column(Integer, default=0)  # browsers the push reached
+    delivered: Mapped[int] = mapped_column(Integer, default=0)  # how many it reached; -1 while being sent
 
     commute: Mapped[Commute] = relationship(back_populates="notifications")
 

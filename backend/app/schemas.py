@@ -7,6 +7,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.push import is_push_service
+
 HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
@@ -113,9 +115,9 @@ class SubscriptionIn(BaseModel):
 
     @field_validator("endpoint")
     @classmethod
-    def _https(cls, v: str) -> str:
-        if not v.startswith("https://"):
-            raise ValueError("push endpoint must be https")
+    def _push_service(cls, v: str) -> str:
+        if not is_push_service(v):
+            raise ValueError("endpoint must be a browser's push service")
         return v
 
     @field_validator("keys")
@@ -123,6 +125,8 @@ class SubscriptionIn(BaseModel):
     def _keys(cls, v: dict[str, str]) -> dict[str, str]:
         if not v.get("p256dh") or not v.get("auth"):
             raise ValueError("keys.p256dh and keys.auth are required")
+        if len(v["p256dh"]) > 200 or len(v["auth"]) > 100:  # the size of their columns
+            raise ValueError("keys are too long")
         return v
 
 

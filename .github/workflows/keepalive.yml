@@ -65,11 +65,18 @@ jobs:
               2 | 3 | 4 | 5) sleep 60 ;; # nobody to alert yet: just wait for 6 AM
               6 | 7 | 8 | 9 | 15 | 16 | 17 | 18 | 19) poll; sleep 60 ;;
               *) poll; for _ in $(seq 20); do
-                   if [ "$(date +%-H)" -ge 15 ]; then break; fi
+                   # Stop resting at 3 PM, or when it's time to hand over: a rest that runs past
+                   # the job's limit gets it killed before it has started the next one.
+                   if [ "$(date +%-H)" -ge 15 ] || [ "$SECONDS" -ge 20400 ]; then break; fi
                    sleep 60
                  done ;;
             esac
           done
           if daytime; then
-            gh workflow run keepalive.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
+            for _ in 1 2 3 4 5; do
+              if gh workflow run keepalive.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"; then exit 0; fi
+              sleep 30
+            done
+            echo "::error::could not start the next run"
+            exit 1
           fi

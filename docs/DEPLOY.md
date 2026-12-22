@@ -39,7 +39,7 @@ Create a free Neon project, open **Connect**, turn **Connection pooling** off an
 
 ## 4. Running the poll
 
-`.github/workflows/keepalive.yml` calls `POST /internal/poll` (with the `X-Poll-Token` header). It asks GitHub to start it every 5 minutes, but GitHub really starts it a few times a day, so one daytime start keeps going until 8 PM New York time: every minute from 6 to 10 AM and 3 to 8 PM, every 20 minutes in between. Jobs can run for 6 hours at most, so it starts its own next run before that. A day GitHub first starts late has no polls until then. It needs the `API_URL` variable and the `POLL_TOKEN` secret. Polling every minute keeps Neon's free database awake, which is why it doesn't run every minute all day.
+`.github/workflows/keepalive.yml` calls `POST /internal/poll` (with the `X-Poll-Token` header). It asks GitHub to start it every 5 minutes, but GitHub really starts it a few times a day, so one daytime start keeps going until 8 PM New York time: every minute from 6 to 10 AM and 3 to 8 PM, every 20 minutes in between. Jobs can run for 6 hours at most, so it starts its own next run before that. A day GitHub first starts late has no polls until then (on Monday, December 21, 2026 that was 11:43 AM), so use the timer below too. It needs the `API_URL` variable and the `POLL_TOKEN` secret. Polling every minute keeps Neon's free database awake, which is why it doesn't run every minute all day.
 
 `.github/workflows/uptime.yml` checks `/health` every 15 minutes with the same `API_URL` variable and fails (GitHub emails you) if the API is down or, during commute hours, the last poll is over 30 minutes old.
 

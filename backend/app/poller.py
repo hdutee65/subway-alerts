@@ -9,8 +9,9 @@ One poll:
 6. Note the time in the poller_state table (what /health reports) and log one JSON line.
 
 Because step 5 records before sending, running the poll twice - or from two processes at
-once - never sends a duplicate. The trade-off is "at most once": if a push fails we do not
-retry it, which is fine for alerts that go stale within the hour anyway.
+once - never sends a duplicate. An alert that reached nobody (the push service was down) is
+tried again by the next polls for RETRY_FOR, as long as it still applies: `delivered` says
+how it went, and a poll claims an alert by setting it to SENDING before it sends.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ import time as clock
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, time, timedelta
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -36,6 +37,8 @@ from app.push import Pusher, PushMessage
 
 log = logging.getLogger(__name__)
 KEEP_NOTIFICATIONS = timedelta(days=30)
+RETRY_FOR = timedelta(minutes=20)  # after that, old news
+SENDING = -1  # Notification.delivered while a poll is sending it
 
 
 @dataclass
@@ -43,7 +46,8 @@ class PollResult:
     at: str
     active_commutes: int = 0
     matches: int = 0
-    sent: int = 0
+    sent: int = 0  # alerts that reached someone
+    failed: int = 0  # alerts that reached nobody this time
     errors: list[str] = field(default_factory=list)
     unavailable_routes: list[str] = field(default_factory=list)  # routes whose trip feed failed
     duration_ms: int = 0
@@ -71,51 +75,71 @@ def find_active(session: Session, now: datetime) -> list[tuple[Commute, CommuteS
     return active
 
 
-def record_and_send(
-    session: Session, commute: Commute, match: Match, pusher: Pusher, mailer: Mailer | None = None
-) -> bool:
-    """Store the notification; if it is new, push it to every browser on the device, and
-    email it if the device has a confirmed address."""
-    note = Notification(
-        commute_id=commute.id, dedupe_key=match.dedupe_key, kind=match.kind, title=match.title, body=match.body
+def claim(session: Session, commute: Commute, match: Match, now: datetime) -> Notification | None:
+    """The notification to send for this match, now ours alone; or None if it was already sent,
+    is being sent by another poll, or failed too long ago to matter."""
+    note = session.scalar(
+        select(Notification).where(Notification.commute_id == commute.id, Notification.dedupe_key == match.dedupe_key)
     )
-    session.add(note)
-    try:
-        session.commit()
-    except IntegrityError:
-        session.rollback()  # already sent (by an earlier poll or another process)
-        return False
-    message = PushMessage(title=match.title, body=f"{commute.name}: {match.body}", tag=f"commute-{commute.id}")
+    if note is None:
+        note = Notification(
+            commute_id=commute.id,
+            dedupe_key=match.dedupe_key,
+            kind=match.kind,
+            title=match.title,
+            body=match.body,
+            created_at=now.astimezone(UTC),
+            delivered=SENDING,
+        )
+        session.add(note)
+        try:
+            session.commit()
+        except IntegrityError:
+            session.rollback()  # another poll got there first
+            return None
+        return note
+    if note.delivered != 0 or as_utc(note.created_at) < now - RETRY_FOR:
+        return None
+    # Two polls may both see the failed one: only the first to change it may send it.
+    took = session.scalar(
+        update(Notification)
+        .where(Notification.id == note.id, Notification.delivered == 0)
+        .values(delivered=SENDING, title=match.title, body=match.body)
+        .returning(Notification.id)
+    )
+    session.commit()
+    if took is None:
+        return None
+    session.refresh(note)
+    return note
+
+
+def deliver(session: Session, commute: Commute, note: Notification, pusher: Pusher, mailer: Mailer | None) -> int:
+    """Push it to every browser on the device, and email it if the device has a confirmed
+    address. Returns how many of those it reached."""
+    reached = 0
+    text = f"{commute.name}: {note.body}"
+    message = PushMessage(title=note.title, body=text, tag=f"commute-{commute.id}")
     subs = session.scalars(select(PushSubscription).where(PushSubscription.device_id == commute.device_id)).all()
     for sub in subs:
         result = pusher.send(sub, message)
         if result is None:
             session.delete(sub)
         elif result:
-            note.delivered += 1
+            reached += 1
     email = commute.device.email
     if mailer and mailer.enabled and email and email.verified_at:
-        sent = mailer.send(
-            alert_message(mailer.app_url, email.address, match.title, f"{commute.name}: {match.body}", email.stop_token)
-        )
-        note.delivered += int(sent)
+        sent = mailer.send(alert_message(mailer.app_url, email.address, note.title, text, email.stop_token))
+        reached += int(sent)
+    note.delivered = reached
     session.commit()
-    return True
+    return reached
 
 
 def reachable(commute: Commute) -> bool:
     """Somewhere to send an alert: a browser with push on, or a confirmed email."""
     email = commute.device.email
     return bool(commute.device.subscriptions) or bool(email and email.verified_at)
-
-
-def already_sent(session: Session, commute_id: int, key: str) -> bool:
-    return (
-        session.scalar(
-            select(Notification.id).where(Notification.commute_id == commute_id, Notification.dedupe_key == key)
-        )
-        is not None
-    )
 
 
 def process(
@@ -144,11 +168,17 @@ def process(
             )
             result.matches += len(matches)
             for m in matches:
-                if not already_sent(session, commute.id, m.dedupe_key) and record_and_send(
-                    session, commute, m, pusher, mailer
-                ):
+                note = claim(session, commute, m, now)
+                if note is None:
+                    continue
+                if deliver(session, commute, note, pusher, mailer):
                     result.sent += 1
-        session.execute(delete(Notification).where(Notification.created_at < now - KEEP_NOTIFICATIONS))
+                else:
+                    result.failed += 1
+        session.execute(
+            delete(Notification).where(Notification.created_at < now - KEEP_NOTIFICATIONS),
+            execution_options={"synchronize_session": False},
+        )
         session.commit()
 
 
@@ -183,7 +213,7 @@ def log_poll(result: PollResult) -> None:
     """One structured line per poll. Counts and route names only: no push endpoints, no
     device tokens, no stations or locations of any rider."""
     log.log(
-        logging.WARNING if result.errors else logging.INFO,
+        logging.WARNING if result.errors or result.failed else logging.INFO,
         "poll finished",
         extra={
             "event": "poll",
@@ -191,6 +221,7 @@ def log_poll(result: PollResult) -> None:
             "active_commutes": result.active_commutes,
             "alerts_matched": result.matches,
             "pushes_sent": result.sent,
+            "pushes_failed": result.failed,
             "failed_routes": result.unavailable_routes,
             "errors": result.errors,
         },

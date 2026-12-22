@@ -84,7 +84,9 @@ On each run (every 60 s in-process on a Docker host, or about once a minute from
 
 The `notifications` table has a unique constraint on `(commute_id, dedupe_key)`. The key is `date:alert:<alert id>:<severity>`, so you get one push per alert per commute per day, and a second one only if it gets worse (planned → delays → suspended).
 
-Insert-then-send gives **at-most-once** delivery: running the poll twice, or from two server instances, can never double-send, because the second insert fails on the unique constraint. The cost is that if a push fails after the insert, it isn't retried. I chose that because a duplicate alert is more annoying than a missed retry of something that's stale in an hour, and pushes rarely fail.
+Recording before sending means that running the poll twice, or from two server instances, can't double-send: the second insert fails on the unique constraint. The row's `delivered` number then says how it went: `-1` while a poll is sending it, `0` if it reached nobody, otherwise how many browsers and inboxes it reached.
+
+An alert that reached nobody (the push service was down, say) is tried again by the next polls for 20 minutes, as long as it still applies. Two polls could both see that failed row, so a poll first *claims* it with `UPDATE ... SET delivered = -1 WHERE id = ? AND delivered = 0`: the database lets only one of them change it. If a poll dies halfway through sending, the row stays at `-1` and isn't tried again, because we can't know whether it arrived.
 
 Devices with no push subscription are skipped, so a rider who turns notifications on later still gets an alert that is already active.
 

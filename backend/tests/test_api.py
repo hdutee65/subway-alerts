@@ -23,10 +23,13 @@ class FakePusher:
     def __init__(self) -> None:
         self.sent: list[tuple[str, PushMessage]] = []
         self.gone: set[str] = set()
+        self.down = False
 
     def send(self, sub: SubscriptionLike, message: PushMessage) -> bool | None:
         if sub.endpoint in self.gone:
             return None
+        if self.down:
+            return False
         self.sent.append((sub.endpoint, message))
         return True
 
@@ -157,7 +160,7 @@ COMMUTE = {
     "lead_minutes": 15,
     "gap_alerts": False,
 }
-SUB = {"endpoint": "https://push.example.com/abc", "keys": {"p256dh": "key", "auth": "auth"}}
+SUB = {"endpoint": "https://fcm.googleapis.com/fcm/send/abc", "keys": {"p256dh": "key", "auth": "auth"}}
 
 
 def test_health_and_stations(api: tuple[TestClient, FakePusher]) -> None:
@@ -281,6 +284,103 @@ def test_poll_sends_once_per_alert(api: tuple[TestClient, FakePusher]) -> None:
 
     history = client.get("/api/notifications", headers=me).json()
     assert [(n["kind"], n["delivered"]) for n in history] == [("alert", 1)]
+
+
+def test_poll_tries_again_when_an_alert_reached_nobody(api: tuple[TestClient, FakePusher]) -> None:
+    client, pusher = api
+    me = register(client)
+    client.post("/api/commutes", json=COMMUTE, headers=me)
+    client.post("/api/push/subscribe", json=SUB, headers=me)
+
+    def poll(minutes: int) -> tuple[int, int]:
+        now = at(ALERTS_TS) + timedelta(minutes=minutes)
+        result = client.portal.call(client.app.state.poller.run_once, now)  # type: ignore[attr-defined,union-attr]
+        return result.sent, result.failed
+
+    pusher.down = True
+    assert poll(0) == (0, 1)
+    assert poll(1) == (0, 1)
+    pusher.down = False
+    assert poll(2) == (1, 0)  # back up: the rider hears about it after all
+    assert poll(3) == (0, 0)  # and only once
+    assert len(pusher.sent) == 1
+    assert [n["delivered"] for n in client.get("/api/notifications", headers=me).json()] == [1]
+
+
+def test_poll_lets_old_news_go(api: tuple[TestClient, FakePusher]) -> None:
+    client, pusher = api
+    me = register(client)
+    client.post("/api/commutes", json=COMMUTE, headers=me)
+    client.post("/api/push/subscribe", json=SUB, headers=me)
+    run = client.app.state.poller.run_once  # type: ignore[attr-defined]
+    pusher.down = True
+    client.portal.call(run, at(ALERTS_TS))  # type: ignore[union-attr]
+    pusher.down = False
+    late = client.portal.call(run, at(ALERTS_TS) + timedelta(minutes=25))  # type: ignore[union-attr]
+    assert (late.active_commutes, late.sent, late.failed) == (1, 0, 0)
+
+
+def test_only_one_poll_can_claim_a_failed_alert(tmp_path: Path) -> None:
+    from app.db import Database
+    from app.matching import Match
+    from app.models import Commute, Device
+    from app.poller import claim
+
+    db = Database(f"sqlite:///{tmp_path / 'c.db'}")
+    db.create_all()
+    now = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
+    match = Match("alert", 0, 2, "F train: Delays", "...", "k")
+    with db.sessions() as one, db.sessions() as two:
+        commute = Commute(name="Work", legs=[], days_mask=1, start_minute=0, end_minute=1)
+        one.add(Device(token_hash="h", commutes=[commute]))
+        one.commit()
+        note = claim(one, commute, match, now)
+        assert note is not None
+        assert claim(two, commute, match, now) is None  # still being sent
+        note.delivered = 0
+        one.commit()
+        two.rollback()
+        assert claim(two, commute, match, now) is not None
+        one.rollback()
+        assert claim(one, commute, match, now) is None
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "ok"),
+    [
+        ("https://fcm.googleapis.com/fcm/send/abc", True),
+        ("https://updates.push.services.mozilla.com/wpush/v2/abc", True),
+        ("https://web.push.apple.com/abc", True),
+        ("https://wns2-bl2p.notify.windows.com/w/?token=abc", True),
+        ("http://fcm.googleapis.com/fcm/send/abc", False),
+        ("https://fcm.googleapis.com.example.com/abc", False),
+        ("https://fcm.googleapis.com@example.com/abc", False),
+        ("https://fcm.googleapis.com:8443/abc", False),
+        ("https://evilpush.apple.com/abc", False),
+        ("https://169.254.169.254/latest", False),
+        ("https://[bad/abc", False),
+    ],
+)
+def test_only_browsers_push_services_are_accepted(api: tuple[TestClient, FakePusher], endpoint: str, ok: bool) -> None:
+    client, _ = api
+    answer = client.post("/api/push/subscribe", json={**SUB, "endpoint": endpoint}, headers=register(client))
+    assert answer.status_code == (204 if ok else 422)
+
+
+def test_a_push_that_cannot_connect_is_a_failure_not_a_crash(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from app.push import WebPusher
+
+    def offline(**_: object) -> None:
+        raise ConnectionError("no route")
+
+    monkeypatch.setattr("app.push.webpush", offline)
+    sub = SimpleNamespace(endpoint=SUB["endpoint"], p256dh="key", auth="auth")
+    message = PushMessage(title="t", body="b")
+    assert WebPusher("key", "mailto:a@example.com").send(sub, message) is False
+    sub.endpoint = "https://example.com/abc"
+    assert WebPusher("key", "mailto:a@example.com").send(sub, message) is None  # dropped, never called
 
 
 def test_poll_skips_mta_when_nobody_is_commuting(api: tuple[TestClient, FakePusher]) -> None:

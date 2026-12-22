@@ -1066,7 +1066,7 @@ def create_app(
                 title=n.title,
                 body=n.body,
                 created_at=n.created_at.isoformat(),
-                delivered=n.delivered,
+                delivered=max(0, n.delivered),  # below 0: being sent right now
             )
             for n in rows
         ]
