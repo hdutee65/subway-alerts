@@ -1706,6 +1706,7 @@ export async function openRouteMap(
       overlay.style.setProperty("--sun", `${sunAcross(m.getBearing(), canvas.clientWidth / canvas.clientHeight)}%`);
     });
     let flyBtn: HTMLButtonElement | null = null;
+    let waiting = false; // for the map to load, to take off
     resetFly = () => {
       progress = 0;
       land(flyBtn);
@@ -1737,6 +1738,13 @@ export async function openRouteMap(
         pause();
         return;
       }
+      // Tapped before the map was up: there's no city to fly over yet. Take off when there is.
+      if (!m.getLayer("fly-vehicle")) {
+        if (!waiting) m.once("load", () => overlay.isConnected && flyThrough(btn));
+        waiting = true;
+        btn.textContent = "Getting ready…";
+        return;
+      }
       if (progress >= 1) progress = 0;
       clearPick();
       const from = progress;
@@ -1761,8 +1769,22 @@ export async function openRouteMap(
       // Start the clock as if we'd already flown `from` of the way.
       const begin = performance.now() + settle - from * duration;
       let lastT = begin;
+      let since = 0; // when we started counting frames
+      let frames = 0;
+      let slow = 0; // seconds in a row it couldn't keep up
       const frame = (now: number) => {
         if (!overlay.isConnected) return;
+        // A phone that can't keep up gets a slightly softer picture instead of a jerky one.
+        if (now > begin + from * duration && ++frames === 1) since = now;
+        else if (frames > 60) {
+          const ms = (now - since) / (frames - 1);
+          frames = 0;
+          slow = ms > SLOW_FRAME_MS ? slow + 1 : 0;
+          if (slow >= 3 && m.getPixelRatio() > 1.3) {
+            slow = 0;
+            m.setPixelRatio(Math.max(1.25, m.getPixelRatio() - 0.35));
+          }
+        }
         const k = Math.max(from, Math.min(1, (now - begin) / duration));
         progress = k;
         const f = plan.at(k * duration);
@@ -2109,7 +2131,8 @@ export async function openRouteMap(
         let last = 0;
         const flow = (now: number) => {
           if (!overlay.isConnected) return;
-          if (now - last >= FLOW_STEP_MS) {
+          // Not in the fly-through: you can't see it there, and it would redraw the whole city.
+          if (now - last >= FLOW_STEP_MS && !overlay.classList.contains("is-night")) {
             last = now;
             i = (i + 1) % FLOW.length;
             m.setPaintProperty("trip-ride-flow", "line-dasharray", FLOW[i]);
@@ -2575,6 +2598,9 @@ function foldCredits(m: MapInstance, box: HTMLElement): void {
   m.on("sourcedata", fold);
   fold();
 }
+
+/** Slower than this, a second at a time, and the fly-through draws fewer pixels. */
+const SLOW_FRAME_MS = 24;
 
 /** How long the plan map turns when it opens. */
 const HERO_TURN_MS = 8000;

@@ -3,7 +3,7 @@
 // camera they popped in seconds late. Here each tile is built once, ahead of the train.
 
 import type { CustomLayerInterface, Map as MapLibreMap } from "maplibre-gl";
-import { CITY_ZOOM, type CityTile, type Mesh, VERTEX_BYTES, tileUnit, tilesAround } from "./citymesh";
+import { CITY_ZOOM, type CityTile, type Mesh, type Part, VERTEX_BYTES, tileUnit, tilesAround } from "./citymesh";
 import { GROUND_BYTES, type Ground } from "./groundmesh";
 import { multiply } from "./vehicle";
 
@@ -20,6 +20,7 @@ export interface CityLayer extends CustomLayerInterface {
   stop(): void;
 }
 
+const REST_MS = 20; // between frames when only the traffic moves: about 30 a second
 const NEAR_M = 2600;
 const KEEP_M = 4500;
 
@@ -197,13 +198,30 @@ void main() {
   color = vec4(inHaze(c, v_far) * solid + light * clear, solid) * u_show;
 }`;
 
+const TILE_BOX: Part["box"] = [-300, -300, 4396, 4396]; // a tile's edges, and what sticks out over them
+
+/** Whether any of a box can be on screen. `m` takes a tile to the screen; `top` is in meters. */
+export function inView(m: ArrayLike<number>, box: Part["box"] = TILE_BOX, top = 560): boolean {
+  const past = [0, 0, 0, 0, 0]; // corners past the left, right, top and bottom edge, and behind you
+  for (let i = 0; i < 8; i++) {
+    const x = box[i & 1 ? 2 : 0];
+    const y = box[i & 2 ? 3 : 1];
+    const z = i & 4 ? top : 0;
+    const to = (row: number) => (m[row] ?? 0) * x + (m[row + 4] ?? 0) * y + (m[row + 8] ?? 0) * z + (m[row + 12] ?? 0);
+    const w = to(3);
+    const out = [to(0) < -w, to(0) > w, to(1) > w, to(1) < -w, w <= 0];
+    for (let k = 0; k < 5; k++) if (out[k]) past[k] = (past[k] ?? 0) + 1;
+  }
+  return !past.includes(8); // all eight past the same edge: none of it shows
+}
+
 interface Block {
   vao: WebGLVertexArrayObject;
   buffers: WebGLBuffer[];
   count: number;
 }
 interface Tile {
-  city: Block | null;
+  city: (Block & { parts: Part[] }) | null;
   ground: (Block & { water: number }) | null;
   born: number; // its buildings rise out of the ground when they arrive
 }
@@ -237,6 +255,7 @@ export function cityLayer(id: string, points: Position[]): CityLayer {
   let at: Position | null = null;
   let visible = false;
   const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+  let resting = 0; // the timer for the next frame of traffic
   let risen = 0; // when it was last shown, for a fade-in
   const blocks = new Map<string, Tile | null>(); // null: nothing there, or it didn't load
   const asked = new Set<string>();
@@ -290,7 +309,11 @@ export function cityLayer(id: string, points: Position[]): CityLayer {
       ["a_way", 2, g.BYTE, true, 8],
       ["a_street", 3, g.UNSIGNED_BYTE, false, 10],
     ]);
-    return { city, ground: under && { ...under, water: ground?.water ?? 0 }, born: performance.now() };
+    return {
+      city: city && { ...city, parts: mesh?.parts ?? [] },
+      ground: under && { ...under, water: ground?.water ?? 0 },
+      born: performance.now(),
+    };
   };
 
   /** What both layers need to draw a frame: how far the middle is, and where each tile goes. */
@@ -311,6 +334,61 @@ export function cityLayer(id: string, points: Position[]): CityLayer {
         return new Float32Array(multiply(main, model));
       },
     };
+  };
+
+  /** The tiles on screen, nearest first: what they hide is then never painted. */
+  const seen = (v: ReturnType<typeof view>) => {
+    const out: { k: string; tile: Tile; flat: Float32Array; far: number }[] = [];
+    for (const [k, tile] of blocks) {
+      if (!tile) continue;
+      const flat = v.at(k, v.up);
+      if (!inView(flat)) continue;
+      out.push({ k, tile, flat, far: ((flat[3] ?? 0) + (flat[7] ?? 0)) * 2048 + (flat[15] ?? 0) });
+    }
+    return out.sort((a, b) => a.far - b.far);
+  };
+  // Looking a uniform up by name is slow: do it once.
+  const places = new Map<string, WebGLUniformLocation | null>();
+  const place = (prog: WebGLProgram, name: string) => {
+    const k = `${prog === program ? "city" : "ground"} ${name}`;
+    let found = places.get(k);
+    if (found === undefined) places.set(k, (found = gl?.getUniformLocation(prog, name) ?? null));
+    return found;
+  };
+
+  /** Streets and water. `behind`: the buildings are already there, so skip what they cover. */
+  const drawGround = (v: ReturnType<typeof view>, tiles: ReturnType<typeof seen>, behind: boolean) => {
+    if (!gl || !groundProgram || !map) return;
+    const prog = groundProgram;
+    const meters = tileUnit(map.getCenter().lat);
+    const facing = (map.getBearing() * Math.PI) / 180;
+    gl.useProgram(prog);
+    if (behind) {
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LEQUAL);
+    } else gl.disable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.disable(gl.CULL_FACE);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.uniform1f(place(prog, "u_show"), v.show);
+    gl.uniform1f(place(prog, "u_center"), v.center);
+    gl.uniform1f(place(prog, "u_time"), still ? 0 : (performance.now() / 1000) % 1800);
+    gl.uniform2f(place(prog, "u_face"), Math.sin(facing), -Math.cos(facing));
+    // All the water first: a tile's water reaches a little over its neighbor's streets.
+    for (const wet of [true, false])
+      for (const { k, tile, flat } of tiles) {
+        const g = tile.ground;
+        const count = g ? (wet ? g.water : g.count - g.water) : 0;
+        if (!g || !count) continue;
+        const [x = 0, y = 0] = k.split("/").map(Number);
+        gl.uniformMatrix4fv(place(prog, "u_matrix"), false, flat);
+        // Where the tile is, in meters, from a spot nearby: small enough to stay exact.
+        gl.uniform3f(place(prog, "u_origin"), (x % 8) * 4096 * meters, (y % 8) * 4096 * meters, meters);
+        gl.bindVertexArray(g.vao);
+        gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, wet ? 0 : g.water * 4);
+      }
+    gl.bindVertexArray(null);
   };
 
   const open = () => {
@@ -360,6 +438,7 @@ export function cityLayer(id: string, points: Position[]): CityLayer {
       if (arrived.length) map.triggerRepaint();
       if (!visible) return;
       const v = view(args.defaultProjectionData.mainMatrix as ArrayLike<number>);
+      const tiles = seen(v);
       gl.useProgram(program);
       gl.enable(gl.DEPTH_TEST);
       gl.depthFunc(gl.LEQUAL);
@@ -369,51 +448,41 @@ export function cityLayer(id: string, points: Position[]): CityLayer {
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       } else gl.disable(gl.BLEND);
-      gl.uniform1f(gl.getUniformLocation(program, "u_show"), v.show);
-      gl.uniform1f(gl.getUniformLocation(program, "u_center"), v.center);
-      const matrix = gl.getUniformLocation(program, "u_matrix");
-      for (const [k, tile] of blocks) {
-        if (!tile?.city) continue;
+      gl.uniform1f(place(program, "u_show"), v.show);
+      gl.uniform1f(place(program, "u_center"), v.center);
+      const matrix = place(program, "u_matrix");
+      for (const { k, tile, flat } of tiles) {
+        if (!tile.city) continue;
         const age = still ? 1 : Math.min(1, (performance.now() - Math.max(tile.born, risen)) / 1100);
         gl.uniformMatrix4fv(matrix, false, v.at(k, v.up * Math.max(0.01, 1 - (1 - age) ** 3)));
         gl.bindVertexArray(tile.city.vao);
-        gl.drawElements(gl.TRIANGLES, tile.city.count, gl.UNSIGNED_INT, 0);
+        // Block by block, nearest first, and only what's on screen.
+        const far = ({ box: [w, n, e, s] }: Part) => ((flat[3] ?? 0) * (w + e) + (flat[7] ?? 0) * (n + s)) / 2;
+        const parts = tile.city.parts.filter((p) => inView(flat, p.box, p.top)).sort((a, b) => far(a) - far(b));
+        for (const p of parts) gl.drawElements(gl.TRIANGLES, p.count, gl.UNSIGNED_INT, p.from * 4);
       }
       gl.bindVertexArray(null);
-      if (!still) map.triggerRepaint(); // the traffic never stops, even when you pause to look
+      if (v.show >= 1) drawGround(v, tiles, true);
+      // The traffic never stops, even when you pause to look. In flight the camera asks for
+      // every frame itself; at rest, half as many are plenty for the traffic.
+      const rising = v.show < 1 || tiles.some((t) => performance.now() - t.tile.born < 1100);
+      if (still) return;
+      if (rising) map.triggerRepaint();
+      else if (!resting)
+        resting = window.setTimeout(() => {
+          resting = 0;
+          if (visible) map?.triggerRepaint();
+        }, REST_MS);
     },
     ground: {
       id: `${id}-ground`,
       type: "custom",
       render(_, args) {
-        if (!gl || !groundProgram || !map || !visible) return;
+        if (!map || !visible) return;
+        // Only while the city fades in: you see through it then, so its streets go first. After
+        // that they're drawn behind it (see above), and what a building covers costs nothing.
         const v = view(args.defaultProjectionData.mainMatrix as ArrayLike<number>);
-        const meters = tileUnit(map.getCenter().lat);
-        const facing = (map.getBearing() * Math.PI) / 180;
-        const at = (name: string) => gl?.getUniformLocation(groundProgram as WebGLProgram, name) ?? null;
-        gl.useProgram(groundProgram);
-        gl.disable(gl.DEPTH_TEST);
-        gl.disable(gl.CULL_FACE);
-        gl.enable(gl.BLEND);
-        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-        gl.uniform1f(at("u_show"), v.show);
-        gl.uniform1f(at("u_center"), v.center);
-        gl.uniform1f(at("u_time"), still ? 0 : (performance.now() / 1000) % 1800);
-        gl.uniform2f(at("u_face"), Math.sin(facing), -Math.cos(facing));
-        // All the water first: a tile's water reaches a little over its neighbor's streets.
-        for (const wet of [true, false])
-          for (const [k, tile] of blocks) {
-            const g = tile?.ground;
-            const count = g ? (wet ? g.water : g.count - g.water) : 0;
-            if (!g || !count) continue;
-            const [x = 0, y = 0] = k.split("/").map(Number);
-            gl.uniformMatrix4fv(at("u_matrix"), false, v.at(k, v.up));
-            // Where the tile is, in meters, from a spot nearby: small enough to stay exact.
-            gl.uniform3f(at("u_origin"), (x % 8) * 4096 * meters, (y % 8) * 4096 * meters, meters);
-            gl.bindVertexArray(g.vao);
-            gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, wet ? 0 : g.water * 4);
-          }
-        gl.bindVertexArray(null);
+        if (v.show < 1) drawGround(v, seen(v), false);
       },
     },
     onRemove() {
@@ -423,6 +492,8 @@ export function cityLayer(id: string, points: Position[]): CityLayer {
       arrived.length = 0;
       for (const prog of [program, groundProgram]) if (prog) gl?.deleteProgram(prog);
       program = groundProgram = null;
+      clearTimeout(resting);
+      places.clear();
     },
     look(spot) {
       at = spot;

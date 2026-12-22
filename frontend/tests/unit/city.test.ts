@@ -1,5 +1,6 @@
 import type { VectorTile } from "@mapbox/vector-tile";
 import { describe, expect, it } from "vitest";
+import { inView } from "../../src/views/citylayer";
 import { VERTEX_BYTES, cityMesh, tileUnit } from "../../src/views/citymesh";
 import { flightRoof, sunAcross } from "../../src/views/flight";
 import { GROUND_BYTES, groundMesh } from "../../src/views/groundmesh";
@@ -60,6 +61,49 @@ describe("the fly-through's buildings", () => {
   it("leave the track itself clear", () => {
     expect(tallest(-15, 80)).toBe(0); // the line runs right under it
     expect(tallest(3, 80)).toBe(0);
+  });
+
+  it("come in blocks that hold every triangle once, each inside its own box", () => {
+    const spots = [
+      [340, 200],
+      [900, 200],
+      [340, 1500],
+      [1500, 1500],
+    ] as const;
+    const building = spots.map(([x, y]): Shape => ({
+      type: 3,
+      properties: { render_height: 200 },
+      lines: [square(x, y, 30)],
+    }));
+    const mesh = cityMesh(tile({ building }), at, route)!;
+    expect(mesh.parts).toHaveLength(4);
+    let next = 0;
+    const view = new DataView(mesh.vertices);
+    for (const { from, count, box, top } of mesh.parts) {
+      expect(from).toBe(next);
+      next = from + count;
+      for (const i of mesh.indices.subarray(from, next)) {
+        const [x, y, z] = [0, 2, 4].map((o) => view.getInt16(i * VERTEX_BYTES + o, true)) as [number, number, number];
+        expect(x).toBeGreaterThanOrEqual(Math.round(box[0]));
+        expect(x).toBeLessThanOrEqual(Math.round(box[2]));
+        expect(y).toBeGreaterThanOrEqual(Math.round(box[1]));
+        expect(y).toBeLessThanOrEqual(Math.round(box[3]));
+        expect(z / 10).toBeLessThanOrEqual(top);
+      }
+    }
+    expect(next).toBe(mesh.indices.length);
+  });
+
+  it("are left out only when none of the box can show", () => {
+    // A plain camera at the origin looking along +z, everything up to 45 degrees off in view:
+    // the screen's x and y are the tile's x and height, and w is the tile's y.
+    // prettier-ignore
+    const camera = [1, 0, 0, 0,  0, 0, 1, 1,  0, 1, 0, 0,  0, 0, 0, 0];
+    expect(inView(camera, [-1, 5, 1, 6], 2)).toBe(true); // ahead
+    expect(inView(camera, [-1, -6, 1, -5], 2)).toBe(false); // behind
+    expect(inView(camera, [20, 5, 21, 6], 2)).toBe(false); // off to the side
+    expect(inView(camera, [-50, 5, 50, 6], 2)).toBe(true); // both ends off screen, the middle on it
+    expect(inView(camera, [-1, -5, 1, 5], 2)).toBe(true); // you're standing in it
   });
 });
 

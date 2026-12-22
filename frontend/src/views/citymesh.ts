@@ -26,10 +26,20 @@ export interface CityTile {
   x: number;
   y: number;
 }
+/** A few blocks of a tile, so the ones you can't see can be left out: which of the triangles
+ * they are, and the box around them (tile units, and meters up). */
+export interface Part {
+  from: number;
+  count: number;
+  box: [west: number, north: number, east: number, south: number];
+  top: number;
+}
 export interface Mesh {
   vertices: ArrayBuffer;
   indices: Uint32Array<ArrayBuffer>;
+  parts: Part[];
 }
+const PARTS = 4; // across a tile, and down: about 450 m each
 
 const EARTH_M = 40_075_016.686;
 const tileX = (lon: number) => ((lon + 180) / 360) * 2 ** CITY_ZOOM;
@@ -124,7 +134,9 @@ export function cityMesh(layers: VectorTile["layers"], tile: CityTile, route: Po
     });
 
   const v: number[] = []; // x, y, z, along, nx, ny, nz, seed, top, part
-  const indices: number[] = [];
+  type Blocks = { indices: number[]; box: Part["box"]; top: number };
+  const blocks = new Map<number, Blocks>();
+  let indices: number[] = []; // of the blocks the building at hand is in
   let count = 0;
   const point = (
     x: number,
@@ -192,6 +204,16 @@ export function cityMesh(layers: VectorTile["layers"], tile: CityTile, route: Po
       if (top - base < 1) continue; // under the track: leave the ground bare
       // Same building, same windows every time.
       const first = outline[0] as Spot;
+      const cell = (n: number) => Math.max(0, Math.min(PARTS - 1, Math.floor((n / layer.extent) * PARTS)));
+      const id = cell(first.y) * PARTS + cell(first.x);
+      let mine = blocks.get(id);
+      if (!mine) blocks.set(id, (mine = { indices: [], box: [Infinity, Infinity, -Infinity, -Infinity], top: 0 }));
+      indices = mine.indices;
+      mine.top = Math.max(mine.top, top + TANK_M);
+      for (const { x, y } of outline) {
+        const [w, n, e, s] = mine.box;
+        mine.box = [Math.min(w, x), Math.min(n, y), Math.max(e, x), Math.max(s, y)];
+      }
       const seed = Math.abs(Math.round(height * 31 + first.x * 7 + first.y * 13)) % 251;
       for (const ring of rings) {
         let along = 0;
@@ -256,5 +278,13 @@ export function cityMesh(layers: VectorTile["layers"], tile: CityTile, route: Po
     view.setUint8(o + 13, g(9));
     view.setInt16(o + 14, Math.round(g(8) * 10), true);
   }
-  return { vertices, indices: new Uint32Array(indices) };
+  const all = new Uint32Array([...blocks.values()].reduce((n, b) => n + b.indices.length, 0));
+  const parts: Part[] = [];
+  let from = 0;
+  for (const b of blocks.values()) {
+    all.set(b.indices, from);
+    parts.push({ from, count: b.indices.length, box: b.box, top: b.top });
+    from += b.indices.length;
+  }
+  return { vertices, indices: all, parts };
 }
