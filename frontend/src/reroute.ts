@@ -2,6 +2,7 @@
 // from where you'll be able to change? Only decisions live here; go.ts draws and asks.
 
 import type { AlertOut, PlanOption, PlanResponse, PlanStep, TripCheck, TripEnd } from "./api";
+import { isElsewhere } from "./bullets";
 import type { GoLeg, GoState, GoView } from "./views/go";
 
 const DELAYS = 2; // alert severity (see Severity in alerts.py)
@@ -21,7 +22,15 @@ export interface AskedLeg {
 export function ridesAhead(legs: GoLeg[], state: GoState, view: GoView): AskedLeg[] {
   return legs.flatMap((l, i) => {
     const { step } = l;
-    if (i < state.leg || l.kind !== "ride" || step.mode === "bus" || !step.route || !step.direction) return [];
+    if (
+      i < state.leg ||
+      l.kind !== "ride" ||
+      step.mode === "bus" ||
+      !step.route ||
+      !step.direction ||
+      isElsewhere(step.route)
+    )
+      return [];
     const from = i === state.leg && view.phase === "ride" ? view.stopIndex : 0;
     const stops = step.stops.slice(from).map((s) => s.id);
     return stops.length > 1 ? [{ leg: i, from, route: step.route, direction: step.direction, stops }] : [];
@@ -59,6 +68,10 @@ export interface ChangeAt {
   keep: number | null; // stay on the ride you're on until this stop
 }
 
+/** A stop to plan from: ours by its id, one elsewhere by where it is. */
+const endAt = (s: { id: string; name: string; lat: number; lon: number }): TripEnd =>
+  isElsewhere(s.id) || !s.id ? { lat: s.lat, lon: s.lon, name: s.name } : s.id;
+
 /**
  * Where a new way can start: where you stand, the station you're waiting at, or, on a train,
  * where you get off (before the closed track, if that's ahead). Null when there's nothing
@@ -75,7 +88,7 @@ export function changeAt(
   const leg = legs[state.leg];
   if (!leg || view.phase === "arrived") return null;
   if (view.phase === "walk") {
-    const station = leg.target?.id;
+    const station = leg.target ? endAt(leg.target) : null;
     return here
       ? { from: { lat: here.lat, lon: here.lon }, keep: null }
       : station
@@ -83,7 +96,7 @@ export function changeAt(
         : null;
   }
   const stops = leg.step.stops;
-  if (view.phase === "wait") return stops[0] ? { from: stops[0].id, keep: null } : null;
+  if (view.phase === "wait") return stops[0] ? { from: endAt(stops[0]), keep: null } : null;
   const last = stops.length - 1;
   const cut = trouble.leg === state.leg && trouble.kind !== "late" ? trouble : null;
   // Skipped: the stop before yours. Closed: the last one it reaches, which may be where you
@@ -92,9 +105,9 @@ export function changeAt(
   const off = Math.min(last, Math.max(want, view.stopIndex));
   if (off === last && state.leg === legs.length - 1 && cut?.kind !== "skips") return null; // it ends your trip anyway
   const stop = stops[off];
-  if (stop && off === 0) return { from: stop.id, keep: null }; // you've only just got on: get off again
+  if (stop && off === 0) return { from: endAt(stop), keep: null }; // you've only just got on: get off again
   const boarded = state.boardedAt ?? state.waitUntil;
-  return stop ? { from: stop.id, at: Math.max(now, boarded + stop.offset_s), keep: off } : null;
+  return stop ? { from: endAt(stop), at: Math.max(now, boarded + stop.offset_s), keep: off } : null;
 }
 
 /** Each ride as line, direction and where it lets you off. */

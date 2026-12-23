@@ -26,6 +26,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app import schemas
+from app.anywhere import PREFIX, Anywhere, AnywhereError, Boards
 from app.buses import nearby_bus_routes
 from app.config import Settings
 from app.db import Database
@@ -41,7 +42,7 @@ from app.mta.client import MtaClient
 from app.mta.elevators import Elevators
 from app.mta.static import Direction, Segment, SegmentError, StaticData, load_buses, load_lirr, load_static
 from app.mta.trips import LIRR_PREFIX, Arrival
-from app.places import PlaceSearch
+from app.places import PlaceSearch, home
 from app.planner import (
     HERE,
     THERE,
@@ -63,6 +64,29 @@ log = logging.getLogger(__name__)
 
 LIVE_WINDOW_S = 15 * 60  # a trip leaving within this still uses live trains
 MAX_AHEAD_S = 7 * 24 * 3600  # how far ahead a trip can be planned
+EXTRA_WAIT_S = 3.0  # how long our own answer waits for something extra from Transitous
+LONG_WALK_S = 20 * 60  # our closest stop is further than this: someone else's may be nearer
+WORTH_IT_MIN = 10  # another way has to save this much to be shown next to ours
+METRO_NORTH_NAME = "Metro-North Railroad"
+METRO_NORTH_SLACK_MIN = 15
+METRO_NORTH_WALK_M = 1200
+METRO_NORTH = [  # its stations in the city: ours doesn't know them
+    (40.7530, -73.9771),  # Grand Central
+    (40.8052, -73.9392),  # Harlem-125 St
+    (40.8253, -73.9299),  # Yankees-E 153 St
+    (40.8542, -73.9196),  # Morris Heights
+    (40.8622, -73.9131),  # University Heights
+    (40.8743, -73.9109),  # Marble Hill
+    (40.8782, -73.9215),  # Spuyten Duyvil
+    (40.9040, -73.9141),  # Riverdale
+    (40.8258, -73.9152),  # Melrose
+    (40.8473, -73.8996),  # Tremont
+    (40.8615, -73.8906),  # Fordham
+    (40.8666, -73.8831),  # Botanical Garden
+    (40.8786, -73.8711),  # Williams Bridge
+    (40.8954, -73.8629),  # Woodlawn
+    (40.9059, -73.8557),  # Wakefield
+]
 DEPARTURES_RADIUS_M = 800  # stations within this walk show up under "near me"
 DEPARTURES_MAX_STATIONS = 4
 # Nothing within that walk (much of Nassau): the closest station and bus stops instead.
@@ -335,6 +359,7 @@ def create_app(
     bus_time = BusTime(client_http, settings.bus_time_key) if settings.bus_time_key else None
     places = PlaceSearch(client_http)
     walks = WalkRouter(client_http)
+    anywhere = Anywhere(client_http)
     entrances = load_entrances()
 
     @app.get("/api/places", response_model=list[schemas.PlaceOut])
@@ -345,6 +370,14 @@ def create_app(
         anywhere, not just a station. See places.py. Nothing about the search is stored."""
         found = await places.search(q)
         response.headers["Cache-Control"] = "public, max-age=3600"
+        return [schemas.PlaceOut(name=p.name, detail=p.detail, lat=p.lat, lon=p.lon) for p in found]
+
+    @app.post("/api/places", response_model=list[schemas.PlaceOut])
+    async def search_places_near(body: schemas.PlaceSearchIn) -> list[schemas.PlaceOut]:
+        """The same search, with places near you first. A POST so where you are stays out of
+        our URLs and logs."""
+        near = (body.lat, body.lon) if body.lat is not None and body.lon is not None else None
+        found = await places.search(body.q, near)
         return [schemas.PlaceOut(name=p.name, detail=p.detail, lat=p.lat, lon=p.lon) for p in found]
 
     @app.post("/api/places/at", response_model=schemas.PlaceOut | None)
@@ -683,18 +716,90 @@ def create_app(
 
     @app.post("/api/plan", response_model=schemas.PlanOut)
     async def plan_trip_private(body: schemas.PlanIn, client: MtaDep) -> schemas.PlanOut:
-        """The same trips, asked for in the body, so where you are stays out of URLs and logs.
-        The GET is for apps installed before this existed."""
-        return await plan_trip(client=client, **body.model_dump())
+        """Trips between any two places. Asked for in the body, so where you are stays out of
+        URLs and logs (the GET is for apps installed before this existed).
+
+        Our own planner answers for the city and Long Island. Transitous (see anywhere.py)
+        answers for everywhere else, and adds Metro-North inside the city."""
+        start = end_point(body.from_station, body.lat, body.lon)
+        end = end_point(body.to_station, body.to_lat, body.to_lon)
+        reach = [reach_s(p) if p else 0 for p in (start, end)]
+        if start is None or end is None or not needs_anywhere(start, end, reach):
+            return await plan_trip(client=client, **body.model_dump())
+
+        now = int(datetime.now(NYC).timestamp())
+        if body.at is not None and not now - 3600 <= body.at <= now + MAX_AHEAD_S:
+            raise HTTPException(422, "Pick a time within the next week")
+        leave = max(now, body.at or now)
+        from_name = net.station_name(body.from_station) if body.from_station else body.from_label or "Your location"
+        to_name = net.station_name(body.to_station) if body.to_station else body.to_label or "Destination"
+        ours: schemas.PlanOut | HTTPException | None = None
+        wide = asyncio.create_task(anywhere.plan(start, end, leave, leave > now, from_name, to_name))
+        if None not in reach:
+            try:
+                ours = await plan_trip(client=client, **body.model_dump())
+            except HTTPException as exc:
+                ours = exc
+        try:
+            # With an answer of our own, theirs is only a bonus: don't hold it up for long.
+            options, timezone = await asyncio.wait_for(
+                wide, EXTRA_WAIT_S if isinstance(ours, schemas.PlanOut) else None
+            )
+        except (AnywhereError, TimeoutError):
+            if isinstance(ours, schemas.PlanOut):
+                return ours
+            raise HTTPException(503, "Couldn't look up trips there just now. Try again in a moment") from None
+        if isinstance(ours, schemas.PlanOut):
+            # Theirs only where it helps: a railroad we don't have, or a way that's clearly faster.
+            best = min(o.total_minutes for o in ours.options)
+            better = [
+                o
+                for o in options
+                if (rides_metro_north(o) and o.total_minutes <= best + METRO_NORTH_SLACK_MIN)
+                or o.total_minutes <= best - WORTH_IT_MIN
+            ]
+            ours.options = sorted([*ours.options, *better[:2]], key=lambda o: o.total_minutes)
+            return ours
+        if not options:
+            raise HTTPException(422, "No trains or buses found for that trip. That area may not publish its timetables")
+        return schemas.PlanOut(
+            from_name=from_name, to_name=to_name, generated_at=leave, options=options, timezone=timezone
+        )
+
+    def end_point(station: str | None, lat: float | None, lon: float | None) -> tuple[float, float] | None:
+        if station:
+            return coords.get(station)
+        return (lat, lon) if lat is not None and lon is not None else None
+
+    def reach_s(point: tuple[float, float]) -> int | None:
+        """How long a walk the closest stop of our own network is, or None if out of reach."""
+        try:
+            return min(planner.nearby(*point).values())
+        except PlanError:
+            return None
+
+    def needs_anywhere(start: tuple[float, float], end: tuple[float, float], reach: list[int | None]) -> bool:
+        if any(r is None or r > LONG_WALK_S for r in reach) or not (home(*start) and home(*end)):
+            return True
+        a, b = metro_north(start), metro_north(end)
+        return bool(a and b and a != b)
+
+    def metro_north(point: tuple[float, float]) -> tuple[float, float] | None:
+        """The city's Metro-North station near a point."""
+        near = min(METRO_NORTH, key=lambda s: distance_m(*point, *s))
+        return near if distance_m(*point, *near) <= METRO_NORTH_WALK_M else None
+
+    def rides_metro_north(option: schemas.PlanOptionOut) -> bool:
+        return any(s.agency == METRO_NORTH_NAME for s in option.steps)
 
     @app.get("/api/departures", response_model=schemas.DeparturesOut)
     async def departures(
         client: MtaDep,
         response: Response,
-        station: Annotated[str | None, Query(max_length=10)] = None,
+        station: Annotated[str | None, Query(max_length=150)] = None,
         lat: Lat = None,
         lon: Lon = None,
-        to: Annotated[str | None, Query(max_length=10, description="only trains that stop here too")] = None,
+        to: Annotated[str | None, Query(max_length=150, description="only trains that stop here too")] = None,
     ) -> schemas.DeparturesOut:
         """Departure boards: the next trains of every line and direction at a station (and
         the rest of its complex), or at the stations within a walk of a point. The subway
@@ -702,6 +807,15 @@ def create_app(
         now = int(datetime.now(NYC).timestamp())
         walks: dict[str, int | None] = {}
         far = False  # nothing close by: look further
+        if station and station.startswith(PREFIX):
+            try:
+                there = await anywhere.at_stop(station.removeprefix(PREFIX), now)
+            except AnywhereError:
+                raise HTTPException(503, "Couldn't load times for that stop just now") from None
+            response.headers["Cache-Control"] = "no-store"
+            return schemas.DeparturesOut(
+                generated_at=now, stations=there.stations, bus_stops=there.bus_stops, timezone=there.timezone
+            )
         if station and station in planner.bus_stops:
             # A bus stop (tapped on a trip): its own buses, no train boards.
             response.headers["Cache-Control"] = "no-store"
@@ -781,7 +895,40 @@ def create_app(
     async def departures_near(body: schemas.NearbyIn, client: MtaDep, response: Response) -> schemas.DeparturesOut:
         """The same boards around a point: you, or a spot picked on the map. A POST so the
         point stays out of URLs and logs. Nothing is stored."""
-        return await departures(client, response, None, body.lat, body.lon)
+        point = (body.lat, body.lon)
+        reach = reach_s(point)
+        if reach is not None and reach <= LONG_WALK_S and home(*point):
+            if metro_north(point) is None:
+                return await departures(client, response, None, *point)
+            ours, theirs = await asyncio.gather(
+                departures(client, response, None, *point), around(point, [METRO_NORTH_NAME], far=False)
+            )
+            ours.stations = sorted([*ours.stations, *(theirs.stations if theirs else [])], key=walk_of)
+            return ours
+        there = await around(point)
+        if there is None or not (there.stations or there.bus_stops):
+            if reach is not None:
+                return await departures(client, response, None, *point)  # ours, further off
+            if there is None:
+                raise HTTPException(503, "Couldn't load times around there just now")
+        response.headers["Cache-Control"] = "no-store"
+        return schemas.DeparturesOut(
+            generated_at=int(datetime.now(NYC).timestamp()),
+            stations=there.stations,
+            bus_stops=there.bus_stops,
+            timezone=there.timezone,
+        )
+
+    async def around(point: tuple[float, float], agencies: Iterable[str] = (), far: bool = True) -> Boards | None:
+        """What Transitous has around a point, or None if it can't be reached."""
+        try:
+            asked = anywhere.near(*point, int(datetime.now(NYC).timestamp()), agencies, far)
+            return await asyncio.wait_for(asked, EXTRA_WAIT_S if agencies else None)
+        except (AnywhereError, TimeoutError):
+            return None
+
+    def walk_of(station: schemas.DepartureStationOut) -> int:
+        return station.walk_minutes or 0
 
     def toward_of(route: str, direction: Direction, terminal: str | None) -> str | None:
         """Where the train or bus is headed: a bus's headsign, a train's last stop."""
@@ -789,11 +936,23 @@ def create_app(
         return sign or (net.station_name(terminal) if terminal else None)
 
     async def live_buses(stops: Iterable[str]) -> dict[tuple[str, str], list[int]]:
-        """(stop, route) -> minutes until the next buses, from MTA Bus Time. Empty without
-        a key or when Bus Time is down: the schedule still answers."""
-        if bus_time is None:
-            return {}
+        """(stop, route) -> minutes until the next buses: from MTA Bus Time with a key, else
+        from Transitous. Empty when that's down: the schedule still answers."""
         stops = list(stops)
+        if bus_time is None:
+            spots = {s.removeprefix(MTA_BUS_PREFIX): coords[s] for s in stops}
+            try:
+                found = await asyncio.wait_for(
+                    anywhere.live_buses(spots, int(datetime.now(NYC).timestamp())), EXTRA_WAIT_S
+                )
+            except (AnywhereError, TimeoutError, KeyError, ValueError, TypeError):
+                return {}
+            spelled = {(s, bus_key(r)): r for s in stops for r, _ in planner.serves[s]}
+            return {
+                (MTA_BUS_PREFIX + s, spelled[(MTA_BUS_PREFIX + s, bus_key(r))]): m
+                for (s, r), m in found.items()
+                if (MTA_BUS_PREFIX + s, bus_key(r)) in spelled
+            }
         results = await asyncio.gather(
             *(bus_time.arrivals(s.removeprefix(MTA_BUS_PREFIX)) for s in stops), return_exceptions=True
         )

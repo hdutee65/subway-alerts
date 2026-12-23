@@ -191,6 +191,32 @@ nav a[aria-current="page"] {
   width: auto;
   min-width: 1.35em;
 }
+/* A line that goes by a name ("Harlem", "Orange Line"): a tag, cut short if it must be. */
+.bullet.bullet-name {
+  display: inline-block;
+  width: auto;
+  height: auto;
+  min-width: 0;
+  max-width: 9.5em;
+  padding: 0.3em 0.55em;
+  border-radius: 0.5em;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8rem;
+  vertical-align: middle;
+}
+.near-line .bullet.bullet-name,
+.near-line .near-bus {
+  max-width: 92px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.data-credit {
+  margin: 10px 4px 0;
+}
 .bullet-lg.bullet-wide {
   font-size: 17px;
   min-width: 44px;
@@ -1052,11 +1078,11 @@ dialog.sheet::backdrop {
 .tm-sign {
   font-size: 1.05rem;
   font-weight: 800;
-  background: color-mix(in srgb, #0b0d10 86%, var(--line));
+  background: color-mix(in srgb, #0b0d10 86%, var(--line, #4d9bff));
   color: #fff;
   padding: 5px 12px;
   border-radius: 999px;
-  border-left: 6px solid var(--line);
+  border-left: 6px solid var(--line, #4d9bff);
   box-shadow: 0 2px 8px rgb(0 0 0 / 0.2);
 }
 .tm-instruction {

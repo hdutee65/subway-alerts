@@ -3,7 +3,7 @@
 // to the next one you can make, from live departures when there are any.
 
 import type { DeparturesResponse, PlanStep } from "../api";
-import { bullet, isLirr, routeColor, routeLabel } from "../bullets";
+import { bullet, isElsewhere, isLirr, routeColor, routeLabel } from "../bullets";
 import { h } from "../dom";
 import { clockTime, minutesLabel } from "../format";
 import { icon } from "../icons";
@@ -24,6 +24,14 @@ export interface LegTimes {
 /** The departures of one ride's own line and direction, from its boarding stop's board. */
 export function timesFor(step: PlanStep, data: DeparturesResponse): LegTimes | null {
   const base = data.generated_at;
+  if (isElsewhere(step.route ?? "")) {
+    // One stop can have the same line to several places: the sign must match yours.
+    const mine = [
+      ...data.stations.flatMap((s) => s.boards.map((b) => ({ ...b, to: b.toward }))),
+      ...(data.bus_stops ?? []).flatMap((s) => s.boards.map((b) => ({ ...b, to: b.destination }))),
+    ].find((b) => b.route === step.route && b.to === step.toward);
+    return mine?.minutes.length ? { at: mine.minutes.map((m) => base + m * 60), live: mine.live } : null;
+  }
   const boards =
     step.mode === "bus"
       ? (data.bus_stops ?? []).flatMap((s) => s.boards.filter((b) => b.route === step.route))
@@ -66,7 +74,7 @@ export function projectLegs(
       const known = times.get(i)?.at.find((at) => at >= reach);
       // The LIRR and NICE run to a timetable: the plan's train leaves when it leaves, not
       // some minutes after you get there. Other lines just come every so often.
-      const timetabled = leg.step.mode === "lirr" || leg.step.agency === "NICE";
+      const timetabled = leg.step.mode === "lirr" || leg.step.agency === "NICE" || isElsewhere(leg.step.route ?? "");
       const planned = timetabled && (leg.step.departs_at ?? 0) >= reach ? leg.step.departs_at : null;
       start = pick !== undefined && pick >= reach ? pick : (known ?? planned ?? t + leg.step.wait_minutes * 60);
     }
@@ -78,7 +86,9 @@ export function projectLegs(
 }
 
 /** Where to pay for a ride: the operator's own site, never a price or a sale of ours. */
-export function payLink(step: PlanStep): { text: string; href: string } {
+export function payLink(step: PlanStep): { text: string; href: string } | null {
+  if (isElsewhere(step.route ?? ""))
+    return step.agency_url ? { text: `Fares: ${step.agency ?? "operator"}`, href: step.agency_url } : null;
   if (isLirr(step.route ?? "")) return { text: "LIRR tickets (TrainTime)", href: "https://www.mta.info/traintime" };
   if (step.agency === "NICE") return { text: "NICE fares", href: "https://www.nicebus.com/" };
   return { text: "Tap to pay with OMNY", href: "https://omny.info/" };
@@ -164,7 +174,7 @@ function rideCard(x: TimelineInput, i: number, leg: GoLeg, span: LegSpan): HTMLE
     choices.length > 1
       ? h(
           "div",
-          { class: "gt-times", role: "group", "aria-label": `Which ${step.route ?? ""} to take` },
+          { class: "gt-times", role: "group", "aria-label": `Which ${routeLabel(step.route ?? "")} to take` },
           choices.map((t) => {
             const picked = t === span.start;
             const tooSoon = t < reachBy;
@@ -186,7 +196,14 @@ function rideCard(x: TimelineInput, i: number, leg: GoLeg, span: LegSpan): HTMLE
           }),
         )
       : null,
-    h("a", { class: "gt-pay", href: pay.href, target: "_blank", rel: "noopener" }, icon("ticket", 16), ` ${pay.text}`),
+    pay
+      ? h(
+          "a",
+          { class: "gt-pay", href: pay.href, target: "_blank", rel: "noopener" },
+          icon("ticket", 16),
+          ` ${pay.text}`,
+        )
+      : null,
   );
   card.style.setProperty("--c", step.color ?? routeColor(step.route ?? ""));
   return card;

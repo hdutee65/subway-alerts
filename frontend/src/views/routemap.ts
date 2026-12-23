@@ -13,7 +13,7 @@ import { type Motion, alongLine } from "../motion";
 import { locate, locationAllowed, watchLocation } from "../locate";
 import { compassHeading, openStreetView, streetViewReady } from "../streetview";
 import { type LineStatus, type LiveTrain, type NearbyBus, type PlanOption, type TripEnd, api } from "../api";
-import { bullet, routeColor, routeName } from "../bullets";
+import { bullet, routeColor, vehicleOf, routeName } from "../bullets";
 import { h } from "../dom";
 import { type IconName, icon } from "../icons";
 import { haptic } from "../native";
@@ -35,6 +35,7 @@ interface Feature {
   type: "Feature";
   properties: Record<string, string | number>;
   geometry: { type: "LineString"; coordinates: Position[] } | { type: "Point"; coordinates: Position };
+  track?: Position[]; // a ride's real track, when we have it: drawn instead of a curve through its stops
 }
 
 export interface RouteGeometry {
@@ -239,6 +240,7 @@ export function routeGeometry(option: PlanOption, origin: TripEnd, destination: 
         mode: step.mode ?? "subway",
       },
       geometry: { type: "LineString", coordinates: coords },
+      ...(step.track && { track: step.track }),
     });
     for (const [i, s] of [step.stops[0], step.stops[step.stops.length - 1]].entries()) {
       if (!s) continue;
@@ -363,7 +365,11 @@ export function networkTrainFeatures(trains: LiveTrain[]): Points {
 function followTrains(m: TrainMap, option: PlanOption, overlay: HTMLElement, still: boolean): void {
   // Trains only: the trip feeds don't say where buses are.
   const routes = [
-    ...new Set(option.steps.filter((s) => s.kind === "ride" && s.route && s.mode !== "bus").map((s) => s.route ?? "")),
+    ...new Set(
+      option.steps
+        .filter((s) => s.kind === "ride" && s.route && s.mode !== "bus" && s.mode !== "other")
+        .map((s) => s.route ?? ""),
+    ),
   ];
   showTrains(m, routes, (t) => trainFeatures(t, option), overlay, still, false);
 }
@@ -621,7 +627,11 @@ export function smoothLines(lines: RouteGeometry["lines"], steps = 12): RouteGeo
     type: "FeatureCollection",
     features: lines.features.map((x) =>
       x.geometry.type === "LineString" && x.properties.kind === "ride"
-        ? { ...x, geometry: { type: "LineString", coordinates: curve(x.geometry.coordinates) } }
+        ? {
+            type: "Feature",
+            properties: x.properties,
+            geometry: { type: "LineString", coordinates: x.track ?? curve(x.geometry.coordinates) },
+          }
         : x,
     ),
   };
@@ -2077,7 +2087,7 @@ export async function openRouteMap(
         for (const id of ["trip-ride", "trip-ride-casing", "trip-walk"]) m.setPaintProperty(id, "line-opacity", fade);
         const stops = Number(p.stopCount ?? 0);
         const mins = Number(p.minutes ?? 0);
-        const what = p.mode === "bus" ? "bus" : p.mode === "lirr" ? "train" : "train";
+        const what = vehicleOf(String(p.route ?? ""));
         const card = ride
           ? h(
               "div",
@@ -3503,7 +3513,7 @@ function tripFeatures(option: PlanOption, start: [number, number] | null, destin
     const line = step.stops.filter(hasSpot).map((p) => [p.lon, p.lat] as [number, number]);
     if (line.length < 2) continue;
     if (prev) features.push(lineFeature([prev, line[0] as [number, number]], "walk", "#ffffff"));
-    features.push(lineFeature(line, "ride", step.color ?? routeColor(step.route ?? "")));
+    features.push(lineFeature(step.track ?? line, "ride", step.color ?? routeColor(step.route ?? "")));
     prev = line[line.length - 1] ?? prev;
   }
   if (prev && destination && typeof destination !== "string" && hasSpot(destination))

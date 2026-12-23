@@ -1,3 +1,4 @@
+import { isElsewhere } from "./bullets";
 import type { PlanOption } from "./api";
 
 /**
@@ -25,6 +26,11 @@ export function tripFare(option: PlanOption): Fare {
   for (const step of option.steps) {
     if (step.kind !== "ride") continue;
     const mode = step.mode ?? "subway";
+    if (isElsewhere(step.route ?? "")) {
+      extras.add(step.agency ? `${step.agency} fare` : "separate fare");
+      lastWasSubway = false;
+      continue;
+    }
     if (mode === "lirr") {
       extras.add("LIRR ticket");
       lastWasSubway = false;

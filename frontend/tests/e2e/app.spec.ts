@@ -616,3 +616,16 @@ test("alerts by email: send a link, confirm it from the email, stop them", async
   await expect(page.getByText("Done: no more alert emails")).toBeVisible();
   expect(state.email).toBeNull();
 });
+
+test("outside New York, a trip still starts from where you are", async ({ page, context }) => {
+  await context.grantPermissions(["geolocation"]);
+  await context.setGeolocation({ latitude: 41.033, longitude: -73.775 }); // White Plains: no subway for miles
+  await mockApi(page);
+  await page.goto("/#plan");
+  const to = page.getByRole("combobox").nth(1);
+  await to.fill("Empire");
+  await page.locator(".suggest-item", { hasText: "Empire State Building" }).click();
+  await page.getByRole("button", { name: "Find the fastest route" }).click();
+  await expect(page.locator(".route").first()).toBeVisible();
+  await expect(page.locator(".form-error")).toBeEmpty();
+});

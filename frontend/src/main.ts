@@ -1,3 +1,4 @@
+import { setClock } from "./format";
 import "./style.css";
 import { countVisit } from "./api";
 import { setRoutes } from "./bullets";
@@ -15,6 +16,8 @@ import { renderSettings } from "./views/settings";
 applyTheme(); // light, dark or follow the phone, before anything draws
 useNativeLocation(); // in the iPhone app, location goes through iOS, never the web view
 import { renderStatus } from "./views/status";
+
+setClock(Intl.DateTimeFormat().resolvedOptions().timeZone); // until an answer says which place it's about
 
 type View = (root: HTMLElement, signal: AbortSignal) => Promise<void>;
 const VIEWS: Record<string, View> = {

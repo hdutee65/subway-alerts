@@ -82,7 +82,7 @@ export function openPrefsSheet(onChange: () => void): void {
     h("h3", { class: "pref-head" }, "Use"),
     toggle("Subway", "", prefs.modes.subway, (v) => (prefs.modes.subway = v)),
     toggle("Long Island Rail Road", "Separate fare", prefs.modes.lirr, (v) => (prefs.modes.lirr = v)),
-    toggle("Buses", "MTA and NICE", prefs.modes.bus, (v) => (prefs.modes.bus = v)),
+    toggle("Buses", "MTA, NICE and other cities' buses", prefs.modes.bus, (v) => (prefs.modes.bus = v)),
     h("button", { type: "button", class: "btn btn-primary", onclick: () => close() }, "Done"),
   );
   const backdrop = h("div", { class: "sheet-backdrop", onclick: () => close() }, sheet);

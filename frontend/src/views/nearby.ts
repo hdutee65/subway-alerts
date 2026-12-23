@@ -3,7 +3,7 @@
 // the Explore map.
 
 import { type DeparturesResponse, type LineStatus, api } from "../api";
-import { bullet, isLirr, routeColor, routeName } from "../bullets";
+import { bullet, isElsewhere, isLirr, routeColor, routeLabel, routeName } from "../bullets";
 import { h } from "../dom";
 import { clockTime, severityClass } from "../format";
 import { icon } from "../icons";
@@ -108,6 +108,17 @@ export interface NearListOptions {
   max?: number; // rows before "Show all"
 }
 
+/** Transitous asks to be named, with a link to where its timetables come from. */
+export function dataCredit(): HTMLElement {
+  return h(
+    "p",
+    { class: "muted small data-credit" },
+    "Times outside our own map come from ",
+    h("a", { href: "https://transitous.org/sources/", target: "_blank", rel: "noopener" }, "Transitous"),
+    ", a volunteer project.",
+  );
+}
+
 /** The list itself, keeping its own times fresh while it's on screen. */
 export function nearList({ load, pick, plan, empty, max = 8 }: NearListOptions): HTMLElement {
   // Kept here, not in the rows: they're drawn again every few seconds.
@@ -121,7 +132,7 @@ export function nearList({ load, pick, plan, empty, max = 8 }: NearListOptions):
   const askStatus = (lines: NearLine[]) => {
     if (asked) return;
     asked = true;
-    const buses = lines.filter((l) => l.bus && l.agency !== "NICE").map((l) => l.route);
+    const buses = lines.filter((l) => l.bus && l.agency !== "NICE" && !isElsewhere(l.route)).map((l) => l.route);
     const lirr = lines.filter((l) => isLirr(l.route)).map((l) => l.route);
     api
       .status(buses.slice(0, 20), lirr.slice(0, 20))
@@ -140,7 +151,7 @@ export function nearList({ load, pick, plan, empty, max = 8 }: NearListOptions):
     const reach = catchable(times, w.walk);
     const bad = status.get(line.route);
     const tag = line.bus
-      ? h("span", { class: "near-bus", "aria-label": `${line.route} bus` }, line.route)
+      ? h("span", { class: "near-bus", "aria-label": `${routeLabel(line.route)} bus` }, routeLabel(line.route))
       : bullet(line.route, "lg");
     const open = () =>
       openLineSheet({
@@ -187,7 +198,7 @@ export function nearList({ load, pick, plan, empty, max = 8 }: NearListOptions):
             {
               type: "button",
               class: "near-flip",
-              "aria-label": `${line.route} to ${w.toward}. Show the other direction`,
+              "aria-label": `${routeLabel(line.route)} to ${w.toward}. Show the other direction`,
               onclick: () => {
                 way.set(line.key, at + 1);
                 haptic();
@@ -203,7 +214,7 @@ export function nearList({ load, pick, plan, empty, max = 8 }: NearListOptions):
           type: "button",
           class: "near-time",
           onclick: open,
-          "aria-label": `${line.route} to ${w.toward} from ${w.stop.name}, ${
+          "aria-label": `${routeLabel(line.route)} to ${w.toward} from ${w.stop.name}, ${
             times.length
               ? `in ${times.join(", ")} minutes`
               : w.every
@@ -281,6 +292,7 @@ export function nearList({ load, pick, plan, empty, max = 8 }: NearListOptions):
             ),
           ]
         : []),
+      ...(lines.some((l) => isElsewhere(l.route)) ? [dataCredit()] : []),
     ];
   });
   again = redraw;

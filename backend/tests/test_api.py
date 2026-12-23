@@ -4,10 +4,12 @@ feeds, and Web Push by a fake that records what would have been sent."""
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -76,6 +78,33 @@ def encode(points: list[tuple[float, float]], precision: int = 6) -> str:
     return "".join(out)
 
 
+ISO = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+
+
+def transitous(request: httpx.Request) -> httpx.Response:
+    """White Plains, recorded on December 23, 2026 and moved to now. Nothing anywhere else."""
+    assert "subway-alerts" in request.headers["user-agent"]  # its rules: say who is asking
+    data = json.loads((FIXTURES / "transitous.json").read_text())
+    shift = datetime.now(UTC) + timedelta(minutes=5) - datetime.fromisoformat(data["recorded_at"])
+
+    def move(x: Any) -> Any:
+        if isinstance(x, dict):
+            return {k: move(v) for k, v in x.items()}
+        if isinstance(x, list):
+            return [move(v) for v in x]
+        if isinstance(x, str) and ISO.match(x):
+            return (datetime.fromisoformat(x) + shift).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return x
+
+    params = request.url.params
+    here = (params.get("fromPlace") or params.get("center") or params.get("stopId") or "").startswith(
+        ("41.03", "us-ny")
+    )
+    if "/plan" in request.url.path:
+        return httpx.Response(200, json=move(data["plan"]) if here else {"itineraries": [], "direct": []})
+    return httpx.Response(200, json=move(data["stoptimes"]) if here else {"stopTimes": []})
+
+
 def mta_transport(fail: bool = False) -> httpx.MockTransport:
     def handler(request: httpx.Request) -> httpx.Response:
         if fail:
@@ -89,6 +118,8 @@ def mta_transport(fail: bool = False) -> httpx.MockTransport:
             return httpx.Response(200, content=(FIXTURES / "subway-alerts.json").read_bytes())
         if "gtfs-ace" in url:
             return httpx.Response(200, content=(FIXTURES / "gtfs-ace.pb").read_bytes())
+        if "transitous" in url:
+            return transitous(request)
         if "planninglabs" in url:
             return httpx.Response(200, json=GEOSEARCH)
         if "photon" in url:
@@ -564,7 +595,7 @@ def test_trip_plan_by_post_matches_and_checks_its_body(api: tuple[TestClient, Fa
     later = int(time.time()) + 6 * 3600
     get = client.get("/api/plan", params={**spot, "to": "A24", "at": later}).json()
     assert client.post("/api/plan", json={**spot, "to_station": "A24", "at": later}).json() == get
-    assert client.post("/api/plan", json={"lat": 51.5, "lon": -0.1, "to_station": "A24"}).status_code == 422
+    assert client.post("/api/plan", json={"lat": 91, "lon": -0.1, "to_station": "A24"}).status_code == 422
     assert client.post("/api/plan", json={"from_station": "A41"}).status_code == 422
 
 
@@ -703,8 +734,8 @@ def test_place_search_merges_and_filters(tmp_path: Path) -> None:
     client, _ = make_client(tmp_path)
     places = client.get("/api/places", params={"q": "barclays"}).json()
     # One Barclays Center (the two geocoders agree within a few meters), no subway stop
-    # (the station list covers those), nothing outside NYC.
-    assert [p["name"] for p in places] == ["Barclays Center"]
+    # (the station list covers those); the one in London comes after.
+    assert [p["name"] for p in places] == ["Barclays Center", "Barclays, London"]
     assert places[0]["detail"] == "Brooklyn"
     assert client.get("/api/places", params={"q": "ab"}).status_code == 422
 
@@ -721,8 +752,8 @@ def test_walk_path_follows_streets(tmp_path: Path) -> None:
     assert coords == [[-73.9832, 40.7536], [-73.9868, 40.7553], [-73.9772, 40.7527]]
     far = {"start": {"lat": 40.7536, "lon": -73.9832}, "end": {"lat": 40.65, "lon": -73.78}}
     assert client.post("/api/walk", json=far).json() == {"coordinates": []}  # too far to be a walk
-    london = {"start": {"lat": 51.5, "lon": -0.1}, "end": {"lat": 40.75, "lon": -73.98}}
-    assert client.post("/api/walk", json=london).status_code == 422
+    nowhere = {"start": {"lat": 91, "lon": -0.1}, "end": {"lat": 40.75, "lon": -73.98}}
+    assert client.post("/api/walk", json=nowhere).status_code == 422
 
 
 def test_bus_routes_near_a_spot(tmp_path: Path) -> None:
@@ -733,7 +764,7 @@ def test_bus_routes_near_a_spot(tmp_path: Path) -> None:
     assert {"Bx25", "Bx26"} <= set(routes)
     first = near[0]
     assert first["distance_m"] <= 500 and first["lines"] and len(first["lines"][0][0]) == 2
-    assert client.post("/api/buses/nearby", json={"lat": 51.5, "lon": -0.1}).status_code == 422
+    assert client.post("/api/buses/nearby", json={"lat": 51.5, "lon": -0.1}).json() == []
     # Suffolk County Transit, map only: Babylon LIRR station, where the 10 starts.
     suffolk = client.post("/api/buses/nearby", json={"lat": 40.7003, "lon": -73.3238}).json()
     sct = [b for b in suffolk if b["agency"] == "Suffolk"]
@@ -819,7 +850,82 @@ def test_departures_near_a_spot_by_post_match(api: tuple[TestClient, FakePusher]
         s["id"] for s in client.get("/api/departures", params=spot).json()["stations"]
     ]
     assert near["bus_stops"]
-    assert client.post("/api/departures/near", json={"lat": 51.5, "lon": -0.1}).status_code == 422
+    empty = client.post("/api/departures/near", json={"lat": 51.5, "lon": -0.1})  # no timetables there
+    assert empty.status_code == 200 and empty.json()["stations"] == empty.json()["bus_stops"] == []
+
+
+WHITE_PLAINS = {"lat": 41.0330, "lon": -73.7750}
+GRAND_CENTRAL = {"to_lat": 40.7527, "to_lon": -73.9772}
+
+
+def test_a_trip_from_outside_our_network(api: tuple[TestClient, FakePusher]) -> None:
+    client, _ = api
+    plan = client.post("/api/plan", json={**WHITE_PLAINS, **GRAND_CENTRAL, "to_label": "Grand Central"}).json()
+    option = plan["options"][0]
+    walk, ride, last = option["steps"]
+    assert (walk["from_name"], walk["to_name"], last["to_name"]) == ("Your location", "White Plains", "Grand Central")
+    assert (ride["label"], ride["agency"], ride["mode"]) == ("Harlem", "Metro-North Railroad", "other")
+    assert ride["route"].startswith("x:") and ride["color"].startswith("#")
+    assert ride["stops"][0]["name"] == "White Plains" and ride["stops"][-1]["name"] == "Grand Central"
+    offsets = [s["offset_s"] for s in ride["stops"]]
+    assert offsets == sorted(offsets) and offsets[-1] == pytest.approx(ride["minutes"] * 60, abs=60)
+    # The clock adds up: now, the walk, the wait, the ride, the walk.
+    assert option["arrive_at"] - plan["generated_at"] == pytest.approx(option["total_minutes"] * 60, abs=60)
+    assert plan["timezone"] == "America/New_York"
+
+
+def test_departures_outside_our_network(api: tuple[TestClient, FakePusher]) -> None:
+    client, _ = api
+    near = client.post("/api/departures/near", json=WHITE_PLAINS).json()
+    station = near["stations"][0]
+    assert station["name"] == "White Plains" and station["walk_minutes"] == 1
+    assert {b["label"] for b in station["boards"]} == {"Harlem"}
+    assert all(b["minutes"] == sorted(b["minutes"]) for b in station["boards"])
+    # The same stop by its id, as a trip under way asks for it.
+    again = client.get("/api/departures", params={"station": station["id"]}).json()
+    assert again["stations"][0]["name"] == "White Plains"
+
+
+def test_no_way_through_and_no_answer_say_so(tmp_path: Path) -> None:
+    client, _ = make_client(tmp_path)
+    trip = {"lat": 6.52, "lon": 3.38, "to_lat": 6.60, "to_lon": 3.35}
+    assert client.post("/api/plan", json=trip).status_code == 422
+    down, _ = make_client(tmp_path, fail=True)
+    assert down.post("/api/plan", json=trip).status_code == 503
+    # Our own trips never wait on it.
+    assert down.post("/api/plan", json={"from_station": "A41", "to_station": "A32"}).status_code == 200
+
+
+def test_the_track_has_every_stop_at_an_even_count() -> None:
+    from app.anywhere import track_of
+    from app.schemas import PlanStopOut
+
+    # East, then a bend north; the middle stop sits just off the corner.
+    shape = encode([(41.0, -73.80), (41.0, -73.79), (41.0, -73.78), (41.01, -73.78), (41.03, -73.78)])
+    spots = [(41.0, -73.80), (41.0005, -73.7801), (41.03, -73.78)]
+    stops = [PlanStopOut(id=str(i), name="", lat=a, lon=b) for i, (a, b) in enumerate(spots)]
+    track = track_of({"legGeometry": {"points": shape, "precision": 6}}, stops)
+    assert track is not None and (len(track) - 1) % 2 == 0
+    assert track[0] == (-73.80, 41.0) and track[len(track) // 2] == (-73.78, 41.0) and track[-1] == (-73.78, 41.03)
+    elsewhere = [stops[0], PlanStopOut(id="x", name="", lat=41.2, lon=-73.5), stops[2]]
+    assert track_of({"legGeometry": {"points": shape, "precision": 6}}, elsewhere) is None
+
+
+def test_trips_we_cannot_guide_are_left_out() -> None:
+    from app.anywhere import option_of
+
+    data = json.loads((FIXTURES / "transitous.json").read_text())
+    trip = data["plan"]["itineraries"][0]
+    now = int(datetime.fromisoformat(trip["startTime"]).timestamp())
+    assert option_of(trip, now, "a", "b") is not None
+    ride = next(leg for leg in trip["legs"] if leg["mode"] != "WALK")
+    ride["cancelled"] = True
+    assert option_of(trip, now, "a", "b") is None
+    ride["cancelled"] = False
+    ride["mode"] = "AIRPLANE"
+    assert option_of(trip, now, "a", "b") is None
+    ride["mode"] = "REGIONAL_RAIL"
+    assert option_of(trip, now + 600, "a", "b") is None  # it leaves before you can get there
 
 
 def test_far_from_any_stop_the_closest_ones_show(api: tuple[TestClient, FakePusher]) -> None:

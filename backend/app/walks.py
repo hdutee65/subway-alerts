@@ -17,8 +17,6 @@ import math
 
 import httpx
 
-from app.places import BBOX
-
 log = logging.getLogger(__name__)
 
 VALHALLA_URL = "https://valhalla1.openstreetmap.de/route"
@@ -51,11 +49,6 @@ def decode_polyline(encoded: str, precision: int = 6) -> list[tuple[float, float
     return coords
 
 
-def in_area(lat: float, lon: float) -> bool:
-    west, south, east, north = BBOX
-    return west <= lon <= east and south <= lat <= north
-
-
 def straight_m(a: tuple[float, float], b: tuple[float, float]) -> float:
     """Rough distance in meters between two (lat, lon) points: plenty for a sanity limit."""
     dy = (a[0] - b[0]) * 111_320
@@ -69,8 +62,8 @@ class WalkRouter:
 
     async def path(self, start: tuple[float, float], end: tuple[float, float]) -> list[tuple[float, float]] | None:
         """The street path from `start` to `end` (each lat, lon) as (lon, lat) points,
-        or None if it can't be had (outside the area, too far, router down)."""
-        if not (in_area(*start) and in_area(*end)) or straight_m(start, end) > MAX_WALK_M:
+        or None if it can't be had (too far, router down)."""
+        if straight_m(start, end) > MAX_WALK_M:
             return None
         body = {
             "locations": [{"lat": start[0], "lon": start[1]}, {"lat": end[0], "lon": end[1]}],

@@ -26,11 +26,24 @@ export function formatWindow(start: string, end: string): string {
 }
 
 /** Unix seconds -> "7:52 PM" in New York time, where the trains are. */
+const NEW_YORK = "America/New_York";
+let zone = NEW_YORK;
+
+/** Show times on the clock of the place they're about: the last trip or stops looked up. */
+export function setClock(timezone: string | null | undefined): void {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: timezone ?? NEW_YORK });
+    zone = timezone ?? NEW_YORK;
+  } catch {
+    zone = NEW_YORK; // a zone this phone doesn't know
+  }
+}
+
 export function clockTime(unixSeconds: number): string {
   return new Date(unixSeconds * 1000).toLocaleTimeString("en-US", {
     hour: "numeric",
     minute: "2-digit",
-    timeZone: "America/New_York",
+    timeZone: zone,
   });
 }
 

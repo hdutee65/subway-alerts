@@ -191,8 +191,8 @@ class StatsOut(BaseModel):
 
 
 class WalkPoint(BaseModel):
-    lat: float = Field(ge=40.4, le=41.2)
-    lon: float = Field(ge=-74.3, le=-71.8)
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
 
 
 class WalkIn(BaseModel):
@@ -205,8 +205,8 @@ class WalkOut(BaseModel):
 
 
 class NearbyIn(BaseModel):
-    lat: float = Field(ge=40.4, le=41.2)
-    lon: float = Field(ge=-74.3, le=-71.8)
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
 
 
 class PlanIn(BaseModel):
@@ -214,10 +214,10 @@ class PlanIn(BaseModel):
 
     to_station: str | None = Field(default=None, max_length=10)
     from_station: str | None = Field(default=None, max_length=10)
-    lat: float | None = Field(default=None, ge=40.4, le=41.2)
-    lon: float | None = Field(default=None, ge=-74.3, le=-71.8)
-    to_lat: float | None = Field(default=None, ge=40.4, le=41.2)
-    to_lon: float | None = Field(default=None, ge=-74.3, le=-71.8)
+    lat: float | None = Field(default=None, ge=-90, le=90)
+    lon: float | None = Field(default=None, ge=-180, le=180)
+    to_lat: float | None = Field(default=None, ge=-90, le=90)
+    to_lon: float | None = Field(default=None, ge=-180, le=180)
     from_label: str | None = Field(default=None, max_length=100)
     to_label: str | None = Field(default=None, max_length=100)
     at: int | None = None
@@ -232,6 +232,14 @@ class NearbyBusOut(BaseModel):
     distance_m: int
     lines: list[list[tuple[float, float]]]
     label: str = ""
+
+
+class PlaceSearchIn(BaseModel):
+    """`lat` and `lon`: roughly where you are, so places near you come first."""
+
+    q: str = Field(min_length=3, max_length=100)
+    lat: float | None = Field(default=None, ge=-90, le=90)
+    lon: float | None = Field(default=None, ge=-180, le=180)
 
 
 class PlaceOut(BaseModel):
@@ -270,8 +278,13 @@ class PlanStepOut(BaseModel):
     route: str | None = None
     direction: str | None = None
     toward: str | None = None  # terminal station name, like the sign on the train
-    mode: str = "subway"  # ride steps: "subway", "lirr" or "bus"
-    agency: str | None = None  # buses: "MTA" or "NICE"
+    mode: str = "subway"  # ride steps: "subway", "lirr", "bus", or "other" (a train, tram or ferry elsewhere)
+    agency: str | None = None  # buses: "MTA" or "NICE"; elsewhere, whoever runs it
+    agency_url: str | None = None  # elsewhere: where to look up fares
+    label: str | None = None  # elsewhere: what riders call the line (`route` is only an id)
+    vehicle: str | None = None  # elsewhere: "bus", "train", "tram", "ferry", ...
+    # elsewhere: the real track as (lon, lat), with the same number of points between every two stops
+    track: list[tuple[float, float]] | None = None
     route_name: str | None = None  # "Hempstead Branch"; subway lines go by their letter
     color: str | None = None  # line color from the GTFS
     text_color: str | None = None
@@ -305,6 +318,7 @@ class PlanOut(BaseModel):
     generated_at: int
     options: list[PlanOptionOut]
     alerts_ok: bool = True  # False: the MTA's alerts couldn't be read, so closures may be missing
+    timezone: str | None = None  # when it isn't New York's
 
 
 class LegCheckIn(BaseModel):
@@ -341,6 +355,10 @@ class BoardOut(BaseModel):
     text_color: str | None = None
     minutes: list[int]  # until the next few trains
     live: bool  # from the real-time feed (else the LIRR timetable)
+    # Lines outside our own network (see anywhere.py): their route is an id nobody should read.
+    label: str | None = None  # "Harlem", "Red Line"
+    vehicle: str | None = None  # "train", "tram", "ferry", ...
+    agency: str | None = None
 
 
 class DepartureStationOut(BaseModel):
@@ -362,7 +380,9 @@ class BusBoardOut(BaseModel):
     minutes: list[int]  # until the next buses: live (MTA) or timetable (NICE); may be empty
     live: bool = False
     every_minutes: int | None = None  # scheduled gap between buses at this hour
-    agency: str | None = None  # "MTA" or "NICE"
+    agency: str | None = None  # "MTA", "NICE", or whoever runs it elsewhere
+    label: str | None = None  # outside our own network, as for BoardOut
+    vehicle: str | None = None
 
 
 class LiveBusOut(BaseModel):
@@ -389,6 +409,7 @@ class DeparturesOut(BaseModel):
     stations: list[DepartureStationOut]
     bus_stops: list[BusStopOut] = Field(default_factory=list)  # needs MTA_BUS_TIME_KEY
     buses_enabled: bool = False
+    timezone: str | None = None  # when it isn't New York's
 
 
 class TrainOut(BaseModel):

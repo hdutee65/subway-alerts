@@ -12,19 +12,19 @@ import {
 } from "../api";
 import { carTip } from "../boarding";
 import { type Point, locate, locationAllowed, watchLocation } from "../locate";
-import { bullet, isLirr, routeColor, routeLabel, routeName, setRoutes } from "../bullets";
+import { bullet, isElsewhere, isLirr, routeColor, routeLabel, routeName, setRoutes, vehicleOf } from "../bullets";
 import { clear, h, toast } from "../dom";
 import { clockTime, entranceText, minutesLabel, stationLabels } from "../format";
 import { haptic } from "../native";
 import { localPlanner, localStations } from "../offline/data";
-import { PlanError, bearing, distanceM } from "../offline/planner";
+import { PlanError, TooFarError, bearing, distanceM } from "../offline/planner";
 import { loading, problem } from "./common";
 import { compassPoint, distanceLabel, walkGuide } from "./compass";
 import { type RecentTrip, type SavedPlace, addRecent, addTrip, savedPlaces, setFavorite } from "../saved-places";
 import { matchStations, suggestions } from "./suggest";
 import { liveIcon, stationBoard } from "./departures";
 import { walkThere } from "./walkthere";
-import { type LineWay, type NearLine, nearList } from "./nearby";
+import { type LineWay, type NearLine, dataCredit, nearList } from "./nearby";
 import { departureChoices, startGo } from "./go";
 import { openTimeSheet } from "./timesheet";
 import { remindButton } from "./remindbutton";
@@ -41,7 +41,7 @@ import { icon } from "../icons";
 
 const LAST_TRIP = "subway-alerts:last-trip";
 const MY_LOCATION = "My location";
-const API_TIMEOUT_MS = 8000;
+const API_TIMEOUT_MS = 10_000;
 const LONG_WALK_MIN = 30; // a walk this long to or from a typed place gets a note
 
 /** A point with a name is a typed place; without one it's the phone's own location. */
@@ -77,6 +77,8 @@ async function findRoute(origin: TripEnd, to: TripEnd, at?: number): Promise<Pla
     };
     return { ...planner.response(start, end, at ? new Date(at * 1000) : new Date(), names), offline: true };
   } catch (err) {
+    if (err instanceof TooFarError)
+      throw new ApiError(503, "Couldn't reach our server. Without it, only subway and LIRR trips can be planned");
     if (err instanceof PlanError) throw new ApiError(422, err.message);
     throw err;
   }
@@ -86,7 +88,7 @@ function rememberBusColors(plan: PlanResponse): void {
   const buses: Record<string, RouteInfo> = {};
   for (const o of plan.options)
     for (const s of o.steps)
-      if (s.mode === "bus" && s.route && s.color)
+      if (s.mode === "bus" && s.route && s.color && !s.label)
         buses[s.route] = {
           name: s.route_name ?? s.route,
           color: s.color,
@@ -510,6 +512,17 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
   from.addEventListener("input", () => {
     if (from.value !== MY_LOCATION) here = null;
   });
+  /** The subway or LIRR station you're near, or null: outside New York there isn't one. */
+  const nearText = async (at: Point): Promise<string | null> => {
+    try {
+      const planner = await localPlanner();
+      const [id, walkS] = [...planner.nearby(at.lat, at.lon)].sort((a, b) => a[1] - b[1])[0] ?? ["", Infinity];
+      if (walkS > LONG_WALK_MIN * 60) return null;
+      return `You're near ${planner.name(id)} · about ${Math.max(1, Math.round(walkS / 60))} min walk`;
+    } catch {
+      return null;
+    }
+  };
   /** Find the phone and make it the start. False (with the reason shown) if it can't. */
   const findMe = async (): Promise<boolean> => {
     near.textContent = "Finding you…";
@@ -517,11 +530,7 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
       here = await locate();
       from.value = MY_LOCATION;
       fromSuggest.setPlace(null);
-      const planner = await localPlanner().catch(() => null);
-      const closest = planner ? [...planner.nearby(here.lat, here.lon)].sort((a, b) => a[1] - b[1])[0] : null;
-      near.textContent = closest
-        ? `You're near ${planner?.name(closest[0])} · about ${Math.max(1, Math.round(closest[1] / 60))} min walk`
-        : "Got your location.";
+      near.textContent = (await nearText(here)) ?? "Got your location.";
       return true;
     } catch (err) {
       near.textContent = err instanceof Error ? err.message : "Couldn't find your location.";
@@ -703,7 +712,9 @@ export async function renderPlan(root: HTMLElement, signal: AbortSignal): Promis
       for (const place of [fromPlace, toPlace]) if (place) addRecent(place);
       const best = plan.options[0];
       if (toPlace && best) {
-        const lines = best.steps.flatMap((step) => (step.kind === "ride" && step.route ? [step.route] : []));
+        const lines = best.steps.flatMap((step) =>
+          step.kind === "ride" && step.route && !isElsewhere(step.route) ? [step.route] : [],
+        );
         addTrip({ from: fromPlace, to: toPlace, lines: [...new Set(lines)], minutes: best.total_minutes });
       }
       drawQuick();
@@ -1107,7 +1118,7 @@ function planView(
         type: "button",
         class: "route-head",
         "aria-expanded": "false",
-        "aria-label": `Option ${i + 1}: ${option.total_minutes} minutes, ${rides.map((r) => `${routeLabel(r.route ?? "")} ${r.mode === "bus" ? "bus" : "train"}`).join(" then ")}`,
+        "aria-label": `Option ${i + 1}: ${option.total_minutes} minutes, ${rides.map((r) => `${routeLabel(r.route ?? "")} ${vehicleOf(r.route ?? "")}`).join(" then ")}`,
       },
       h(
         "span",
@@ -1175,6 +1186,7 @@ function planView(
       ),
     );
   }
+  const credit = plan.options.some((o) => o.steps.some((x) => isElsewhere(x.route ?? ""))) ? dataCredit() : null;
   if (plan.alerts_ok === false)
     box.append(
       h(
@@ -1240,6 +1252,7 @@ function planView(
   if (cards.length > 2) box.append(sortBar(cards, list));
   if (cards.length > 1) box.append(clockAxis(span));
   box.append(list);
+  if (credit) box.append(credit);
   if (cards.length === 1) show(0);
   // Count down to each first train while the options are on screen, like the step list.
   let shown = false;
@@ -1414,7 +1427,7 @@ function tripCard(plan: PlanResponse, option: PlanOption, origin: TripEnd, desti
         )
       : null;
 
-  // The planner only knows the subway. When a typed place is far from it, say so plainly.
+  // When an end of the trip is far from any stop, say so plainly.
   const first = option.steps[0];
   const last = option.steps[option.steps.length - 1];
   const longWalk = [
@@ -1425,9 +1438,8 @@ function tripCard(plan: PlanResponse, option: PlanOption, origin: TripEnd, desti
     ? h(
         "div",
         { class: "banner sev-planned", role: "note" },
-        `${longWalk.to_id ? longWalk.from_name : longWalk.to_name} is a long way from the subway: about ` +
-          `${minutesLabel(longWalk.minutes)} on foot. This app plans subway trips only, so a bus, the LIRR, ` +
-          "or a ride for that part may be faster.",
+        `${longWalk.to_id ? longWalk.from_name : longWalk.to_name} is a long way from the closest stop: about ` +
+          `${minutesLabel(longWalk.minutes)} on foot. A ride for that part may be faster.`,
       )
     : null;
 
@@ -1621,7 +1633,8 @@ function tripMap(plan: PlanResponse, option: PlanOption, origin: TripEnd, destin
           .slice(0, index)
           .reverse()
           .find((s) => s.kind === "ride")?.mode === "bus";
-      const kind = first || last || prevBus || next?.mode === "bus" ? "street" : "transfer";
+      const elsewhere = option.steps.some((s) => isElsewhere(s.route ?? "")); // no promises about their passages
+      const kind = first || last || prevBus || next?.mode === "bus" || elsewhere ? "street" : "transfer";
       const from = first ? startSpot : lastStop;
       const target = last ? endSpot : (next?.stops[0] ?? null);
       map.append(
@@ -1677,8 +1690,8 @@ function tripMap(plan: PlanResponse, option: PlanOption, origin: TripEnd, destin
                   : h("span", { class: "muted small" }, "Timetable train"),
                 h("span", { class: "muted small tm-fare" }, "LIRR fares are separate from the subway"),
               )
-            : step.live && step.next_trains.length
-              ? upcoming(step, plan, departs, "trains", true, walk)
+            : (step.live || step.mode === "other") && step.next_trains.length
+              ? upcoming(step, plan, departs, "trains", step.live, walk)
               : h(
                   "span",
                   { class: "muted small" },
@@ -1879,7 +1892,8 @@ function walkBox(
       ),
     );
     if (next.toward) steps.append(h("li", {}, `Take the bus toward ${next.toward}.`));
-  } else if (route) steps.append(h("li", {}, "Follow the signs for the ", bullet(route, "sm"), " train."));
+  } else if (route)
+    steps.append(h("li", {}, "Follow the signs for the ", bullet(route, "sm"), ` ${vehicleOf(route)}.`));
   if (next?.mode === "lirr") {
     const stop = next.stops[next.stops.length - 1]?.name;
     steps.append(h("li", {}, `Check the departure board for a train that stops at ${stop ?? "your stop"}.`));
@@ -2013,7 +2027,8 @@ function nextLabel(at: number, now: number): string {
 function busWait(step: PlanStep, plan: PlanResponse, departs: number, walk: number): HTMLElement {
   const nice = step.agency === "NICE";
   if (step.live && step.next_trains.length) return upcoming(step, plan, departs, "buses", true, walk);
-  if (nice && step.next_trains.length) return upcoming(step, plan, departs, "buses", false, walk);
+  if ((nice || isElsewhere(step.route ?? "")) && step.next_trains.length)
+    return upcoming(step, plan, departs, "buses", false, walk);
   return h(
     "span",
     { class: "muted small" },

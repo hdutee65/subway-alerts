@@ -47,6 +47,8 @@ const NEARBY_MAX = 8;
 const REACH_LIMIT_M = 8000; // past this, walking to a station isn't a real option
 
 export class PlanError extends Error {}
+/** Nowhere near a station this phone knows. */
+export class TooFarError extends PlanError {}
 
 export interface RideStep {
   kind: "ride";
@@ -247,7 +249,7 @@ export class Planner {
       .map(([id, s]) => [distanceM(lat, lon, s.lat, s.lon), id] as const)
       .sort((x, y) => x[0] - y[0] || (x[1] < y[1] ? -1 : 1));
     const first = byDistance[0];
-    if (!first || first[0] > limitM) throw new PlanError("That's too far from the subway and the LIRR to walk");
+    if (!first || first[0] > limitM) throw new TooFarError("That's too far from the subway and the LIRR to walk");
     // The radius widens with the distance to the closest station.
     const radius = Math.min(limitM, Math.max(NEARBY_M, first[0] * 1.5 + 500));
     const picked = new Map<string, number>();

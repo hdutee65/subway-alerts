@@ -2,7 +2,7 @@
 // its next times as buttons, and when to leave to catch the one you tap.
 
 import type { LineStatus } from "../api";
-import { bullet, isLirr, routeName } from "../bullets";
+import { bullet, isLirr, routeLabel, routeName, vehicleOf } from "../bullets";
 import { h } from "../dom";
 import { clockTime, severityClass } from "../format";
 import { icon } from "../icons";
@@ -50,12 +50,12 @@ export function openLineSheet(x: LineSheet): void {
   let tapped = x.at;
   let drawn = "";
   const { line } = opened;
-  const noun = line.bus ? "bus" : "train";
+  const noun = line.bus ? "bus" : vehicleOf(line.route);
   const body = h("div", { class: "ls-body" });
   const stops = h("div", { class: "ls-stop" });
   const times = h("div", { class: "ls-times", role: "group", "aria-label": "Next times" });
   const leave = h("div", { class: "ls-leave", "aria-live": "polite" });
-  const title = `${isLirr(line.route) ? routeName(line.route) : line.route} ${noun}`;
+  const title = `${isLirr(line.route) ? routeName(line.route) : routeLabel(line.route)} ${noun}`;
 
   const now = () => Date.now() / 1000;
   const state = () => {
@@ -179,7 +179,9 @@ export function openLineSheet(x: LineSheet): void {
           w.live ? liveIcon() : null,
         ),
       ),
-      ...[w.walk ? remindButton(plan.leave, `the ${line.route} at ${w.stop.name}`) : null].filter((b) => b !== null),
+      ...[w.walk ? remindButton(plan.leave, `the ${routeLabel(line.route)} at ${w.stop.name}`) : null].filter(
+        (b) => b !== null,
+      ),
     );
   };
 
@@ -189,7 +191,7 @@ export function openLineSheet(x: LineSheet): void {
     (x.plan ?? planWith)(w.stop, side);
   };
   const tag = line.bus
-    ? h("span", { class: "near-bus", "aria-hidden": "true" }, line.route)
+    ? h("span", { class: "near-bus", "aria-hidden": "true" }, routeLabel(line.route))
     : h("span", { "aria-hidden": "true" }, bullet(line.route, "lg"));
   const bad = x.status && x.status.severity > 0 ? x.status : null;
   body.append(

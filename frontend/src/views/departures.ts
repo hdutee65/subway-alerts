@@ -4,7 +4,7 @@
 // minutes count down in between from the time of the last answer.
 
 import { type Board, type BusBoard, type BusStop, type DeparturesResponse, api } from "../api";
-import { bullet, routeColor } from "../bullets";
+import { bullet, routeColor, routeLabel } from "../bullets";
 import { h } from "../dom";
 import { openLineSheet } from "./linesheet";
 import { nearLines } from "./nearby";
@@ -65,7 +65,7 @@ function boardRow(board: Board, fetchedAt: number, open: () => void): HTMLElemen
     bigTimes(
       times,
       board.live,
-      `${board.route} to ${board.toward ?? board.direction}, in ${times.join(", ")} minutes. Open`,
+      `${routeLabel(board.route)} to ${board.toward ?? board.direction}, in ${times.join(", ")} minutes. Open`,
     ),
   );
   row.style.setProperty("--c", routeColor(board.route));
@@ -165,7 +165,11 @@ const HEADINGS: Record<string, string> = {
 };
 
 function busPill(board: BusBoard): HTMLElement {
-  const pill = h("span", { class: "bus-pill", "aria-label": `${board.route} bus` }, board.route);
+  const pill = h(
+    "span",
+    { class: "bus-pill", "aria-label": `${routeLabel(board.route)} bus` },
+    routeLabel(board.route),
+  );
   pill.style.background = board.color ?? "#0039A6";
   pill.style.color = board.text_color ?? "#FFFFFF";
   return pill;
@@ -185,7 +189,7 @@ function busRow(board: BusBoard, fetchedAt: number, open: () => void): HTMLEleme
         "small",
         { class: "muted" },
         [
-          board.agency === "NICE" ? "NICE" : null,
+          board.agency !== "MTA" ? board.agency : null,
           board.live ? "Live" : board.minutes.length ? "Timetable" : null,
           board.every_minutes ? `every ${board.every_minutes} min` : null,
         ]
@@ -194,7 +198,11 @@ function busRow(board: BusBoard, fetchedAt: number, open: () => void): HTMLEleme
       ),
     ),
     times.length
-      ? bigTimes(times, board.live, `${board.route} to ${board.destination}, in ${times.join(", ")} minutes. Open`)
+      ? bigTimes(
+          times,
+          board.live,
+          `${routeLabel(board.route)} to ${board.destination}, in ${times.join(", ")} minutes. Open`,
+        )
       : h(
           "span",
           { class: "board-times" },

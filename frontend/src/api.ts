@@ -1,5 +1,8 @@
 // Typed client for the FastAPI backend. Types mirror backend/app/schemas.py.
 
+import { setRoutes } from "./bullets";
+import { setClock } from "./format";
+
 export interface Leg {
   route: string;
   origin: string;
@@ -68,6 +71,8 @@ export interface RouteInfo {
   color: string;
   text_color: string;
   sort: number;
+  label?: string; // elsewhere: what riders call it
+  vehicle?: string;
 }
 
 export interface StationsResponse {
@@ -115,8 +120,12 @@ export interface PlanStep {
   route: string | null;
   direction: "N" | "S" | null;
   toward: string | null;
-  mode?: "subway" | "lirr" | "bus"; // ride steps
-  agency?: string | null; // buses: "MTA" or "NICE"
+  mode?: "subway" | "lirr" | "bus" | "other"; // ride steps; other: a train, tram or ferry elsewhere
+  agency?: string | null; // buses: "MTA" or "NICE"; elsewhere, whoever runs it
+  agency_url?: string | null;
+  label?: string | null; // elsewhere: what riders call the line (`route` is only an id)
+  track?: [number, number][] | null; // elsewhere: the real track, evenly many points between stops
+  vehicle?: string | null;
   route_name?: string | null; // "Hempstead Branch"
   color?: string | null;
   text_color?: string | null;
@@ -145,11 +154,14 @@ export interface Board {
   route: string;
   direction: "N" | "S";
   toward: string | null;
-  mode: "subway" | "lirr";
+  mode: "subway" | "lirr" | "other";
   color: string | null;
   text_color: string | null;
   minutes: number[];
   live: boolean;
+  label?: string | null;
+  vehicle?: string | null;
+  agency?: string | null;
 }
 
 export interface DepartureStation {
@@ -170,7 +182,9 @@ export interface BusBoard {
   minutes: number[]; // live (MTA Bus Time) or timetable (NICE); may be empty
   live: boolean;
   every_minutes: number | null; // scheduled gap at this hour
-  agency: string | null; // "MTA" or "NICE"
+  agency: string | null; // "MTA" or "NICE"; elsewhere, whoever runs it
+  label?: string | null;
+  vehicle?: string | null;
 }
 
 export interface BusStop {
@@ -188,6 +202,7 @@ export interface DeparturesResponse {
   stations: DepartureStation[];
   bus_stops?: BusStop[];
   buses_enabled?: boolean;
+  timezone?: string | null; // when it isn't New York's
 }
 
 /** A train's estimated position now (see backend/app/live.py). */
@@ -243,6 +258,7 @@ export interface PlanResponse {
   alerts_ok?: boolean; // false: the MTA's alerts couldn't be read, so closures may be missing
   offline?: boolean; // planned on the phone from the schedule (no signal)
   arrive_by?: number; // set by planArriveBy: the deadline the rider picked
+  timezone?: string | null; // when it isn't New York's
   late?: boolean; // no trip makes that deadline; these are the earliest arrivals
 }
 
@@ -354,6 +370,44 @@ export const hasDevice = (): boolean => storageGet(TOKEN_KEY) !== null;
 
 const json = (body: unknown): RequestInit => ({ body: JSON.stringify(body) });
 
+type Named = Pick<PlanStep, "route" | "label" | "vehicle" | "color" | "text_color" | "route_name">;
+
+/** Lines from outside our own network aren't in the station list: their names, colors and
+ * time zone come with the answer that mentions them. */
+function learnLines(lines: Named[], timezone: string | null | undefined): void {
+  const found: Record<string, RouteInfo> = {};
+  for (const l of lines)
+    if (l.route && l.label)
+      found[l.route] = {
+        name: l.route_name ?? l.label,
+        color: l.color ?? "#3d4f6b",
+        text_color: l.text_color ?? "#FFFFFF",
+        sort: 1000,
+        label: l.label,
+        vehicle: l.vehicle ?? "train",
+      };
+  setRoutes(found);
+  setClock(timezone);
+}
+
+const learnPlan = (plan: PlanResponse): PlanResponse => {
+  learnLines(
+    plan.options.flatMap((o) => o.steps),
+    plan.timezone,
+  );
+  return plan;
+};
+const learnBoards = (data: DeparturesResponse): DeparturesResponse => {
+  learnLines(
+    [...data.stations, ...(data.bus_stops ?? [])].flatMap((s): Named[] => s.boards),
+    data.timezone,
+  );
+  return data;
+};
+
+/** Where you last looked, for ranking places near it first. Only while the app is open. */
+let around: { lat: number; lon: number } | null = null;
+
 export const api = {
   meta: () => request<Meta>("/api/meta"),
   /** Alerts by email too: where to (null: none), set (sends a confirmation link), remove. */
@@ -381,7 +435,11 @@ export const api = {
   busesNearby: (lat: number, lon: number) =>
     request<NearbyBus[]>("/api/buses/nearby", { method: "POST", ...json({ lat, lon }) }),
   places: (q: string, signal?: AbortSignal) =>
-    request<Place[]>(`/api/places?${new URLSearchParams({ q }).toString()}`, { signal }),
+    request<Place[]>("/api/places", {
+      method: "POST",
+      signal,
+      ...json({ q, ...(around && { lat: Number(around.lat.toFixed(1)), lon: Number(around.lon.toFixed(1)) }) }),
+    }),
   /** Each end is a station id, or a point: your location (no name) or a place (named). */
   /** `at`: leave at this time (unix seconds) instead of now. A POST: where you are stays out of URLs. */
   plan: (from: TripEnd, to: TripEnd, signal?: AbortSignal, at?: number) => {
@@ -394,24 +452,30 @@ export const api = {
       typeof to === "string"
         ? { to_station: to }
         : { to_lat: spot(to.lat), to_lon: spot(to.lon), to_label: to.name?.slice(0, 100) };
-    return request<PlanResponse>("/api/plan", { method: "POST", signal, ...json({ ...start, ...end, at }) });
+    return request<PlanResponse>("/api/plan", { method: "POST", signal, ...json({ ...start, ...end, at }) }).then(
+      learnPlan,
+    );
   },
   /** Is the rest of a trip still running? Lines and stops only, never where you are. */
   checkTrip: (legs: { route: string; direction: "N" | "S"; stops: string[] }[], signal?: AbortSignal) =>
     request<TripCheck>("/api/trip/check", { method: "POST", signal, ...json({ legs }) }),
   /** Next trains at a station (and its complex), or around a point (a POST, so where you are
    * stays out of URLs). `to`: only trains that stop there too. */
-  departures: (at: string | { lat: number; lon: number }, signal?: AbortSignal, to?: string) =>
-    typeof at === "string"
-      ? request<DeparturesResponse>(
-          `/api/departures?${new URLSearchParams({ station: at, ...(to ? { to } : {}) }).toString()}`,
-          { signal },
-        )
-      : request<DeparturesResponse>("/api/departures/near", {
-          method: "POST",
-          ...json({ lat: Number(at.lat.toFixed(5)), lon: Number(at.lon.toFixed(5)) }),
-          signal,
-        }),
+  departures: (at: string | { lat: number; lon: number }, signal?: AbortSignal, to?: string) => {
+    if (typeof at !== "string") around = at;
+    return (
+      typeof at === "string"
+        ? request<DeparturesResponse>(
+            `/api/departures?${new URLSearchParams({ station: at, ...(to ? { to } : {}) }).toString()}`,
+            { signal },
+          )
+        : request<DeparturesResponse>("/api/departures/near", {
+            method: "POST",
+            ...json({ lat: Number(at.lat.toFixed(5)), lon: Number(at.lon.toFixed(5)) }),
+            signal,
+          })
+    ).then(learnBoards);
+  },
   /** The address at a spot on the map, or null when nobody knows one. */
   placeAt: (at: { lat: number; lon: number }, signal?: AbortSignal) =>
     request<Place | null>("/api/places/at", { method: "POST", ...json({ lat: at.lat, lon: at.lon }), signal }),

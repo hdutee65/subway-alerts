@@ -44,9 +44,8 @@ export async function mockApi(
       return json(route, { ...status, lines, feed_timestamp: Math.floor(Date.now() / 1000) - 30 });
     }
     if (path === "/api/stations") return json(route, stations);
-    const query = new URL(req.url()).searchParams;
     if (path === "/api/places") {
-      const q = (query.get("q") ?? "").toLowerCase();
+      const q = ((req.postDataJSON() as { q?: string } | null)?.q ?? "").toLowerCase();
       return json(
         route,
         PLACES.filter((p) => p.name.toLowerCase().includes(q)),

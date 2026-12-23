@@ -14,7 +14,7 @@ import { type RideAlert, cancelReminder, cancelRideAlerts, scheduleRideAlerts } 
 import { isNativeApp } from "../push";
 import { type PlanOption, type PlanResponse, type PlanStep, type PlanStop, type TripEnd, api } from "../api";
 import { carTip } from "../boarding";
-import { bullet, isLirr, routeColor, routeLabel } from "../bullets";
+import { bullet, isElsewhere, isLirr, routeColor, routeLabel, vehicleOf } from "../bullets";
 import { h } from "../dom";
 import { clockTime, entranceText, minutesLabel } from "../format";
 import { haptic } from "../native";
@@ -257,7 +257,7 @@ const lineName = (step: PlanStep) =>
     ? `LIRR ${step.route_name ?? ""}`.trim()
     : step.mode === "bus"
       ? `${step.agency === "NICE" ? "NICE " : ""}${step.route ?? ""} bus`
-      : `${routeLabel(step.route ?? "")} train`;
+      : `${routeLabel(step.route ?? "")} ${vehicleOf(step.route ?? "")}`;
 
 /** What happened, in as few words as will do. */
 function troubleTitle(trouble: Trouble, legs: GoLeg[]): string {
@@ -636,7 +636,14 @@ export function startGo(
       const last = state.leg === legs.length - 1;
       const to = view.leg.target?.name ?? plan.to_name;
       const isBus = legs[state.leg + 1]?.step.mode === "bus";
-      instruction.textContent = last ? `Walk to ${to}` : isBus ? `Walk to the ${to} stop` : `Walk to ${to} station`;
+      const elsewhere = isElsewhere(legs[state.leg + 1]?.step.route ?? ""); // their names often say "Station" or "Pier"
+      instruction.textContent = last
+        ? `Walk to ${to}`
+        : isBus
+          ? `Walk to the ${to} stop`
+          : elsewhere
+            ? `Walk to ${to}`
+            : `Walk to ${to} station`;
       pillText.replaceChildren(icon("walk", 14), ` Walk to ${to}`);
       // How far, from where you are now when GPS has you; else the planned minutes.
       // How far and how long from where you are right now, at the pace you're walking; the
@@ -702,7 +709,7 @@ export function startGo(
             );
           }
         }
-        action.textContent = step.mode === "bus" ? "I'm on the bus" : "I'm on the train";
+        action.textContent = `I'm on the ${vehicleOf(step.route ?? "")}`;
         action.onclick = () => {
           state.boardedAt = now();
           haptic();
@@ -807,7 +814,11 @@ export function startGo(
       liveMap.marks(marks);
       // Waiting, the buses coming to your stop; aboard, the ones coming to where you get off.
       const stop = aboard ? ride?.step.stops[ride.step.stops.length - 1] : ride?.step.stops[0];
-      liveMap.bus(ride?.step.mode === "bus" && stop ? { stop: stop.id, route: ride.step.route ?? "" } : null);
+      liveMap.bus(
+        ride?.step.mode === "bus" && stop && !isElsewhere(ride.step.route ?? "")
+          ? { stop: stop.id, route: ride.step.route ?? "" }
+          : null,
+      );
     } catch {
       /* keep guiding */
     }

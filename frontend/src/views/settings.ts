@@ -165,7 +165,9 @@ export async function renderSettings(root: HTMLElement, signal: AbortSignal): Pr
         { class: "muted small" },
         "Your location and the places you search are used for that one trip and never stored. ",
         "Address search looks up the text you type with NYC GeoSearch and OpenStreetMap (Photon), through our server, ",
-        "so they never see who searched. Home, Work, recent places and recent trips stay on this phone.",
+        "so they never see who searched. Trips and stops outside New York City and Long Island, and live MTA bus times, ",
+        "are looked up with Transitous the same way: it gets the points, rounded to about 10 meters, never who asked, ",
+        "and keeps its logs for up to 2 days. Home, Work, recent places and recent trips stay on this phone.",
       ),
       h(
         "button",
