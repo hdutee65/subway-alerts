@@ -886,6 +886,41 @@ def test_departures_outside_our_network(api: tuple[TestClient, FakePusher]) -> N
     assert again["stations"][0]["name"] == "White Plains"
 
 
+def test_other_lines_near_you_join_our_own(api: tuple[TestClient, FakePusher], monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.anywhere import Anywhere, Boards
+    from app.schemas import BoardOut, DepartureStationOut
+
+    asked: list[frozenset[str]] = []
+
+    async def near(_: Anywhere, lat: float, lon: float, now: int, skip: frozenset[str], far: bool) -> Boards:
+        asked.append(skip)
+        board = BoardOut(
+            route="x:path", direction="N", toward="Hoboken", mode="other", minutes=[4], live=False, label="BLU"
+        )
+        return Boards(
+            [DepartureStationOut(id="x:1", name="33rd St", lat=lat, lon=lon, walk_minutes=1, boards=[board])], []
+        )
+
+    monkeypatch.setattr(Anywhere, "near", near)
+    client, _ = api
+    near_you = client.post("/api/departures/near", json={"lat": 40.7175, "lon": -73.9566}).json()
+    names = [x["name"] for x in near_you["stations"]]
+    assert "33rd St" in names and "Bedford Av" in names
+    assert near_you["bus_stops"]
+    assert "Long Island Rail Road" in asked[0]  # ours come from our own feeds
+
+
+def test_extras_stop_before_the_daily_limit(tmp_path: Path) -> None:
+    from app.anywhere import PLANS_FOR_EXTRAS, Anywhere
+
+    service = Anywhere(httpx.AsyncClient())
+    assert service.has_room()
+    service.day, service.asked = int(time.time() // 86400), PLANS_FOR_EXTRAS
+    assert not service.has_room()
+    service.day -= 1  # a new day
+    assert service.has_room()
+
+
 def test_no_way_through_and_no_answer_say_so(tmp_path: Path) -> None:
     client, _ = make_client(tmp_path)
     trip = {"lat": 6.52, "lon": 3.38, "to_lat": 6.60, "to_lon": 3.35}

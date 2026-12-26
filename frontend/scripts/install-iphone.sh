@@ -14,5 +14,15 @@ OUT="$HOME/Library/Developer/Xcode/DerivedData/subway-alerts-device"
 xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug \
   -destination "id=$DEVICE" -derivedDataPath "$OUT" -allowProvisioningUpdates \
   DEVELOPMENT_TEAM="$TEAM" -quiet build
+# The signing pass inside the app can be left over from an earlier build: then the app would
+# stop opening within days, or hours. Installing it is pointless, so say so instead.
+APP="$OUT/Build/Products/Debug-iphoneos/App.app"
+EXPIRES=$(security cms -D -i "$APP/embedded.mobileprovision" 2>/dev/null | plutil -extract ExpirationDate raw -)
+LEFT=$(( ($(date -j -u -f %Y-%m-%dT%H:%M:%SZ "$EXPIRES" +%s) - $(date +%s)) / 86400 ))
+if [ "$LEFT" -lt 5 ]; then
+  echo "The signing pass runs out on $EXPIRES. Remove the old one in Xcode (Settings > Accounts >" >&2
+  echo "Download Manual Profiles) or delete $APP, and run this again." >&2
+  exit 1
+fi
 xcrun devicectl device install app --device "$DEVICE" "$OUT/Build/Products/Debug-iphoneos/App.app"
-echo "Installed. Open Subway Alerts on the iPhone."
+echo "Installed. Open Subway Alerts on the iPhone. It works until $EXPIRES."

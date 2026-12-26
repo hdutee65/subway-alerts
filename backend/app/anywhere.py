@@ -16,11 +16,11 @@ or logged here.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
 from collections import OrderedDict
-from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import pairwise
@@ -45,8 +45,9 @@ MISSED_S = 60  # a ride leaving this long before you get there is missed
 MAX_OPTIONS = 5
 NEAR_M = 800  # a walk to a stop
 FAR_M = 6000  # nothing that close: look this far
-MAX_STOPS = 8
+MAX_STOPS = 10
 MAX_TIMES = 3
+PLANS_FOR_EXTRAS = 360
 TRACK_POINTS = 160  # to draw a ride with
 OFF_TRACK_M = 400  # a stop this far from the drawn track: the drawing is of something else
 AHEAD_S = 3 * 3600  # boards are about soon
@@ -56,7 +57,7 @@ PREFIX = "x:"  # marks ids that are Transitous's, not ours
 BUS = {"BUS", "COACH"}
 TRAIN = {
     "RAIL", "HIGHSPEED_RAIL", "LONG_DISTANCE", "NIGHT_RAIL", "REGIONAL_FAST_RAIL", "REGIONAL_RAIL",
-    "SUBURBAN", "SUBWAY", "METRO", "MONORAIL",
+    "SUBURBAN", "SUBWAY", "METRO",
 }  # fmt: skip
 VEHICLE = {
     **dict.fromkeys(BUS, "bus"),
@@ -67,6 +68,8 @@ VEHICLE = {
     "AERIAL_LIFT": "cable car",
     "CABLE_CAR": "cable car",
 }
+
+OTHER_MODES = sorted(set(VEHICLE) - BUS)
 
 Json = dict[str, Any]
 Point = tuple[float, float]  # lat, lon
@@ -268,6 +271,7 @@ class Anywhere:
     def __init__(self, http: httpx.AsyncClient) -> None:
         self.http = http
         self.cache: OrderedDict[str, tuple[float, Json]] = OrderedDict()
+        self.day, self.asked = -1, 0  # trip searches today
 
     async def _get(self, path: str, params: dict[str, str], ttl: float) -> Json:
         key = path + repr(sorted(params.items()))
@@ -281,12 +285,18 @@ class Anywhere:
             resp.raise_for_status()
             data: Json = resp.json()
         except (httpx.HTTPError, ValueError) as exc:
-            log.warning("transitous %s failed: %s", path, type(exc).__name__)  # never the points
+            code = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else ""
+            log.warning("transitous %s failed: %s %s", path, type(exc).__name__, code)  # never the points
             raise AnywhereError from exc
         self.cache[key] = (time.monotonic() + ttl, data)
         if len(self.cache) > CACHE_SIZE:
             self.cache.popitem(last=False)
         return data
+
+    def has_room(self) -> bool:
+        """Its rules ask apps to stay under 720 trip searches a day. Past half of that, keep
+        the rest for trips only it can answer. (Counted per server instance, so roughly.)"""
+        return self.day != int(time.time() // 86400) or self.asked < PLANS_FOR_EXTRAS
 
     async def plan(
         self, start: Point, end: Point, now: int, later: bool, from_name: str, to_name: str
@@ -299,6 +309,8 @@ class Anywhere:
         }
         if later:
             params["time"] = datetime.fromtimestamp(now, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        today = int(time.time() // 86400)
+        self.day, self.asked = today, (self.asked if self.day == today else 0) + 1
         data = await self._get("v5/plan", params, PLAN_TTL_S)
         try:
             found = [option_of(i, now, from_name, to_name) for i in data.get("itineraries", [])]
@@ -317,16 +329,28 @@ class Anywhere:
         ways = [i for i in [*data.get("itineraries", []), *data.get("direct", [])] if i.get("legs")]
         return out[:MAX_OPTIONS], ways[0]["legs"][0]["from"].get("tz") if ways else None
 
-    async def near(self, lat: float, lon: float, now: int, agencies: Iterable[str] = (), far: bool = True) -> Boards:
-        """What leaves around a point: trains (and trams, ferries) and buses. `agencies`: only
-        these. `far`: with nothing in walking distance, the closest there is."""
-        center = f"{lat:.4f},{lon:.4f}"
-        data = await self._get("v5/stoptimes", {"center": center, "radius": str(NEAR_M), "n": "300"}, BOARD_TTL_S)
-        if far and not data.get("stopTimes"):
-            data = await self._get("v5/stoptimes", {"center": center, "radius": str(FAR_M), "n": "60"}, BOARD_TTL_S)
-        only = set(agencies)
-        times = [t for t in data.get("stopTimes", []) if not only or t.get("agencyName") in only]
-        return read_boards(times, now, (lat, lon))
+    async def near(
+        self, lat: float, lon: float, now: int, skip: frozenset[str] = frozenset(), far: bool = True
+    ) -> Boards:
+        """What leaves around a point: trains (and trams, ferries) and buses, but not `skip`'s.
+        `far`: with nothing in walking distance, the closest there is."""
+        times = await self._around(lat, lon, NEAR_M, 300)
+        if far and not times:
+            times = await self._around(lat, lon, FAR_M, 60)
+        return read_boards([t for t in times if t.get("agencyName") not in skip], now, (lat, lon))
+
+    async def _around(self, lat: float, lon: float, radius: int, n: int) -> list[Json]:
+        """Buses and the rest are asked for separately: in a busy place one answer full of
+        buses would leave no room for the hourly ferry."""
+        at = {"center": f"{lat:.4f},{lon:.4f}", "radius": str(radius), "n": str(n)}
+        found = await asyncio.gather(
+            *(self._get("v5/stoptimes", {**at, "mode": ",".join(m)}, BOARD_TTL_S) for m in (OTHER_MODES, sorted(BUS))),
+            return_exceptions=True,
+        )
+        good = [f for f in found if not isinstance(f, BaseException)]
+        if not good:
+            raise AnywhereError
+        return [t for f in good for t in f.get("stopTimes", [])]
 
     async def at_stop(self, stop_id: str, now: int) -> Boards:
         data = await self._get("v5/stoptimes", {"stopId": stop_id, "n": "30"}, BOARD_TTL_S)

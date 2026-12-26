@@ -301,9 +301,9 @@ Web Push can't reach every browser: a school laptop can have notifications switc
 
 Our planner searches timetables we packed ourselves, so it stops at the edge of the city and Long Island. Packing every city in the world isn't possible on a free server, so for everywhere else the API asks **Transitous**, a public server that runs an open-source planner (MOTIS) on the world's published timetables.
 
-- **When it's asked:** an end of the trip isn't in our area, or our closest stop is more than a 20-minute walk, or both ends are by a Metro-North station in the city. With an answer from both, ours stays and theirs is added only if it uses Metro-North or saves 10 minutes.
+- **When it's asked:** for any trip or place outside our area, and as an extra inside it, for the lines we don't have (Metro-North, PATH, NJ Transit, the ferries, Suffolk's, Long Beach's and Glen Cove's buses). Our own answers stay; one of its trips is added if it uses such a line and is at most 15 minutes slower, or saves 10.
 - **Same shapes:** its answers become our own `PlanOptionOut` and board models, so the app's screens didn't need a second version. Its ids start with `x:`, which tells the app to show the line's label, skip MTA-only features (fares, elevators, alerts, live train dots) and plan from a stop's position instead of its id.
 - **The track:** each ride's drawn track is resampled so there's the same number of points between every two stops. The fly-through finds stops by counting points, so it works on real tracks without extra data.
-- **Being a good guest:** answers are cached for 25 to 60 seconds, every request says which app is asking, and the app credits it. Its rules ask apps to check with them before going past 720 trip searches a day.
+- **Being a good guest:** answers are cached for 25 to 60 seconds, every request says which app is asking, and the app credits it. Its rules ask apps to check with them before going past 720 trip searches a day, so past 360 it's only asked for trips we can't plan ourselves.
 - **Limits:** a place that doesn't publish its timetables (Lagos, Port-au-Prince, Westchester's Bee-Line buses) has nothing to show. It's run by volunteers, so it can be down; our own answers wait for its extras 3 seconds at most.
 
